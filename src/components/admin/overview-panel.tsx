@@ -50,6 +50,11 @@ const ACTION_LABELS: Record<string, string> = {
   "admin.invite.create": "创建邀请码",
   "admin.invite.update": "更新邀请码",
   "admin.invite.delete": "删除邀请码",
+  "admin.storage.create": "添加存储源",
+  "admin.storage.update": "更新存储源",
+  "admin.storage.delete": "删除存储源",
+  "admin.storage.test": "测试存储连通性",
+  "admin.storage.import": "批量导入远端素材",
 };
 
 function actionLabel(action: string) {

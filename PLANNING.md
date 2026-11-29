@@ -1,6 +1,6 @@
 # RefBox (`refbox`) 项目规划文档
 
-> 更新日期：2026-11-28  
+> 更新日期：2026-11-29  
 > 英文代号：`refbox` ｜ 默认站点名称：**RefBox** ｜ 默认副标题：**AI 参考库与视觉生成工作台**（后台可自定义）  
 > 定位：总体参考 **Posewear** 的产品形态，结合自建可控的登录管理机制、访客分级访问、先进生图 API 与 AI 操控编辑能力，以及 S3 / WebDAV 多存储源内容管理体系。
 
@@ -50,6 +50,6 @@
 | 阶段 | 范围与核心交付物 | 状态 |
 | :--- | :--- | :--- |
 | **Phase 1** | 工程底座与数据库全量 Schema + 初始化向导 / 登录注册 / RBAC 访客隔离 + Posewear 风格探索画廊 + 基础管理后台 | 已完成 |
-| **Phase 2** | S3 与 WebDAV 双存储驱动 + 多源管理后台 + `/api/media/[id]` 鉴权代理与 `sharp` WebP 缩略图缓存 + WebDAV 目录浏览与批量扫描导入 | 待开始 |
+| **Phase 2** | S3 与 WebDAV 双存储驱动 + 多源管理后台 + `/api/media/[id]` 鉴权代理与 `sharp` WebP 缩略图缓存 + WebDAV 目录浏览与批量扫描导入 | 已完成 |
 | **Phase 3** | Posewear 风格三槽位生图工作台（人物/姿势/服装）+ Google Gemini/Imagen 与 OpenAI 兼容驱动 + 前后对比滑块 + 应用内 AI 改图/反推/润色 | 待开始 |
 | **Phase 4** | 外部 AI 操控 REST API（`/api/v1/*` + PAT + OpenAPI）+ 全套自动化测试 + 单容器 `Dockerfile` / `docker-compose.yml` 与 VPS 部署指南 | 待开始 |

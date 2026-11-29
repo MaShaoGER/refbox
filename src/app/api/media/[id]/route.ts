@@ -1,15 +1,31 @@
-import fs from "node:fs";
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { mediaAssets } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { handleRouteError, jsonError } from "@/lib/http";
-import { getThumbsDir, getUploadsDir, safeResolveUnder } from "@/lib/paths";
 import { canViewMedia } from "@/lib/permissions";
 import { getPublicSiteSettings } from "@/lib/settings";
+import { normalizeSafeRelativePath } from "@/lib/storage/path-utils";
+import { readMediaBytes } from "@/lib/storage/service";
 
 export const dynamic = "force-dynamic";
+
+function isNotFoundError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const anyErr = err as {
+    code?: string;
+    name?: string;
+    status?: number;
+    $metadata?: { httpStatusCode?: number };
+  };
+  return (
+    anyErr.code === "ENOENT" ||
+    anyErr.name === "NoSuchKey" ||
+    anyErr.status === 404 ||
+    anyErr.$metadata?.httpStatusCode === 404
+  );
+}
 
 export async function GET(
   request: Request,
@@ -38,47 +54,59 @@ export async function GET(
       );
     }
 
+    if (!normalizeSafeRelativePath(asset.remotePath)) {
+      return jsonError("非法的资源路径", 400, "INVALID_PATH");
+    }
+
     const url = new URL(request.url);
-    const variant = url.searchParams.get("variant") === "thumb" ? "thumb" : "original";
+    const variant =
+      url.searchParams.get("variant") === "thumb" ? "thumb" : "original";
 
-    let filePath: string | null = null;
-    let contentType = asset.mimeType;
-
-    if (variant === "thumb" && asset.thumbPath) {
-      const candidate = safeResolveUnder(getThumbsDir(), asset.thumbPath);
-      if (!candidate) {
-        return jsonError("非法的资源路径", 400, "INVALID_PATH");
-      }
-      if (fs.existsSync(candidate)) {
-        filePath = candidate;
-        contentType = "image/webp";
-      }
-    }
-
-    if (!filePath) {
-      const origPath = safeResolveUnder(getUploadsDir(), asset.remotePath);
-      if (!origPath) {
-        return jsonError("非法的资源路径", 400, "INVALID_PATH");
-      }
-      if (!fs.existsSync(origPath)) {
-        return jsonError("媒体文件丢失", 404, "FILE_MISSING");
-      }
-      filePath = origPath;
-      contentType = asset.mimeType;
-    }
-
-    const bytes = fs.readFileSync(filePath);
+    const etag = `"${asset.sha256 ? asset.sha256.slice(0, 24) : asset.id}-${variant}"`;
+    const ifNoneMatch = request.headers.get("if-none-match");
     const cacheControl =
       asset.visibility === "PUBLIC"
         ? "public, max-age=3600, stale-while-revalidate=86400"
         : "private, no-store, max-age=0";
 
-    return new NextResponse(bytes, {
+    if (asset.visibility === "PUBLIC" && ifNoneMatch === etag) {
+      return new NextResponse(null, {
+        status: 304,
+        headers: {
+          ETag: etag,
+          "Cache-Control": cacheControl,
+        },
+      });
+    }
+
+    let payload: { bytes: Buffer; contentType: string };
+    try {
+      payload = await readMediaBytes(asset, variant);
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        err.message === "STORAGE_SOURCE_MISSING"
+      ) {
+        return jsonError("关联存储源不存在", 404, "STORAGE_SOURCE_MISSING");
+      }
+      if (isNotFoundError(err)) {
+        return jsonError("媒体文件丢失", 404, "FILE_MISSING");
+      }
+      console.error("[RefBox Media Proxy Error]", {
+        assetId: asset.id,
+        storageSourceId: asset.storageSourceId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return jsonError("无法从远端存储读取媒体文件", 502, "STORAGE_READ_FAILED");
+    }
+
+    return new NextResponse(new Uint8Array(payload.bytes), {
       status: 200,
       headers: {
-        "Content-Type": contentType,
-        "Content-Length": String(bytes.length),
+        "Content-Type": payload.contentType,
+        "Content-Length": String(payload.bytes.length),
         "Cache-Control": cacheControl,
+        ETag: etag,
         "X-Content-Type-Options": "nosniff",
       },
     });

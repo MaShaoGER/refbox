@@ -7,9 +7,16 @@ import { mediaAssets } from "@/db/schema";
 import { getClientIp, logAudit, requireUser } from "@/lib/auth";
 import { generateId, sha256Hex } from "@/lib/crypto";
 import { handleRouteError, jsonError } from "@/lib/http";
-import { ensureDataDirs, getThumbsDir, getUploadsDir } from "@/lib/paths";
+import { ensureDataDirs, getThumbsDir, safeResolveUnder } from "@/lib/paths";
 import { toMediaAssetDTO } from "@/lib/prompts-service";
 import { getPublicSiteSettings } from "@/lib/settings";
+import { formatStorageError } from "@/lib/storage/path-utils";
+import {
+  createDriverForSource,
+  generateWebpThumbnail,
+  getDefaultStorageSource,
+  getStorageSourceRow,
+} from "@/lib/storage/service";
 import type { Visibility } from "@/types/api";
 
 export const dynamic = "force-dynamic";
@@ -87,33 +94,62 @@ export async function POST(request: Request) {
         ? (visibilityRaw as Visibility)
         : site.defaultVisibility;
 
+    // Resolve target storage source (admins may optionally override via storageSourceId)
+    const requestedSourceId = formData.get("storageSourceId");
+    let targetSource = getDefaultStorageSource();
+    if (
+      auth.user.role === "ADMIN" &&
+      typeof requestedSourceId === "string" &&
+      requestedSourceId.trim()
+    ) {
+      const explicit = getStorageSourceRow(requestedSourceId.trim());
+      if (!explicit || !explicit.isEnabled) {
+        return jsonError("指定的存储源不存在或未启用", 400, "INVALID_STORAGE_SOURCE");
+      }
+      targetSource = explicit;
+    }
+
     ensureDataDirs();
     const now = new Date();
     const yearMonth = `${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
     const id = generateId();
     const origRelPath = `${yearMonth}/${id}.${detected.ext}`;
-    const thumbRelPath = `${yearMonth}/${id}-thumb.webp`;
+    const sourceSlug = targetSource.id.replace(/[^a-zA-Z0-9_-]/g, "_");
+    const thumbRelPath = `${sourceSlug}/${yearMonth}/${id}-thumb.webp`;
 
-    const origAbsPath = path.join(getUploadsDir(), origRelPath);
-    const thumbAbsPath = path.join(getThumbsDir(), thumbRelPath);
-    fs.mkdirSync(path.dirname(origAbsPath), { recursive: true });
-    fs.mkdirSync(path.dirname(thumbAbsPath), { recursive: true });
+    // Upload original bytes to the resolved storage driver (Local / S3 / WebDAV)
+    try {
+      const driver = createDriverForSource(targetSource);
+      await driver.putObject(origRelPath, buffer, detected.mime);
+    } catch (err) {
+      return jsonError(
+        `写入存储源「${targetSource.name}」失败：${formatStorageError(err)}`,
+        502,
+        "STORAGE_UPLOAD_FAILED"
+      );
+    }
 
-    fs.writeFileSync(origAbsPath, buffer);
-
-    await sharp(buffer, { animated: false })
-      .rotate()
-      .resize({ width: 640, withoutEnlargement: true })
-      .webp({ quality: 82 })
-      .toFile(thumbAbsPath);
+    // Generate local WebP thumbnail cache immediately
+    let savedThumbPath: string | null = null;
+    try {
+      const thumbAbsPath = safeResolveUnder(getThumbsDir(), thumbRelPath);
+      if (thumbAbsPath) {
+        const thumbBytes = await generateWebpThumbnail(buffer);
+        fs.mkdirSync(path.dirname(thumbAbsPath), { recursive: true });
+        fs.writeFileSync(thumbAbsPath, thumbBytes);
+        savedThumbPath = thumbRelPath;
+      }
+    } catch {
+      // Non-fatal: /api/media/[id]?variant=thumb can rebuild on demand
+    }
 
     const db = getDb();
     const createdAt = Date.now();
     const assetValues = {
       id,
-      storageSourceId: "local",
+      storageSourceId: targetSource.id,
       remotePath: origRelPath,
-      thumbPath: thumbRelPath,
+      thumbPath: savedThumbPath,
       mimeType: detected.mime,
       sizeBytes: buffer.length,
       width: metadata.width ?? null,
@@ -135,6 +171,8 @@ export async function POST(request: Request) {
         mimeType: detected.mime,
         sizeBytes: buffer.length,
         visibility,
+        storageSourceId: targetSource.id,
+        storageSourceType: targetSource.type,
       },
       ipAddress: getClientIp(request),
     });

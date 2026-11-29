@@ -3,6 +3,7 @@
 import * as React from "react";
 import {
   Compass,
+  HardDrive,
   LayoutDashboard,
   Sliders,
   Ticket,
@@ -12,12 +13,19 @@ import { useAuth, FullScreenLoader } from "@/components/auth-provider";
 import { ForbiddenGate, LoginRequiredGate, PageHeader } from "@/components/studio";
 import { OverviewPanel } from "@/components/admin/overview-panel";
 import { SettingsPanel } from "@/components/admin/settings-panel";
+import { StoragePanel } from "@/components/admin/storage-panel";
 import { UsersPanel } from "@/components/admin/users-panel";
 import { InvitesPanel } from "@/components/admin/invites-panel";
 import { RoadmapPanel } from "@/components/admin/roadmap-panel";
 import { cn } from "@/lib/utils";
 
-type AdminTab = "overview" | "settings" | "users" | "invites" | "roadmap";
+type AdminTab =
+  | "overview"
+  | "storage"
+  | "settings"
+  | "users"
+  | "invites"
+  | "roadmap";
 
 const NAV_ITEMS: Array<{
   id: AdminTab;
@@ -26,10 +34,11 @@ const NAV_ITEMS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: "overview", label: "概览", sub: "Overview", icon: LayoutDashboard },
+  { id: "storage", label: "存储源", sub: "S3 / DAV", icon: HardDrive },
   { id: "settings", label: "站点设置", sub: "Settings", icon: Sliders },
   { id: "users", label: "用户管理", sub: "Users", icon: Users },
   { id: "invites", label: "邀请码", sub: "Invites", icon: Ticket },
-  { id: "roadmap", label: "路线预览", sub: "Phase 2–4", icon: Compass },
+  { id: "roadmap", label: "路线预览", sub: "Phase 3–4", icon: Compass },
 ];
 
 export default function AdminPage() {
@@ -122,6 +131,7 @@ export default function AdminPage() {
         {/* Active panel */}
         <section key={tab} className="min-w-0 flex-1 animate-slide-up">
           {tab === "overview" && <OverviewPanel />}
+          {tab === "storage" && <StoragePanel />}
           {tab === "settings" && <SettingsPanel />}
           {tab === "users" && <UsersPanel />}
           {tab === "invites" && <InvitesPanel />}

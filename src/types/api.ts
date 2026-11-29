@@ -293,3 +293,155 @@ export interface AdminUpdateSettingsRequest {
   allowGuestBrowse?: boolean;
   defaultVisibility?: Visibility;
 }
+
+// --- Phase 2: Multi-Storage Sources & WebDAV Import ---
+
+export type StorageSourceType = "LOCAL" | "S3" | "WEBDAV";
+export type WebDavAuthType = "auto" | "password" | "digest" | "none";
+
+export interface LocalStorageConfigMasked {
+  root: string;
+}
+
+export interface S3StorageConfigMasked {
+  endpoint: string;
+  region: string;
+  bucket: string;
+  accessKeyId: string;
+  hasSecretAccessKey: boolean;
+  prefix: string;
+  forcePathStyle: boolean;
+  publicBaseUrl: string;
+}
+
+export interface WebDavStorageConfigMasked {
+  url: string;
+  username: string;
+  hasPassword: boolean;
+  authType: WebDavAuthType;
+  basePath: string;
+}
+
+export type StorageSourceConfigMasked =
+  | LocalStorageConfigMasked
+  | S3StorageConfigMasked
+  | WebDavStorageConfigMasked;
+
+export interface StorageSourceDTO {
+  id: string;
+  name: string;
+  type: StorageSourceType;
+  config: StorageSourceConfigMasked;
+  isDefault: boolean;
+  isEnabled: boolean;
+  lastTestedAt: number | null;
+  lastTestStatus: "OK" | "ERROR" | null;
+  lastTestMessage: string | null;
+  assetCount: number;
+  totalBytes: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AdminStorageListResponse {
+  items: StorageSourceDTO[];
+}
+
+export interface S3StorageConfigInput {
+  endpoint: string;
+  region?: string;
+  bucket: string;
+  accessKeyId: string;
+  secretAccessKey?: string;
+  prefix?: string;
+  forcePathStyle?: boolean;
+  publicBaseUrl?: string;
+}
+
+export interface WebDavStorageConfigInput {
+  url: string;
+  username?: string;
+  password?: string;
+  authType?: WebDavAuthType;
+  basePath?: string;
+}
+
+export interface AdminCreateStorageRequest {
+  name: string;
+  type: "S3" | "WEBDAV";
+  config: S3StorageConfigInput | WebDavStorageConfigInput;
+  isDefault?: boolean;
+  isEnabled?: boolean;
+}
+
+export interface AdminUpdateStorageRequest {
+  name?: string;
+  config?: S3StorageConfigInput | WebDavStorageConfigInput;
+  isDefault?: boolean;
+  isEnabled?: boolean;
+}
+
+export interface AdminTestStorageConfigRequest {
+  type: "S3" | "WEBDAV";
+  sourceId?: string;
+  config: S3StorageConfigInput | WebDavStorageConfigInput;
+}
+
+export interface StorageTestResponse {
+  ok: boolean;
+  message: string;
+  latencyMs: number;
+  source?: StorageSourceDTO;
+}
+
+export interface RemoteBrowseEntry {
+  name: string;
+  path: string;
+  kind: "directory" | "file";
+  sizeBytes: number;
+  mimeType: string | null;
+  lastModified: number | null;
+  isImage: boolean;
+  alreadyImported: boolean;
+  importedPromptId?: string | null;
+}
+
+export interface StorageBrowseResponse {
+  source: StorageSourceDTO;
+  currentPath: string;
+  parentPath: string | null;
+  entries: RemoteBrowseEntry[];
+}
+
+export interface WebDavImportRequest {
+  paths: string[];
+  recursive?: boolean;
+  category: PromptCategory;
+  visibility: Visibility;
+  tags?: string[];
+  skipExisting?: boolean;
+  generateThumbs?: boolean;
+  autoTagWithAi?: boolean;
+  maxFiles?: number;
+}
+
+export interface WebDavImportItemResult {
+  remotePath: string;
+  fileName: string;
+  promptId?: string;
+  mediaId?: string;
+  title?: string;
+  reason?: string;
+}
+
+export interface WebDavImportResponse {
+  sourceId: string;
+  scannedCount: number;
+  importedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  aiTagDeferred: boolean;
+  imported: WebDavImportItemResult[];
+  skipped: WebDavImportItemResult[];
+  failed: WebDavImportItemResult[];
+}
