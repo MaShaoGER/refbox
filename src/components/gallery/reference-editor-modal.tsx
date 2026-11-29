@@ -1,9 +1,21 @@
 "use client";
 
 import * as React from "react";
-import { ImagePlus, Loader2, Sparkles, Upload, X } from "lucide-react";
+import {
+  ClipboardList,
+  ImagePlus,
+  Languages,
+  Loader2,
+  Sparkles,
+  Upload,
+  Wand2,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import type {
+  AiAssistAction,
+  AiAssistResponse,
+  GenerationParamsFillResponse,
   MediaUploadResponse,
   PromptCategory,
   PromptItemDTO,
@@ -35,6 +47,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import type { ReferenceEditorDraft } from "./events";
 
 const ASPECT_PRESETS = ["1:1", "3:4", "4:5", "2:3", "9:16", "4:3", "16:9"];
 
@@ -42,12 +55,14 @@ export function ReferenceEditorModal({
   open,
   onOpenChange,
   editing,
+  initialDraft,
   suggestedTags,
   onSaved,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   editing: PromptItemDTO | null;
+  initialDraft?: ReferenceEditorDraft | null;
   suggestedTags: TagDTO[];
   onSaved: (item: PromptItemDTO, mode: "create" | "edit") => void;
 }) {
@@ -70,9 +85,17 @@ export function ReferenceEditorModal({
 
   const [coverMediaId, setCoverMediaId] = React.useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = React.useState<string | null>(null);
+  const [sourceType, setSourceType] = React.useState<"MANUAL" | "GENERATED">(
+    "MANUAL"
+  );
+  const [generationJobId, setGenerationJobId] = React.useState<string | null>(
+    null
+  );
   const [uploading, setUploading] = React.useState(false);
   const [dragging, setDragging] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
+  const [aiBusy, setAiBusy] = React.useState<AiAssistAction | null>(null);
+  const [fillingParams, setFillingParams] = React.useState(false);
   const fileRef = React.useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
@@ -92,8 +115,33 @@ export function ReferenceEditorModal({
       setCoverMediaId(editing.coverMediaId);
       setPreviewUrl(
         editing.coverMedia?.thumbUrl ||
-          (editing.coverMediaId ? `/api/media/${editing.coverMediaId}?variant=thumb` : null)
+          (editing.coverMediaId
+            ? `/api/media/${editing.coverMediaId}?variant=thumb`
+            : null)
       );
+      setSourceType("MANUAL");
+      setGenerationJobId(null);
+    } else if (initialDraft) {
+      setTitle(initialDraft.title ?? "");
+      setCategory(initialDraft.category ?? "FULL");
+      setVisibility(initialDraft.visibility ?? site?.defaultVisibility ?? "PUBLIC");
+      setPromptZh(initialDraft.promptZh ?? "");
+      setPromptEn(initialDraft.promptEn ?? "");
+      setNegativePrompt(initialDraft.negativePrompt ?? "");
+      setModelHint(initialDraft.modelHint ?? "");
+      setAspectRatio(initialDraft.aspectRatio ?? "3:4");
+      setNotes(initialDraft.notes ?? "");
+      setIsFeatured(false);
+      setTags(initialDraft.tags ?? []);
+      setCoverMediaId(initialDraft.coverMediaId ?? null);
+      setPreviewUrl(
+        initialDraft.previewUrl ??
+          (initialDraft.coverMediaId
+            ? `/api/media/${initialDraft.coverMediaId}?variant=thumb`
+            : null)
+      );
+      setSourceType(initialDraft.sourceType ?? "MANUAL");
+      setGenerationJobId(initialDraft.generationJobId ?? null);
     } else {
       setTitle("");
       setCategory("POSE");
@@ -108,9 +156,11 @@ export function ReferenceEditorModal({
       setTags([]);
       setCoverMediaId(null);
       setPreviewUrl(null);
+      setSourceType("MANUAL");
+      setGenerationJobId(null);
     }
     setTagInput("");
-  }, [open, editing, site?.defaultVisibility]);
+  }, [open, editing, initialDraft, site?.defaultVisibility]);
 
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
@@ -148,6 +198,108 @@ export function ReferenceEditorModal({
     }
   };
 
+  const runAiAssist = async (action: AiAssistAction) => {
+    if (action === "caption" && !coverMediaId) {
+      toast.error("请先上传参考图片再执行反推");
+      return;
+    }
+    if (
+      action !== "caption" &&
+      !promptZh.trim() &&
+      !promptEn.trim()
+    ) {
+      toast.error("请先填写中文或英文提示词");
+      return;
+    }
+
+    setAiBusy(action);
+    try {
+      const res = await api<AiAssistResponse>("/api/ai/assist", {
+        method: "POST",
+        json: {
+          action,
+          category,
+          promptZh: promptZh.trim() || undefined,
+          promptEn: promptEn.trim() || undefined,
+          mediaId: action === "caption" ? (coverMediaId ?? undefined) : undefined,
+        },
+      });
+      if (res.title && !title.trim()) setTitle(res.title);
+      if (action === "caption" && res.category && !isEdit) {
+        setCategory(res.category);
+      }
+      if (res.promptZh) setPromptZh(res.promptZh);
+      if (res.promptEn) setPromptEn(res.promptEn);
+      if (res.negativePrompt && !negativePrompt.trim()) {
+        setNegativePrompt(res.negativePrompt);
+      }
+      if (res.tags?.length) {
+        setTags((prev) => {
+          const merged = [...prev];
+          for (const t of res.tags!) {
+            if (!merged.some((x) => x.toLowerCase() === t.toLowerCase())) {
+              merged.push(t);
+            }
+          }
+          return merged.slice(0, 20);
+        });
+      }
+      toast.success(
+        action === "caption"
+          ? `已反推生成提示词与标签 (${res.modelId})`
+          : action === "translate"
+            ? `已完成双语对齐翻译 (${res.modelId})`
+            : `已润色并补全双语提示词 (${res.modelId})`
+      );
+    } catch (err) {
+      toast.error(errorMessage(err, "AI 助手调用失败"));
+    } finally {
+      setAiBusy(null);
+    }
+  };
+
+  const handleFillGenerationParams = async () => {
+    setFillingParams(true);
+    try {
+      const endpoint = generationJobId
+        ? `/api/ai/jobs/${encodeURIComponent(generationJobId)}/params`
+        : "/api/ai/jobs/latest/params";
+      const res = await api<GenerationParamsFillResponse>(endpoint);
+      if (
+        res.title &&
+        (!title.trim() || title.trim() === "工作台生成作品")
+      ) {
+        setTitle(res.title);
+      }
+      if (res.promptZh) setPromptZh(res.promptZh);
+      if (res.promptEn) setPromptEn(res.promptEn);
+      if (res.negativePrompt) setNegativePrompt(res.negativePrompt);
+      if (res.modelHint) setModelHint(res.modelHint);
+      if (res.aspectRatio) setAspectRatio(res.aspectRatio);
+      if (res.notes) setNotes(res.notes);
+      if (res.tags.length > 0) {
+        setTags((prev) => {
+          const merged = [...prev];
+          for (const t of res.tags) {
+            if (!merged.some((x) => x.toLowerCase() === t.toLowerCase())) {
+              merged.push(t);
+            }
+          }
+          return merged.slice(0, 20);
+        });
+      }
+      toast.success(
+        res.matchedSlotCount > 0
+          ? `已一键填入生图参数（融合了 ${res.matchedSlotCount} 个参考槽位提示词与标签）`
+          : "已一键填入生图参数"
+      );
+    } catch (err) {
+      toast.error(errorMessage(err, "获取生图参数失败"));
+    } finally {
+      setFillingParams(false);
+    }
+  };
+
   const addTag = (raw: string) => {
     const clean = raw.trim().replace(/^#/, "");
     if (!clean) return;
@@ -182,16 +334,20 @@ export function ReferenceEditorModal({
         coverMediaId,
         tags,
         ...(isAdmin ? { isFeatured } : {}),
+        ...(!isEdit && sourceType === "GENERATED"
+          ? { sourceType: "GENERATED" as const, generationJobId }
+          : {}),
       };
-      const res = isEdit && editing
-        ? await api<{ item: PromptItemDTO }>(`/api/prompts/${editing.id}`, {
-            method: "PATCH",
-            json: payload,
-          })
-        : await api<{ item: PromptItemDTO }>("/api/prompts", {
-            method: "POST",
-            json: payload,
-          });
+      const res =
+        isEdit && editing
+          ? await api<{ item: PromptItemDTO }>(`/api/prompts/${editing.id}`, {
+              method: "PATCH",
+              json: payload,
+            })
+          : await api<{ item: PromptItemDTO }>("/api/prompts", {
+              method: "POST",
+              json: payload,
+            });
       toast.success(isEdit ? "已保存修改" : "参考已发布");
       onSaved(res.item, isEdit ? "edit" : "create");
       onOpenChange(false);
@@ -210,9 +366,15 @@ export function ReferenceEditorModal({
     <Dialog open={open} onOpenChange={(o) => !saving && onOpenChange(o)}>
       <DialogContent size="xl">
         <DialogHeader>
-          <DialogTitle>{isEdit ? "编辑参考卡片" : "新建视觉参考"}</DialogTitle>
+          <DialogTitle>
+            {isEdit
+              ? "编辑参考卡片"
+              : sourceType === "GENERATED"
+                ? "收录生成作品至参考库"
+                : "新建视觉参考"}
+          </DialogTitle>
           <DialogDescription>
-            上传参考图并整理中英双语提示词，方便随时检索、复制或组合生图。
+            上传参考图并整理中英双语提示词，支持调用 AI 反推提示词、润色与双语互译。
           </DialogDescription>
         </DialogHeader>
 
@@ -286,6 +448,21 @@ export function ReferenceEditorModal({
                 />
               </div>
 
+              {coverMediaId && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  className="h-8 border-amber/25 bg-amber/[0.08] text-xs text-amber hover:bg-amber/15"
+                  loading={aiBusy === "caption"}
+                  disabled={Boolean(aiBusy)}
+                  onClick={() => void runAiAssist("caption")}
+                >
+                  <Sparkles className="size-3.5" />
+                  AI 反推提示词与打标
+                </Button>
+              )}
+
               {previewUrl && (
                 <Button
                   type="button"
@@ -356,6 +533,55 @@ export function ReferenceEditorModal({
                     </SelectContent>
                   </Select>
                 </Field>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2">
+                <span className="text-[11.5px] text-muted">
+                  快捷填充与 AI 辅助
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={generationJobId ? "secondary" : "ghost"}
+                    className={cn(
+                      "h-7 px-2.5 text-xs",
+                      generationJobId
+                        ? "border-amber/35 bg-amber/10 text-amber hover:bg-amber/20"
+                        : "text-ivory/85"
+                    )}
+                    loading={fillingParams}
+                    disabled={Boolean(aiBusy) || fillingParams}
+                    onClick={() => void handleFillGenerationParams()}
+                  >
+                    <ClipboardList className="size-3.5" />
+                    {generationJobId ? "一键填入生图参数" : "填入最近生图参数"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2.5 text-xs text-amber hover:text-amber-soft"
+                    loading={aiBusy === "enhance"}
+                    disabled={Boolean(aiBusy) || fillingParams}
+                    onClick={() => void runAiAssist("enhance")}
+                  >
+                    <Wand2 className="size-3.5" />
+                    AI 润色补全
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2.5 text-xs"
+                    loading={aiBusy === "translate"}
+                    disabled={Boolean(aiBusy) || fillingParams}
+                    onClick={() => void runAiAssist("translate")}
+                  >
+                    <Languages className="size-3.5" />
+                    中英互译
+                  </Button>
+                </div>
               </div>
 
               <Field label="中文提示词" htmlFor="ref-zh">

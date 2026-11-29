@@ -8,10 +8,13 @@ import { encryptSecret } from "@/lib/crypto";
 
 export type RefBoxDb = BetterSQLite3Database<typeof schema>;
 
+const CURRENT_SCHEMA_VERSION = 2;
+
 interface DbContainer {
   dbPath: string;
   sqlite: Database.Database;
   db: RefBoxDb;
+  schemaVersion?: number;
 }
 
 declare global {
@@ -163,6 +166,7 @@ CREATE TABLE IF NOT EXISTS ai_providers (
   api_key_encrypted TEXT NOT NULL,
   models_json TEXT NOT NULL DEFAULT '[]',
   default_model TEXT,
+  capability TEXT NOT NULL DEFAULT 'BOTH',
   scope TEXT NOT NULL DEFAULT 'GLOBAL',
   owner_id TEXT REFERENCES users(id) ON DELETE CASCADE,
   is_default INTEGER NOT NULL DEFAULT 0,
@@ -242,10 +246,30 @@ function ensureDefaultLocalStorage(sqlite: Database.Database): void {
   }
 }
 
+function ensureSchemaMigrations(sqlite: Database.Database): void {
+  const columns = sqlite
+    .prepare("PRAGMA table_info(ai_providers)")
+    .all() as Array<{ name: string }>;
+  const hasCapability = columns.some((col) => col.name === "capability");
+  if (!hasCapability) {
+    sqlite.exec(
+      "ALTER TABLE ai_providers ADD COLUMN capability TEXT NOT NULL DEFAULT 'BOTH'"
+    );
+  }
+}
+
 function getContainer(): DbContainer {
   const dbPath = getDbPath();
   if (globalThis.__refboxDbContainer) {
     if (globalThis.__refboxDbContainer.dbPath === dbPath) {
+      if (globalThis.__refboxDbContainer.schemaVersion !== CURRENT_SCHEMA_VERSION) {
+        ensureSchemaMigrations(globalThis.__refboxDbContainer.sqlite);
+        globalThis.__refboxDbContainer.db = drizzle(
+          globalThis.__refboxDbContainer.sqlite,
+          { schema }
+        );
+        globalThis.__refboxDbContainer.schemaVersion = CURRENT_SCHEMA_VERSION;
+      }
       return globalThis.__refboxDbContainer;
     }
     try {
@@ -268,10 +292,16 @@ function getContainer(): DbContainer {
   sqlite.pragma("busy_timeout = 5000");
 
   sqlite.exec(BOOTSTRAP_SQL);
+  ensureSchemaMigrations(sqlite);
   ensureDefaultLocalStorage(sqlite);
 
   const db = drizzle(sqlite, { schema });
-  const container: DbContainer = { dbPath, sqlite, db };
+  const container: DbContainer = {
+    dbPath,
+    sqlite,
+    db,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+  };
   globalThis.__refboxDbContainer = container;
   return container;
 }

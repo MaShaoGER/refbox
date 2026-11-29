@@ -229,6 +229,9 @@ export const aiProviders = sqliteTable(
     apiKeyEncrypted: text("api_key_encrypted").notNull(),
     modelsJson: text("models_json").notNull().default("[]"),
     defaultModel: text("default_model"),
+    capability: text("capability", { enum: ["IMAGE", "CHAT", "BOTH"] })
+      .notNull()
+      .default("BOTH"),
     scope: text("scope", { enum: ["GLOBAL", "USER"] })
       .notNull()
       .default("GLOBAL"),

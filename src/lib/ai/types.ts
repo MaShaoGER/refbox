@@ -1,0 +1,115 @@
+import type {
+  AiAssistAction,
+  AiProviderCapability,
+  AiProviderScope,
+  AiProviderType,
+  GenerationMode,
+  PromptCategory,
+} from "@/types/api";
+
+export interface InputReferenceImage {
+  slot: string;
+  roleLabel: string;
+  buffer: Buffer;
+  mimeType: string;
+}
+
+export interface DriverGenerateInput {
+  modelId: string;
+  mode: GenerationMode;
+  prompt: string;
+  negativePrompt?: string;
+  aspectRatio?: string | null;
+  references: InputReferenceImage[];
+}
+
+export interface DriverGenerateResult {
+  imageBuffer: Buffer;
+  mimeType: string;
+  revisedPrompt?: string;
+}
+
+export interface DriverAssistInput {
+  action: AiAssistAction;
+  modelId: string;
+  prompt?: string;
+  promptZh?: string;
+  promptEn?: string;
+  category?: PromptCategory;
+  image?: { buffer: Buffer; mimeType: string };
+}
+
+export interface DriverAssistResult {
+  title?: string;
+  category?: PromptCategory;
+  promptZh: string;
+  promptEn: string;
+  negativePrompt?: string;
+  tags?: string[];
+  modelId: string;
+}
+
+export interface DriverProviderTestResult {
+  ok: boolean;
+  message: string;
+  latencyMs: number;
+  detectedModels?: string[];
+}
+
+export interface DecryptedAiProvider {
+  id: string;
+  name: string;
+  providerType: AiProviderType;
+  baseUrl: string | null;
+  apiKey: string;
+  models: string[];
+  defaultModel: string | null;
+  capability: AiProviderCapability;
+  scope: AiProviderScope;
+  ownerId: string | null;
+}
+
+export const GEMINI_IMAGE_MODELS = [
+  "gemini-2.5-flash-image",
+  "imagen-3.0-generate-002",
+] as const;
+
+export const GEMINI_CHAT_MODELS = [
+  "gemini-2.5-flash",
+  "gemini-2.5-pro",
+] as const;
+
+export const OPENAI_IMAGE_MODELS = [
+  "gpt-image-1",
+  "dall-e-3",
+] as const;
+
+export const OPENAI_CHAT_MODELS = [
+  "gpt-4o-mini",
+  "gpt-4o",
+] as const;
+
+export const GEMINI_RECOMMENDED_MODELS = [
+  "gemini-2.5-flash-image",
+  "gemini-2.5-flash",
+  "imagen-3.0-generate-002",
+] as const;
+
+export const OPENAI_RECOMMENDED_MODELS = [
+  "gpt-image-1",
+  "gpt-4o-mini",
+  "dall-e-3",
+] as const;
+
+export const DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com";
+export const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
+
+export function formatAiError(err: unknown): string {
+  if (err instanceof Error) {
+    if (err.name === "TimeoutError" || err.name === "AbortError") {
+      return "请求上游 AI 接口超时，请稍后重试或检查网络连通性";
+    }
+    return err.message;
+  }
+  return String(err || "未知 AI 接口错误");
+}

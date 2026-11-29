@@ -55,6 +55,14 @@ const ACTION_LABELS: Record<string, string> = {
   "admin.storage.delete": "删除存储源",
   "admin.storage.test": "测试存储连通性",
   "admin.storage.import": "批量导入远端素材",
+  "admin.ai.create": "添加全局 AI 渠道",
+  "admin.ai.update": "更新全局 AI 渠道",
+  "admin.ai.delete": "删除全局 AI 渠道",
+  "admin.ai.test": "测试 AI 渠道连通性",
+  "ai.provider.create": "添加个人 AI 渠道",
+  "ai.provider.update": "更新个人 AI 渠道",
+  "ai.provider.delete": "删除个人 AI 渠道",
+  "ai.generate": "工作台生图",
 };
 
 function actionLabel(action: string) {

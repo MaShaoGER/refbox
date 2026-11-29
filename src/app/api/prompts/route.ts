@@ -40,6 +40,8 @@ const createPromptSchema = z.object({
   extraMediaIds: z.array(z.string().trim()).max(12).optional().default([]),
   tags: z.array(z.string().trim()).max(20).optional().default([]),
   isFeatured: z.boolean().optional(),
+  sourceType: z.enum(["MANUAL", "GENERATED"]).optional(),
+  generationJobId: z.string().trim().max(80).nullable().optional(),
 });
 
 export async function GET(request: Request) {
@@ -240,8 +242,10 @@ export async function POST(request: Request) {
         aspectRatio: data.aspectRatio || null,
         coverMediaId,
         extraMediaIds: JSON.stringify(extraMediaIds),
-        sourceType: "MANUAL",
-        sourceMeta: null,
+        sourceType: data.sourceType ?? "MANUAL",
+        sourceMeta: data.generationJobId
+          ? JSON.stringify({ generationJobId: data.generationJobId })
+          : null,
         authorId: auth.user.id,
         isFeatured,
         copyCount: 0,

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useRouter } from "next/navigation";
 import {
   Check,
   Copy,
@@ -106,6 +107,7 @@ export function ReferenceDetailModal({
   onEdit: (item: PromptItemDTO) => void;
   onDeleted: (id: string) => void;
 }) {
+  const router = useRouter();
   const [cachedItem, setCachedItem] = React.useState<PromptItemDTO | null>(propItem);
   const [confirmOpen, setConfirmOpen] = React.useState(false);
   const [activeMediaId, setActiveMediaId] = React.useState<string | null>(null);
@@ -298,20 +300,36 @@ export function ReferenceDetailModal({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] bg-black/25 px-6 py-3.5">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  disabled
-                  title="Phase 3 三槽位组合生图工作台即将上线"
-                >
-                  <Wand2 />
-                  载入三槽位工作台
-                  <Badge variant="amber" size="sm" className="ml-1">
-                    <Sparkles />
-                    Phase 3
-                  </Badge>
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="accent"
+                    size="sm"
+                    onClick={() => {
+                      onOpenChange(false);
+                      router.push(`/workbench?loadPromptId=${encodeURIComponent(item.id)}`);
+                    }}
+                  >
+                    <Wand2 />
+                    载入生图工作台
+                  </Button>
+                  {item.coverMediaId && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        onOpenChange(false);
+                        router.push(
+                          `/workbench?loadPromptId=${encodeURIComponent(item.id)}&mode=edit`
+                        );
+                      }}
+                    >
+                      <Sparkles />
+                      以此图改图
+                    </Button>
+                  )}
+                </div>
 
                 {item.canEdit && (
                   <div className="flex items-center gap-2">

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Toaster } from "sonner";
 import { AuthProvider } from "@/components/auth-provider";
 import { Navbar } from "@/components/navbar";
+import { GlobalReferenceEditor } from "@/components/gallery/global-reference-editor";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -26,6 +27,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <Navbar />
             <main className="flex flex-1 flex-col">{children}</main>
           </div>
+          <GlobalReferenceEditor />
         </AuthProvider>
         <Toaster
           theme="dark"

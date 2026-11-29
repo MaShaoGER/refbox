@@ -595,10 +595,10 @@ export function WebDavBrowserPanel({
                 <div>
                   <div className="flex items-center gap-1.5 text-xs font-medium text-ivory">
                     <Sparkles className="size-3.5 text-amber" />
-                    标记待 AI 反推打标
+                    AI 自动反推提示词与打标
                   </div>
                   <div className="text-[11px] text-muted">
-                    预留 Phase 3 接入模型后自动补全提示词
+                    已配置 AI 渠道时导入即刻反推双语提示词与标签
                   </div>
                 </div>
                 <Switch checked={autoTagWithAi} onCheckedChange={setAutoTagWithAi} />

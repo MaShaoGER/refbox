@@ -1,11 +1,13 @@
 "use client";
 
 import * as React from "react";
+import { useSearchParams } from "next/navigation";
 import {
   Compass,
   HardDrive,
   LayoutDashboard,
   Sliders,
+  Sparkles,
   Ticket,
   Users,
 } from "lucide-react";
@@ -14,6 +16,7 @@ import { ForbiddenGate, LoginRequiredGate, PageHeader } from "@/components/studi
 import { OverviewPanel } from "@/components/admin/overview-panel";
 import { SettingsPanel } from "@/components/admin/settings-panel";
 import { StoragePanel } from "@/components/admin/storage-panel";
+import { AiProvidersPanel } from "@/components/admin/ai-providers-panel";
 import { UsersPanel } from "@/components/admin/users-panel";
 import { InvitesPanel } from "@/components/admin/invites-panel";
 import { RoadmapPanel } from "@/components/admin/roadmap-panel";
@@ -21,6 +24,7 @@ import { cn } from "@/lib/utils";
 
 type AdminTab =
   | "overview"
+  | "ai"
   | "storage"
   | "settings"
   | "users"
@@ -34,16 +38,31 @@ const NAV_ITEMS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: "overview", label: "概览", sub: "Overview", icon: LayoutDashboard },
+  { id: "ai", label: "AI 渠道", sub: "Gemini / OAI", icon: Sparkles },
   { id: "storage", label: "存储源", sub: "S3 / DAV", icon: HardDrive },
   { id: "settings", label: "站点设置", sub: "Settings", icon: Sliders },
   { id: "users", label: "用户管理", sub: "Users", icon: Users },
   { id: "invites", label: "邀请码", sub: "Invites", icon: Ticket },
-  { id: "roadmap", label: "路线预览", sub: "Phase 3–4", icon: Compass },
+  { id: "roadmap", label: "路线预览", sub: "Phase 4", icon: Compass },
 ];
 
-export default function AdminPage() {
+const VALID_TABS = new Set<AdminTab>(NAV_ITEMS.map((i) => i.id));
+
+function AdminConsoleInner() {
   const { user, site, loading, isAdmin } = useAuth();
-  const [tab, setTab] = React.useState<AdminTab>("overview");
+  const searchParams = useSearchParams();
+  const initialTabParam = searchParams.get("tab") as AdminTab | null;
+  const [tab, setTab] = React.useState<AdminTab>(() =>
+    initialTabParam && VALID_TABS.has(initialTabParam)
+      ? initialTabParam
+      : "overview"
+  );
+
+  React.useEffect(() => {
+    if (initialTabParam && VALID_TABS.has(initialTabParam)) {
+      setTab(initialTabParam);
+    }
+  }, [initialTabParam]);
 
   if (loading) return <FullScreenLoader label="加载管理控制台…" />;
   if (!user) {
@@ -64,7 +83,7 @@ export default function AdminPage() {
       <PageHeader
         eyebrow="Admin Console"
         title="管理后台"
-        description={`${site?.siteName ?? "RefBox"} 站点配置、成员权限与访问控制。`}
+        description={`${site?.siteName ?? "RefBox"} 站点配置、AI 生图渠道、存储源与成员权限控制。`}
         className="mb-8"
       />
 
@@ -131,6 +150,7 @@ export default function AdminPage() {
         {/* Active panel */}
         <section key={tab} className="min-w-0 flex-1 animate-slide-up">
           {tab === "overview" && <OverviewPanel />}
+          {tab === "ai" && <AiProvidersPanel />}
           {tab === "storage" && <StoragePanel />}
           {tab === "settings" && <SettingsPanel />}
           {tab === "users" && <UsersPanel />}
@@ -139,5 +159,13 @@ export default function AdminPage() {
         </section>
       </div>
     </div>
+  );
+}
+
+export default function AdminPage() {
+  return (
+    <React.Suspense fallback={<FullScreenLoader label="加载管理控制台…" />}>
+      <AdminConsoleInner />
+    </React.Suspense>
   );
 }

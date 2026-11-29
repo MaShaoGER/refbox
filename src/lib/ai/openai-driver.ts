@@ -1,0 +1,778 @@
+import {
+  buildAssistPrompts,
+  buildGenerationPrompt,
+  extractJsonFromText,
+  sanitizeCategory,
+  sanitizeTags,
+} from "./prompt-builder";
+import {
+  DEFAULT_OPENAI_BASE_URL,
+  type DecryptedAiProvider,
+  type DriverAssistInput,
+  type DriverAssistResult,
+  type DriverGenerateInput,
+  type DriverGenerateResult,
+  type DriverProviderTestResult,
+} from "./types";
+
+export function normalizeOpenAiBaseUrl(baseUrl?: string | null): string {
+  const raw = (baseUrl || "").trim() || DEFAULT_OPENAI_BASE_URL;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error("OpenAI 兼容 Base URL 格式无效，请提供完整的 http:// 或 https:// 地址");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("OpenAI 兼容 Base URL 仅支持 http:// 或 https:// 协议");
+  }
+  const clean = raw.replace(/\/+$/, "");
+  if (parsed.pathname === "" || parsed.pathname === "/") {
+    return `${clean}/v1`;
+  }
+  return clean;
+}
+
+async function readErrorMessage(res: Response): Promise<string> {
+  const text = await res.text().catch(() => "");
+  if (!text) return `HTTP ${res.status} ${res.statusText}`;
+  try {
+    const json = JSON.parse(text) as {
+      error?: { message?: string } | string;
+      message?: string;
+    };
+    if (typeof json.error === "string") return json.error;
+    if (json.error?.message) return json.error.message;
+    if (json.message) return json.message;
+  } catch {
+    // ignore
+  }
+  return text.slice(0, 300);
+}
+
+function aspectRatioToOpenAiSize(
+  aspectRatio: string | null | undefined,
+  modelId: string
+): string {
+  const isDallE3 = modelId.toLowerCase().includes("dall-e-3");
+  switch (aspectRatio?.trim()) {
+    case "3:4":
+    case "2:3":
+    case "4:5":
+    case "9:16":
+      return isDallE3 ? "1024x1792" : "1024x1536";
+    case "4:3":
+    case "3:2":
+    case "16:9":
+    case "21:9":
+      return isDallE3 ? "1792x1024" : "1536x1024";
+    case "1:1":
+    default:
+      return "1024x1024";
+  }
+}
+
+export async function testOpenAiConnection(params: {
+  baseUrl?: string | null;
+  apiKey: string;
+  model?: string | null;
+}): Promise<DriverProviderTestResult> {
+  const start = Date.now();
+  try {
+    const v1 = normalizeOpenAiBaseUrl(params.baseUrl);
+    const res = await fetch(`${v1}/models`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${params.apiKey}`,
+      },
+      signal: AbortSignal.timeout(15_000),
+    });
+
+    if (res.ok) {
+      const data = (await res.json()) as {
+        data?: Array<{ id?: string }>;
+      };
+      const models = Array.from(
+        new Set(
+          (data.data ?? [])
+            .map((m) => (m.id || "").trim())
+            .filter(Boolean)
+        )
+      ).sort((a, b) => a.localeCompare(b));
+      return {
+        ok: true,
+        message: `连接成功，已发现 ${models.length} 个模型`,
+        latencyMs: Date.now() - start,
+        detectedModels: models.slice(0, 500),
+      };
+    }
+
+    // Some OpenAI-compatible proxies disable GET /models; fallback to lightweight chat ping if model provided
+    if (res.status === 404 && params.model?.trim()) {
+      const ping = await fetch(`${v1}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${params.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: params.model.trim(),
+          messages: [{ role: "user", content: "ping" }],
+          max_tokens: 4,
+        }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (ping.ok) {
+        return {
+          ok: true,
+          message: "连接成功（已通过对话接口完成鉴权验证）",
+          latencyMs: Date.now() - start,
+        };
+      }
+      const pingMsg = await readErrorMessage(ping);
+      return {
+        ok: false,
+        message: `接口验证失败 (${ping.status}): ${pingMsg}`,
+        latencyMs: Date.now() - start,
+      };
+    }
+
+    const msg = await readErrorMessage(res);
+    return {
+      ok: false,
+      message: `接口返回错误 (${res.status}): ${msg}`,
+      latencyMs: Date.now() - start,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : "连接 OpenAI 兼容接口失败",
+      latencyMs: Date.now() - start,
+    };
+  }
+}
+
+async function fetchRemoteImageUrl(urlStr: string): Promise<{
+  imageBuffer: Buffer;
+  mimeType: string;
+}> {
+  let parsed: URL;
+  try {
+    parsed = new URL(urlStr);
+  } catch {
+    throw new Error("上游返回的图像 URL 格式无效");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("不支持的图像 URL 协议");
+  }
+  const imgRes = await fetch(parsed.toString(), {
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!imgRes.ok) {
+    throw new Error(`下载生成结果图片失败 (${imgRes.status})`);
+  }
+  const contentType = imgRes.headers.get("content-type") || "image/png";
+  const arr = await imgRes.arrayBuffer();
+  return {
+    imageBuffer: Buffer.from(arr),
+    mimeType: contentType.split(";")[0]?.trim() || "image/png",
+  };
+}
+
+async function resolveImageDataItem(item: {
+  b64_json?: string;
+  url?: string;
+  revised_prompt?: string;
+}): Promise<DriverGenerateResult> {
+  if (item.b64_json) {
+    return {
+      imageBuffer: Buffer.from(item.b64_json, "base64"),
+      mimeType: "image/png",
+      revisedPrompt: item.revised_prompt,
+    };
+  }
+  if (item.url) {
+    const fetched = await fetchRemoteImageUrl(item.url);
+    return {
+      ...fetched,
+      revisedPrompt: item.revised_prompt,
+    };
+  }
+  throw new Error("OpenAI 兼容接口未返回图像内容");
+}
+
+function extractTextFromMessageContent(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === "string") return part;
+        if (part && typeof part === "object") {
+          const rec = part as Record<string, unknown>;
+          if (typeof rec.text === "string") return rec.text;
+          if (rec.image_url && typeof rec.image_url === "object") {
+            const url = (rec.image_url as { url?: unknown }).url;
+            if (typeof url === "string") return url;
+          }
+          if (typeof rec.url === "string") return rec.url;
+        }
+        return "";
+      })
+      .filter(Boolean)
+      .join("\n");
+  }
+  return "";
+}
+
+function collectChatImagesFromPayload(payload: unknown): {
+  b64?: string;
+  mimeType?: string;
+  text: string;
+} {
+  if (!payload || typeof payload !== "object") return { text: "" };
+  const root = payload as {
+    choices?: Array<{
+      message?: {
+        content?: unknown;
+        images?: Array<{
+          b64_json?: string;
+          url?: string;
+          image_url?: { url?: string };
+        }>;
+      };
+      delta?: {
+        content?: unknown;
+        images?: Array<{
+          b64_json?: string;
+          url?: string;
+          image_url?: { url?: string };
+        }>;
+      };
+    }>;
+    data?: Array<{ b64_json?: string; url?: string }>;
+  };
+
+  // Support OpenAI-style { data: [...] } returned inside chat wrapper
+  if (Array.isArray(root.data) && root.data[0]) {
+    if (root.data[0].b64_json) {
+      return { b64: root.data[0].b64_json, mimeType: "image/png", text: "" };
+    }
+    if (root.data[0].url) {
+      return { text: root.data[0].url };
+    }
+  }
+
+  const choice = root.choices?.[0];
+  const msgObj = choice?.message ?? choice?.delta;
+  const images = msgObj?.images;
+  if (Array.isArray(images)) {
+    for (const img of images) {
+      if (img?.b64_json) {
+        return { b64: img.b64_json, mimeType: "image/png", text: "" };
+      }
+      const candidate = img?.image_url?.url ?? img?.url;
+      if (typeof candidate === "string" && candidate.trim()) {
+        return { text: candidate.trim() };
+      }
+    }
+  }
+
+  return { text: extractTextFromMessageContent(msgObj?.content) };
+}
+
+async function resolveImageFromText(raw: string): Promise<DriverGenerateResult | null> {
+  // 1. Check data URI (data:image/...;base64,...)
+  const dataUriMatch = raw.match(
+    /data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)/
+  );
+  if (dataUriMatch?.[2]) {
+    return {
+      imageBuffer: Buffer.from(dataUriMatch[2].replace(/\s+/g, ""), "base64"),
+      mimeType: dataUriMatch[1] || "image/png",
+    };
+  }
+
+  // 2. Check Markdown image link ![...](https://...) or bare image URL
+  const mdUrlMatch = raw.match(/!\[[^\]]*]\((https?:\/\/[^\s)]+)\)/i);
+  const urlCandidate =
+    mdUrlMatch?.[1] ?? raw.match(/https?:\/\/[^\s"'<>)]+/i)?.[0];
+  if (urlCandidate) {
+    return fetchRemoteImageUrl(urlCandidate);
+  }
+  return null;
+}
+
+class UpstreamHttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function generateViaChatCompletions(
+  v1: string,
+  provider: DecryptedAiProvider,
+  modelId: string,
+  builtPrompt: string,
+  references: DriverGenerateInput["references"]
+): Promise<DriverGenerateResult> {
+  const contentParts: Array<Record<string, unknown>> = [];
+  references.forEach((ref, idx) => {
+    const label = (ref.roleLabel || ref.slot || `REF_${idx + 1}`).toUpperCase();
+    contentParts.push({ type: "text", text: `[Reference Image ${idx + 1} - ${label}]` });
+    contentParts.push({
+      type: "image_url",
+      image_url: {
+        url: `data:${ref.mimeType};base64,${ref.buffer.toString("base64")}`,
+      },
+    });
+  });
+  contentParts.push({ type: "text", text: builtPrompt });
+
+  const res = await fetch(`${v1}/chat/completions`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${provider.apiKey}`,
+    },
+    body: JSON.stringify({
+      model: modelId,
+      messages: [
+        {
+          role: "user",
+          content: references.length > 0 ? contentParts : builtPrompt,
+        },
+      ],
+    }),
+    signal: AbortSignal.timeout(120_000),
+  });
+
+  if (!res.ok) {
+    const msg = await readErrorMessage(res);
+    throw new UpstreamHttpError(
+      res.status,
+      `生图接口调用失败 (${res.status}): ${msg}`
+    );
+  }
+
+  const contentType = (res.headers.get("content-type") || "").toLowerCase();
+  const bodyText = await res.text();
+
+  // Handle SSE stream chunks if relay forces text/event-stream
+  if (contentType.includes("text/event-stream") || bodyText.trimStart().startsWith("data:")) {
+    let combined = "";
+    for (const line of bodyText.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("data:")) continue;
+      const chunk = trimmed.slice(5).trim();
+      if (!chunk || chunk === "[DONE]") continue;
+      try {
+        const parsed = JSON.parse(chunk);
+        const extracted = collectChatImagesFromPayload(parsed);
+        if (extracted.b64) {
+          return {
+            imageBuffer: Buffer.from(extracted.b64, "base64"),
+            mimeType: extracted.mimeType || "image/png",
+          };
+        }
+        if (extracted.text) combined += extracted.text;
+      } catch {
+        // ignore non-json SSE line
+      }
+    }
+    const resolved = await resolveImageFromText(combined);
+    if (resolved) return resolved;
+    throw new Error(
+      combined
+        ? `模型未返回有效图像: ${combined.slice(0, 200)}`
+        : "模型未返回有效图像数据"
+    );
+  }
+
+  let data: unknown;
+  try {
+    data = JSON.parse(bodyText);
+  } catch {
+    const fallbackResolved = await resolveImageFromText(bodyText);
+    if (fallbackResolved) return fallbackResolved;
+    throw new Error(`无法解析上游响应: ${bodyText.slice(0, 200)}`);
+  }
+
+  const extracted = collectChatImagesFromPayload(data);
+  if (extracted.b64) {
+    return {
+      imageBuffer: Buffer.from(extracted.b64, "base64"),
+      mimeType: extracted.mimeType || "image/png",
+    };
+  }
+  const resolved = await resolveImageFromText(extracted.text);
+  if (resolved) return resolved;
+
+  throw new Error(
+    extracted.text
+      ? `模型未返回有效图像: ${extracted.text.slice(0, 200)}`
+      : "模型未返回有效图像数据"
+  );
+}
+
+function shouldPreferChatImageEndpoint(modelId: string): boolean {
+  const lower = modelId.toLowerCase();
+  return (
+    lower.includes("gpt-4o-image") ||
+    lower.includes("gemini") ||
+    lower.includes("midjourney") ||
+    lower.includes("-chat")
+  );
+}
+
+export function isLikelyImageOnlyModel(modelId: string): boolean {
+  const lower = modelId.toLowerCase();
+  return (
+    lower.includes("dall-e") ||
+    lower.includes("gpt-image") ||
+    lower.includes("imagen") ||
+    lower.includes("midjourney") ||
+    lower.startsWith("mj") ||
+    lower.includes("seedream") ||
+    lower.includes("nano-banana") ||
+    lower.includes("flux") ||
+    lower.includes("ideogram") ||
+    lower.includes("kolors") ||
+    lower.includes("-image")
+  );
+}
+
+async function generateViaImagesEndpoint(
+  v1: string,
+  provider: DecryptedAiProvider,
+  modelId: string,
+  builtPrompt: string,
+  aspectRatio: string | null | undefined,
+  references: DriverGenerateInput["references"]
+): Promise<DriverGenerateResult> {
+  const size = aspectRatioToOpenAiSize(aspectRatio, modelId);
+  const lower = modelId.toLowerCase();
+  const omitResponseFormatByDefault =
+    lower.startsWith("gpt-image") ||
+    lower.includes("nano-banana") ||
+    lower.includes("seedream");
+
+  // 1. Pure Text-to-Image -> /images/generations
+  if (references.length === 0) {
+    const sendGen = async (opts: {
+      withResponseFormat: boolean;
+      withSize: boolean;
+    }) =>
+      fetch(`${v1}/images/generations`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${provider.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: modelId,
+          prompt: builtPrompt,
+          n: 1,
+          ...(opts.withSize ? { size } : {}),
+          ...(opts.withResponseFormat ? { response_format: "b64_json" } : {}),
+        }),
+        signal: AbortSignal.timeout(120_000),
+      });
+
+    let withResponseFormat = !omitResponseFormatByDefault;
+    let withSize = true;
+    let res = await sendGen({ withResponseFormat, withSize });
+
+    if (!res.ok && res.status === 400) {
+      const errText = await readErrorMessage(res);
+      const lowErr = errText.toLowerCase();
+      if (withResponseFormat && lowErr.includes("response_format")) {
+        withResponseFormat = false;
+        res = await sendGen({ withResponseFormat, withSize });
+      } else if (withSize && (lowErr.includes("size") || lowErr.includes("aspect"))) {
+        withSize = false;
+        res = await sendGen({ withResponseFormat, withSize });
+      } else {
+        throw new UpstreamHttpError(400, `生图失败 (400): ${errText}`);
+      }
+    }
+
+    if (!res.ok) {
+      const msg = await readErrorMessage(res);
+      throw new UpstreamHttpError(
+        res.status,
+        `生图接口调用失败 (${res.status}): ${msg}`
+      );
+    }
+
+    const payload = (await res.json()) as {
+      data?: Array<{ b64_json?: string; url?: string; revised_prompt?: string }>;
+    };
+    const item = payload.data?.[0];
+    if (!item) {
+      throw new Error("OpenAI 兼容接口未返回图像结果");
+    }
+    return resolveImageDataItem(item);
+  }
+
+  // 2. Reference / Edit -> multipart /images/edits
+  const buildFormData = (withSize: boolean) => {
+    const fd = new FormData();
+    fd.append("model", modelId);
+    fd.append("prompt", builtPrompt);
+    fd.append("n", "1");
+    if (withSize) fd.append("size", size);
+
+    if (references.length === 1) {
+      const ref = references[0];
+      const ext = ref.mimeType.includes("png")
+        ? "png"
+        : ref.mimeType.includes("webp")
+          ? "webp"
+          : "jpg";
+      fd.append(
+        "image",
+        new Blob([new Uint8Array(ref.buffer)], { type: ref.mimeType }),
+        `ref-1.${ext}`
+      );
+    } else {
+      references.forEach((ref, idx) => {
+        const ext = ref.mimeType.includes("png")
+          ? "png"
+          : ref.mimeType.includes("webp")
+            ? "webp"
+            : "jpg";
+        fd.append(
+          "image[]",
+          new Blob([new Uint8Array(ref.buffer)], { type: ref.mimeType }),
+          `ref-${idx + 1}.${ext}`
+        );
+      });
+    }
+    return fd;
+  };
+
+  let editRes = await fetch(`${v1}/images/edits`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${provider.apiKey}`,
+    },
+    body: buildFormData(true),
+    signal: AbortSignal.timeout(120_000),
+  });
+
+  if (!editRes.ok && editRes.status === 400) {
+    const firstMsg = await readErrorMessage(editRes);
+    const lowMsg = firstMsg.toLowerCase();
+    if (lowMsg.includes("size") || lowMsg.includes("aspect")) {
+      editRes = await fetch(`${v1}/images/edits`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${provider.apiKey}`,
+        },
+        body: buildFormData(false),
+        signal: AbortSignal.timeout(120_000),
+      });
+    } else {
+      throw new UpstreamHttpError(
+        400,
+        `图像编辑/融合失败 (400): ${firstMsg}`
+      );
+    }
+  }
+
+  if (!editRes.ok) {
+    const msg = await readErrorMessage(editRes);
+    throw new UpstreamHttpError(
+      editRes.status,
+      `图像编辑/融合失败 (${editRes.status}): ${msg}`
+    );
+  }
+
+  const editPayload = (await editRes.json()) as {
+    data?: Array<{ b64_json?: string; url?: string; revised_prompt?: string }>;
+  };
+  const first = editPayload.data?.[0];
+  if (!first) {
+    throw new Error("图像编辑接口未返回结果");
+  }
+  return resolveImageDataItem(first);
+}
+
+const NON_FALLBACK_STATUSES = new Set([401, 403, 429]);
+
+export async function generateWithOpenAi(
+  provider: DecryptedAiProvider,
+  input: DriverGenerateInput
+): Promise<DriverGenerateResult> {
+  const v1 = normalizeOpenAiBaseUrl(provider.baseUrl);
+  const modelId = input.modelId.trim();
+  const builtPrompt = buildGenerationPrompt({
+    mode: input.mode,
+    userPrompt: input.prompt,
+    negativePrompt: input.negativePrompt,
+    aspectRatio: input.aspectRatio,
+    references: input.references,
+  });
+
+  const preferChat = shouldPreferChatImageEndpoint(modelId);
+
+  if (preferChat) {
+    try {
+      return await generateViaChatCompletions(
+        v1,
+        provider,
+        modelId,
+        builtPrompt,
+        input.references
+      );
+    } catch (chatErr) {
+      if (
+        chatErr instanceof UpstreamHttpError &&
+        NON_FALLBACK_STATUSES.has(chatErr.status)
+      ) {
+        throw chatErr;
+      }
+      try {
+        return await generateViaImagesEndpoint(
+          v1,
+          provider,
+          modelId,
+          builtPrompt,
+          input.aspectRatio,
+          input.references
+        );
+      } catch {
+        throw chatErr;
+      }
+    }
+  }
+
+  try {
+    return await generateViaImagesEndpoint(
+      v1,
+      provider,
+      modelId,
+      builtPrompt,
+      input.aspectRatio,
+      input.references
+    );
+  } catch (imgErr) {
+    if (
+      imgErr instanceof UpstreamHttpError &&
+      NON_FALLBACK_STATUSES.has(imgErr.status)
+    ) {
+      throw imgErr;
+    }
+    try {
+      return await generateViaChatCompletions(
+        v1,
+        provider,
+        modelId,
+        builtPrompt,
+        input.references
+      );
+    } catch (chatErr) {
+      const primaryMsg = imgErr instanceof Error ? imgErr.message : String(imgErr);
+      const statusHint =
+        (imgErr instanceof UpstreamHttpError &&
+          (imgErr.status === 503 || imgErr.status === 404)) ||
+        (chatErr instanceof UpstreamHttpError &&
+          (chatErr.status === 503 || chatErr.status === 404))
+          ? "（请确认当前所选模型 ID 在您的渠道中真实可用，可在渠道编辑弹窗中「自动拉取可用模型」重新勾选）"
+          : "";
+      throw new Error(`${primaryMsg}${statusHint}`);
+    }
+  }
+}
+
+function resolveOpenAiAssistModel(
+  provider: DecryptedAiProvider,
+  requestedModel: string
+): string {
+  if (requestedModel && !isLikelyImageOnlyModel(requestedModel)) {
+    return requestedModel;
+  }
+  const chatCandidate = provider.models.find((m) => !isLikelyImageOnlyModel(m));
+  if (chatCandidate) {
+    return chatCandidate;
+  }
+  throw new Error(
+    `当前渠道「${provider.name}」仅配置了生图专用模型（${provider.models.slice(0, 3).join(", ")}），不支持提示词润色或反推。请在渠道中添加一个对话/视觉模型（如 gpt-4o-mini / gemini-2.5-flash）或再添加一个对话渠道。`
+  );
+}
+
+export async function assistWithOpenAi(
+  provider: DecryptedAiProvider,
+  input: DriverAssistInput
+): Promise<DriverAssistResult> {
+  const v1 = normalizeOpenAiBaseUrl(provider.baseUrl);
+  const modelId = resolveOpenAiAssistModel(provider, input.modelId);
+  const { system, user } = buildAssistPrompts(input);
+
+  const userContent: string | Array<Record<string, unknown>> = input.image
+    ? [
+        { type: "text", text: user },
+        {
+          type: "image_url",
+          image_url: {
+            url: `data:${input.image.mimeType};base64,${input.image.buffer.toString("base64")}`,
+          },
+        },
+      ]
+    : user;
+
+  const sendChat = async (useJsonFormat: boolean) =>
+    fetch(`${v1}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${provider.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: modelId,
+        temperature: 0.4,
+        ...(useJsonFormat ? { response_format: { type: "json_object" } } : {}),
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: userContent },
+        ],
+      }),
+      signal: AbortSignal.timeout(60_000),
+    });
+
+  let res = await sendChat(true);
+  if (!res.ok && res.status === 400) {
+    res = await sendChat(false);
+  }
+  if (!res.ok) {
+    const msg = await readErrorMessage(res);
+    throw new Error(`OpenAI AI 助手调用失败 (${res.status}): ${msg}`);
+  }
+
+  const data = (await res.json()) as {
+    choices?: Array<{ message?: { content?: unknown } }>;
+  };
+  const raw = extractTextFromMessageContent(data.choices?.[0]?.message?.content);
+  const parsed = extractJsonFromText(raw);
+
+  return {
+    title: typeof parsed.title === "string" ? parsed.title.trim().slice(0, 100) : undefined,
+    category: sanitizeCategory(parsed.category),
+    promptZh:
+      typeof parsed.promptZh === "string"
+        ? parsed.promptZh.trim()
+        : input.promptZh ?? "",
+    promptEn:
+      typeof parsed.promptEn === "string"
+        ? parsed.promptEn.trim()
+        : input.promptEn ?? "",
+    negativePrompt:
+      typeof parsed.negativePrompt === "string"
+        ? parsed.negativePrompt.trim()
+        : undefined,
+    tags: sanitizeTags(parsed.tags),
+    modelId,
+  };
+}

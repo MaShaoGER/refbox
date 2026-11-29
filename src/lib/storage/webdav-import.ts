@@ -4,6 +4,10 @@ import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
 import { mediaAssets, prompts } from "@/db/schema";
 import { generateId, sha256Hex } from "@/lib/crypto";
+import {
+  hasAvailableAiProviderForUser,
+  tryAutoCaptionBufferForImport,
+} from "@/lib/ai/service";
 import { setPromptTags } from "@/lib/prompts-service";
 import type {
   PromptCategory,
@@ -283,6 +287,9 @@ export async function importFromStorageSource(params: {
   }
 
   const db = getDb();
+  const canRunAiTag =
+    params.autoTagWithAi && hasAvailableAiProviderForUser(params.actorUserId);
+  const aiTagDeferred = params.autoTagWithAi && !canRunAiTag;
 
   // Pre-query existing remote paths in this storage source
   const existingRows = db
@@ -365,7 +372,29 @@ export async function importFromStorageSource(params: {
       const now = Date.now();
       const mediaId = generateId();
       const promptId = generateId();
-      const title = deriveTitleFromFilename(file.remotePath);
+      let title = deriveTitleFromFilename(file.remotePath);
+      let promptZh = "";
+      let promptEn = "";
+      let negativePrompt = "";
+      let aiTags: string[] = [];
+      let aiTagged = false;
+
+      if (canRunAiTag) {
+        const caption = await tryAutoCaptionBufferForImport({
+          actorUserId: params.actorUserId,
+          imageBuffer: data,
+          mimeType: detectedMime,
+        });
+        if (caption) {
+          if (caption.title) title = caption.title;
+          promptZh = caption.promptZh;
+          promptEn = caption.promptEn;
+          negativePrompt = caption.negativePrompt ?? "";
+          aiTags = caption.tags ?? [];
+          aiTagged = true;
+        }
+      }
+
       const width = meta.width ?? null;
       const height = meta.height ?? null;
       const aspectRatio =
@@ -403,7 +432,8 @@ export async function importFromStorageSource(params: {
         remotePath: file.remotePath,
         fileName: file.fileName,
         importedAt: now,
-        aiTagPending: params.autoTagWithAi,
+        aiTagPending: params.autoTagWithAi && !aiTagged,
+        aiTagged,
       });
 
       db.insert(prompts)
@@ -412,9 +442,9 @@ export async function importFromStorageSource(params: {
           title,
           category: params.category,
           visibility: params.visibility,
-          promptZh: "",
-          promptEn: "",
-          negativePrompt: "",
+          promptZh,
+          promptEn,
+          negativePrompt,
           notes: `从「${sourceRow.name}」导入：${file.remotePath}`,
           modelHint: null,
           aspectRatio,
@@ -430,8 +460,9 @@ export async function importFromStorageSource(params: {
         })
         .run();
 
-      if (params.tags.length > 0) {
-        setPromptTags(promptId, params.tags);
+      const mergedTags = Array.from(new Set([...params.tags, ...aiTags]));
+      if (mergedTags.length > 0) {
+        setPromptTags(promptId, mergedTags);
       }
 
       existingPathSet.add(file.remotePath);
@@ -457,7 +488,7 @@ export async function importFromStorageSource(params: {
     importedCount: imported.length,
     skippedCount: skipped.length,
     failedCount: failed.length,
-    aiTagDeferred: params.autoTagWithAi,
+    aiTagDeferred,
     imported,
     skipped,
     failed,

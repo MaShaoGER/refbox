@@ -514,7 +514,12 @@ export async function seedDemoPrompts(authorId: string): Promise<number> {
   for (let i = 0; i < DEMO_TEMPLATES.length; i++) {
     const tpl = DEMO_TEMPLATES[i];
     const ts = baseTime + i * 60_000;
-    const svgBuffer = Buffer.from(buildMotifSvg(tpl), "utf8");
+    const seedAssetPath = path.join(
+      process.cwd(),
+      "assets",
+      "demo-seed",
+      `${tpl.code}.webp`
+    );
 
     const mediaId = generateId();
     const origRelPath = `demo/${tpl.code}-${mediaId.slice(0, 8)}.webp`;
@@ -522,12 +527,25 @@ export async function seedDemoPrompts(authorId: string): Promise<number> {
     const origAbsPath = path.join(getUploadsDir(), origRelPath);
     const thumbAbsPath = path.join(getThumbsDir(), thumbRelPath);
 
-    const origBuffer = await sharp(svgBuffer)
-      .webp({ quality: 88 })
-      .toBuffer();
+    let origBuffer: Buffer;
+    let width = tpl.width;
+    let height = tpl.height;
+
+    if (fs.existsSync(seedAssetPath)) {
+      origBuffer = fs.readFileSync(seedAssetPath);
+      const meta = await sharp(origBuffer).metadata();
+      width = meta.width ?? tpl.width;
+      height = meta.height ?? tpl.height;
+    } else {
+      const svgBuffer = Buffer.from(buildMotifSvg(tpl), "utf8");
+      origBuffer = await sharp(svgBuffer)
+        .webp({ quality: 88 })
+        .toBuffer();
+    }
     fs.writeFileSync(origAbsPath, origBuffer);
 
     await sharp(origBuffer)
+      .rotate()
       .resize({ width: 640, withoutEnlargement: true })
       .webp({ quality: 80 })
       .toFile(thumbAbsPath);
@@ -540,8 +558,8 @@ export async function seedDemoPrompts(authorId: string): Promise<number> {
         thumbPath: thumbRelPath,
         mimeType: "image/webp",
         sizeBytes: origBuffer.length,
-        width: tpl.width,
-        height: tpl.height,
+        width,
+        height,
         sha256: sha256Hex(origBuffer),
         visibility: tpl.visibility,
         ownerId: authorId,

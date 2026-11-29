@@ -18,9 +18,12 @@ import { Button } from "@/components/ui/button";
 import { FilterBar, type GalleryFilters } from "./filter-bar";
 import { MasonryGrid, MasonrySkeleton } from "./masonry-grid";
 import { ReferenceDetailModal } from "./reference-detail-modal";
-import { ReferenceEditorModal } from "./reference-editor-modal";
 import { useCopyPrompt } from "./use-copy-prompt";
-import { OPEN_EDITOR_EVENT, type OpenEditorDetail } from "./events";
+import {
+  openCreateReference,
+  PROMPT_SAVED_EVENT,
+  type PromptSavedDetail,
+} from "./events";
 
 const PAGE_SIZE = 24;
 
@@ -43,8 +46,6 @@ export function ExploreGallery() {
   const [tags, setTags] = React.useState<TagDTO[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [detailItem, setDetailItem] = React.useState<PromptItemDTO | null>(null);
-  const [editorOpen, setEditorOpen] = React.useState(false);
-  const [editingItem, setEditingItem] = React.useState<PromptItemDTO | null>(null);
   const [reloadKey, setReloadKey] = React.useState(0);
 
   // Sync `?mine=1` from navbar dropdown
@@ -75,15 +76,17 @@ export function ExploreGallery() {
     return () => window.clearTimeout(t);
   }, [searchInput]);
 
-  // Listen to navbar "+ 新建参考" trigger
+  // Refresh gallery when global reference editor saves a prompt
   React.useEffect(() => {
-    const onOpen = (e: Event) => {
-      const detail = (e as CustomEvent<OpenEditorDetail>).detail;
-      setEditingItem(detail?.item ?? null);
-      setEditorOpen(true);
+    const onSaved = (e: Event) => {
+      const detail = (e as CustomEvent<PromptSavedDetail>).detail;
+      if (detail?.mode === "edit" && detail.item) {
+        setDetailItem((prev) => (prev?.id === detail.item.id ? detail.item : prev));
+      }
+      setReloadKey((k) => k + 1);
     };
-    window.addEventListener(OPEN_EDITOR_EVENT, onOpen);
-    return () => window.removeEventListener(OPEN_EDITOR_EVENT, onOpen);
+    window.addEventListener(PROMPT_SAVED_EVENT, onSaved);
+    return () => window.removeEventListener(PROMPT_SAVED_EVENT, onSaved);
   }, []);
 
   const guestBlocked =
@@ -248,10 +251,7 @@ export function ExploreGallery() {
               <Button
                 variant="primary"
                 size="sm"
-                onClick={() => {
-                  setEditingItem(null);
-                  setEditorOpen(true);
-                }}
+                onClick={() => openCreateReference(null)}
               >
                 <Plus />
                 新建参考
@@ -309,26 +309,9 @@ export function ExploreGallery() {
         onOpenChange={(o) => !o && setDetailItem(null)}
         onCopy={handleCopy}
         onTagClick={(tag) => updateFilters({ tag })}
-        onEdit={(item) => {
-          setEditingItem(item);
-          setEditorOpen(true);
-        }}
+        onEdit={(item) => openCreateReference(item)}
         onDeleted={() => setReloadKey((k) => k + 1)}
       />
-
-      {/* Create / Edit Modal */}
-      {user && (
-        <ReferenceEditorModal
-          open={editorOpen}
-          onOpenChange={setEditorOpen}
-          editing={editingItem}
-          suggestedTags={tags}
-          onSaved={(saved, mode) => {
-            if (mode === "edit" && detailItem?.id === saved.id) setDetailItem(saved);
-            setReloadKey((k) => k + 1);
-          }}
-        />
-      )}
     </div>
   );
 }

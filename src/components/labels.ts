@@ -1,4 +1,5 @@
 import type {
+  AiProviderCapability,
   PromptCategory,
   PromptSortOption,
   RegistrationMode,
@@ -39,6 +40,26 @@ export const SORT_META: Record<Exclude<PromptSortOption, "oldest">, string> = {
   popular: "最多复制",
   featured: "精选",
 };
+
+export const AI_CAPABILITY_META: Record<
+  AiProviderCapability,
+  { label: string; shortLabel: string }
+> = {
+  IMAGE: { label: "仅生图", shortLabel: "生图" },
+  CHAT: { label: "对话 / 润色", shortLabel: "对话" },
+  BOTH: { label: "生图 + 对话兼用", shortLabel: "兼用" },
+};
+
+export type AiProviderFilterTab = "ALL" | "IMAGE" | "CHAT";
+
+export function matchesProviderTab(
+  capability: AiProviderCapability | undefined,
+  tab: AiProviderFilterTab
+): boolean {
+  if (tab === "ALL") return true;
+  const cap = capability ?? "BOTH";
+  return cap === "BOTH" || cap === tab;
+}
 
 export function formatBytes(bytes: number) {
   if (!bytes || bytes <= 0) return "0 B";
