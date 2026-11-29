@@ -17,7 +17,7 @@ const updateUserSchema = z.object({
   role: z.enum(["ADMIN", "USER"]).optional(),
   status: z.enum(["ACTIVE", "DISABLED"]).optional(),
   dailyQuota: z.number().int().min(0).max(100000).optional(),
-  newPassword: z.string().min(6, "新密码至少 6 位").max(128).optional(),
+  newPassword: z.string().min(12, "新密码至少 12 位").max(128).optional(),
 });
 
 function countActiveAdminsExcluding(excludeUserId: string): number {

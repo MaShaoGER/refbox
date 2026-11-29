@@ -7,6 +7,8 @@ import { after, describe, it } from "node:test";
 // Set isolated temp data directory before importing DB-backed modules
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "refbox-phase4-test-"));
 process.env.REFBOX_DATA_DIR = tmpDir;
+delete process.env.REFBOX_DB_PATH;
+delete process.env.REFBOX_SECRET_KEY;
 
 import { getDb, getSqlite } from "../src/db/index";
 import { users } from "../src/db/schema";

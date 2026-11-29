@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { timingSafeEqual } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, getSqlite } from "@/db";
@@ -10,7 +11,7 @@ import {
   setSessionCookie,
   toSafeUser,
 } from "@/lib/auth";
-import { generateId, hashPassword } from "@/lib/crypto";
+import { generateId, hashPassword, sha256Hex } from "@/lib/crypto";
 import { seedDemoPrompts } from "@/lib/demo-seed";
 import { handleRouteError, jsonError } from "@/lib/http";
 import {
@@ -30,7 +31,7 @@ const setupInitSchema = z.object({
     .regex(/^[a-zA-Z0-9_-]+$/, "用户名仅支持字母、数字、下划线和连字符"),
   password: z
     .string()
-    .min(6, "密码至少 6 位")
+    .min(12, "密码至少 12 位")
     .max(128, "密码最长 128 位"),
   displayName: z.string().trim().max(64).optional(),
   email: z
@@ -43,6 +44,7 @@ const setupInitSchema = z.object({
   defaultVisibility: z.enum(["PUBLIC", "AUTH_ONLY", "PRIVATE"]).optional(),
   seedDemo: z.boolean().optional(),
   seedDemoData: z.boolean().optional(),
+  setupToken: z.string().max(256).optional(),
 });
 
 export async function POST(request: Request) {
@@ -51,8 +53,19 @@ export async function POST(request: Request) {
       return jsonError("系统已完成初始化，无法重复执行", 409, "ALREADY_INITIALIZED");
     }
 
+    const setupToken = process.env.REFBOX_SETUP_TOKEN?.trim();
+    if (process.env.NODE_ENV === "production" && (!setupToken || setupToken.length < 32)) {
+      return jsonError("请在服务端配置至少 32 字符的初始化令牌", 503, "SETUP_UNAVAILABLE");
+    }
+
     const body = await request.json();
     const data = setupInitSchema.parse(body);
+    if (setupToken && !timingSafeEqual(
+      Buffer.from(sha256Hex(data.setupToken ?? ""), "hex"),
+      Buffer.from(sha256Hex(setupToken), "hex")
+    )) {
+      return jsonError("初始化令牌不正确", 403, "INVALID_SETUP_TOKEN");
+    }
 
     const passwordHash = await hashPassword(data.password);
     const db = getDb();
@@ -122,7 +135,7 @@ export async function POST(request: Request) {
       return true;
     });
 
-    const created = runInitTx();
+    const created = runInitTx.immediate();
     if (!created) {
       return jsonError("系统已完成初始化，无法重复执行", 409, "ALREADY_INITIALIZED");
     }

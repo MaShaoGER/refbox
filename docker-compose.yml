@@ -4,13 +4,30 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: refbox
+    init: true
     restart: unless-stopped
     ports:
-      - "${REFBOX_PORT:-3000}:3000"
+      - "127.0.0.1:${REFBOX_PORT:-3000}:3000"
     volumes:
-      - ./data:/app/data
+      - type: bind
+        source: ./data
+        target: /app/data
+        bind:
+          create_host_path: false
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     environment:
       NODE_ENV: production
       REFBOX_DATA_DIR: /app/data
       REFBOX_SECRET_KEY: ${REFBOX_SECRET_KEY:-}
-      REFBOX_COOKIE_SECURE: ${REFBOX_COOKIE_SECURE:-false}
+      REFBOX_SETUP_TOKEN: ${REFBOX_SETUP_TOKEN:-}
+      REFBOX_AI_ALLOWED_ORIGINS: ${REFBOX_AI_ALLOWED_ORIGINS:-}
+      REFBOX_AI_DAILY_LIMIT: ${REFBOX_AI_DAILY_LIMIT:-100}
+      REFBOX_COOKIE_SECURE: ${REFBOX_COOKIE_SECURE:-true}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

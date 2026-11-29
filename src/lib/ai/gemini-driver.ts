@@ -1,3 +1,4 @@
+import { fetchAiResponse, parseAiProviderUrl } from "./outbound";
 import {
   buildAssistPrompts,
   buildGenerationPrompt,
@@ -32,16 +33,8 @@ const IMAGEN_ASPECT_RATIOS = new Set(["1:1", "3:4", "4:3", "9:16", "16:9"]);
 
 export function normalizeGeminiRootUrl(baseUrl?: string | null): string {
   const raw = (baseUrl || "").trim() || DEFAULT_GEMINI_BASE_URL;
-  let parsed: URL;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    throw new Error("Gemini Base URL 格式无效，请填写完整的 http:// 或 https:// 地址");
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error("Gemini Base URL 仅支持 http:// 或 https:// 协议");
-  }
-  return raw
+  const url = parseAiProviderUrl(raw);
+  return url.href
     .replace(/\/+$/, "")
     .replace(/\/v1beta$/i, "")
     .replace(/\/v1$/i, "");
@@ -67,7 +60,7 @@ export async function testGeminiConnection(params: {
   const start = Date.now();
   try {
     const root = normalizeGeminiRootUrl(params.baseUrl);
-    const res = await fetch(`${root}/v1beta/models`, {
+    const res = await fetchAiResponse(`${root}/v1beta/models`, {
       method: "GET",
       headers: {
         "x-goog-api-key": params.apiKey,
@@ -137,7 +130,7 @@ export async function generateWithGemini(
       parameters.aspectRatio = input.aspectRatio;
     }
 
-    const res = await fetch(
+    const res = await fetchAiResponse(
       `${root}/v1beta/models/${encodeURIComponent(modelId)}:predict`,
       {
         method: "POST",
@@ -200,7 +193,7 @@ export async function generateWithGemini(
     if (includeImageConfig && aspect) {
       generationConfig.imageConfig = { aspectRatio: aspect };
     }
-    return fetch(
+    return fetchAiResponse(
       `${root}/v1beta/models/${encodeURIComponent(modelId)}:generateContent`,
       {
         method: "POST",
@@ -321,7 +314,7 @@ export async function assistWithGemini(
   parts.push({ text: user });
 
   const sendAssist = async (useJsonMime: boolean) =>
-    fetch(
+    fetchAiResponse(
       `${root}/v1beta/models/${encodeURIComponent(modelId)}:generateContent`,
       {
         method: "POST",

@@ -78,8 +78,8 @@ export default function ProfilePage() {
       toast.error("请输入当前密码");
       return;
     }
-    if (newPassword.length < 6) {
-      toast.error("新密码至少 6 位");
+    if (newPassword.length < 12) {
+      toast.error("新密码至少 12 位");
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -221,7 +221,7 @@ export default function ProfilePage() {
                   required
                 />
               </Field>
-              <Field label="新密码" required htmlFor="prof-new-pass" hint="至少 6 位">
+              <Field label="新密码" required htmlFor="prof-new-pass" hint="至少 12 位">
                 <Input
                   id="prof-new-pass"
                   type="password"

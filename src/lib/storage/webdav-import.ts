@@ -1,5 +1,5 @@
 import path from "node:path";
-import sharp from "sharp";
+import sharp, { type Metadata } from "sharp";
 import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
 import { mediaAssets, prompts } from "@/db/schema";
@@ -29,6 +29,7 @@ import {
   buildAndCacheThumbnail,
   createDriverForSource,
   getStorageSourceRow,
+  MAX_IMAGE_PIXELS,
   toStorageSourceDTO,
 } from "./service";
 import type { DriverListEntry, StorageDriver } from "./types";
@@ -58,7 +59,7 @@ export async function browseStorageDirectory(
     throw new Error("非法的目录路径");
   }
 
-  const driver = createDriverForSource(sourceRow);
+  const driver = await createDriverForSource(sourceRow);
   const rawEntries = await driver.listDirectory(currentPath);
 
   const filePaths = rawEntries
@@ -191,7 +192,7 @@ export async function importFromStorageSource(params: {
     HARD_MAX_FILES,
     Math.max(1, params.maxFiles ?? DEFAULT_MAX_FILES)
   );
-  const driver = createDriverForSource(sourceRow);
+  const driver = await createDriverForSource(sourceRow);
 
   // 1. Resolve all selected file and directory paths into a deduplicated file list
   const collected = new Map<string, ScannedFile>();
@@ -347,14 +348,17 @@ export async function importFromStorageSource(params: {
         continue;
       }
 
-      let meta: sharp.Metadata;
+      let meta: Metadata;
       try {
-        meta = await sharp(data).metadata();
+        meta = await sharp(data, { limitInputPixels: MAX_IMAGE_PIXELS }).metadata();
+        if ((meta.width ?? 0) * (meta.height ?? 0) > MAX_IMAGE_PIXELS) {
+          throw new Error("图片超过像素限制");
+        }
       } catch {
         failed.push({
           remotePath: file.remotePath,
           fileName: file.fileName,
-          reason: "无法解析图片内容（文件可能损坏或非位图格式）",
+          reason: "图片损坏、格式不支持或超过 2500 万像素",
         });
         continue;
       }

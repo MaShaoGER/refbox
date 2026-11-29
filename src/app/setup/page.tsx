@@ -30,6 +30,7 @@ export default function SetupPage() {
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [confirm, setConfirm] = React.useState("");
+  const [setupToken, setSetupToken] = React.useState("");
   const [submitting, setSubmitting] = React.useState(false);
 
   if (loading || initialized === null) return <FullScreenLoader label="检查初始化状态…" />;
@@ -40,8 +41,8 @@ export default function SetupPage() {
       toast.error("管理员用户名至少 3 个字符");
       return;
     }
-    if (password.length < 6) {
-      toast.error("密码至少 6 位");
+    if (password.length < 12) {
+      toast.error("密码至少 12 位");
       return;
     }
     if (password !== confirm) {
@@ -62,6 +63,7 @@ export default function SetupPage() {
           displayName: displayName.trim() || username.trim(),
           email: email.trim() || undefined,
           password,
+          setupToken: setupToken.trim() || undefined,
         },
       });
       await refresh();
@@ -195,6 +197,17 @@ export default function SetupPage() {
               </Field>
             </div>
 
+            <Field label="初始化令牌" htmlFor="setup-token" hint="生产部署时填写服务端配置的令牌">
+              <Input
+                id="setup-token"
+                type="password"
+                autoComplete="off"
+                maxLength={256}
+                value={setupToken}
+                onChange={(e) => setSetupToken(e.target.value)}
+              />
+            </Field>
+
             <Field label="邮箱（可选）" htmlFor="setup-email">
               <Input
                 id="setup-email"
@@ -207,7 +220,7 @@ export default function SetupPage() {
             </Field>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Field label="密码" required htmlFor="setup-pass" hint="至少 6 位">
+              <Field label="密码" required htmlFor="setup-pass" hint="至少 12 位">
                 <Input
                   id="setup-pass"
                   type="password"

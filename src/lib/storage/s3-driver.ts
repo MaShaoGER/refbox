@@ -1,4 +1,5 @@
 import path from "node:path";
+import { Readable } from "node:stream";
 import {
   DeleteObjectCommand,
   GetObjectCommand,
@@ -21,6 +22,7 @@ import type {
   RemoteFileStat,
   S3StorageConfig,
   StorageDriver,
+  StorageReadStream,
 } from "./types";
 
 export class S3StorageDriver implements StorageDriver {
@@ -76,24 +78,35 @@ export class S3StorageDriver implements StorageDriver {
     );
   }
 
-  async getObject(
-    remotePath: string
-  ): Promise<{ data: Buffer; contentType: string | null }> {
+  private async requestObject(remotePath: string, signal?: AbortSignal) {
     const key = this.toKey(remotePath);
     const res = await this.client.send(
       new GetObjectCommand({
         Bucket: this.config.bucket,
         Key: key,
-      })
+      }),
+      { abortSignal: signal }
     );
     if (!res.Body) {
       throw new Error("S3 响应体为空");
     }
-    const bytes = await res.Body.transformToByteArray();
     return {
-      data: Buffer.from(bytes),
+      body: res.Body,
       contentType: res.ContentType ?? guessMimeFromFilename(remotePath),
+      sizeBytes: res.ContentLength,
     };
+  }
+
+  async getObject(remotePath: string): Promise<{ data: Buffer; contentType: string | null }> {
+    const { body, contentType } = await this.requestObject(remotePath);
+    const bytes = await body.transformToByteArray();
+    return { data: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), contentType };
+  }
+
+  async openObject(remotePath: string, signal?: AbortSignal): Promise<StorageReadStream> {
+    const { body, contentType, sizeBytes } = await this.requestObject(remotePath, signal);
+    if (!(body instanceof Readable)) throw new Error("S3 响应不是 Node.js 可读流");
+    return { stream: body, contentType, sizeBytes };
   }
 
   async deleteObject(remotePath: string): Promise<void> {

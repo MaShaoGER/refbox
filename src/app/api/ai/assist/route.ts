@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { withOperationLimit } from "@/lib/http";
 import { requireUser } from "@/lib/auth";
 import { aiAssistSchema, handleAiRouteError } from "@/lib/ai/route-schemas";
 import { runAiAssist } from "@/lib/ai/service";
@@ -10,13 +11,14 @@ export async function POST(request: Request) {
     const auth = await requireUser();
     if (auth.error) return auth.error;
 
+    const user = auth.user;
     const body = await request.json();
     const parsed = aiAssistSchema.parse(body);
 
-    const res = await runAiAssist({
-      user: auth.user,
+    const res = await withOperationLimit("ai", () => runAiAssist({
+      user,
       input: parsed,
-    });
+    }));
 
     return NextResponse.json(res);
   } catch (err) {

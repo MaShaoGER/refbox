@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import sharp from "sharp";
+import { Readable } from "node:stream";
 import { desc, eq, sql } from "drizzle-orm";
 import { getDb, getSqlite } from "@/db";
 import { mediaAssets, storageSources } from "@/db/schema";
@@ -15,8 +15,7 @@ import type {
   WebDavStorageConfigInput,
 } from "@/types/api";
 import { LocalStorageDriver } from "./local-driver";
-import { S3StorageDriver } from "./s3-driver";
-import { WebDavStorageDriver } from "./webdav-driver";
+import { openLocalFile } from "./open-local-file";
 import {
   formatStorageError,
   normalizePrefix,
@@ -31,6 +30,7 @@ import {
   type LocalStorageConfig,
   type S3StorageConfig,
   type StorageDriver,
+  type StorageReadStream,
   type WebDavStorageConfig,
 } from "./types";
 
@@ -175,20 +175,22 @@ export function maskConfigByType(
   return maskWebDavConfig(config as WebDavStorageConfig);
 }
 
-export function createDriverFromConfig(
+export async function createDriverFromConfig(
   type: StorageSourceType,
   config: DecryptedStorageConfig
-): StorageDriver {
+): Promise<StorageDriver> {
   if (type === "LOCAL") {
     return new LocalStorageDriver(config as LocalStorageConfig);
   }
   if (type === "S3") {
+    const { S3StorageDriver } = await import("./s3-driver");
     return new S3StorageDriver(config as S3StorageConfig);
   }
+  const { WebDavStorageDriver } = await import("./webdav-driver");
   return new WebDavStorageDriver(config as WebDavStorageConfig);
 }
 
-export function createDriverForSource(row: StorageSourceRow): StorageDriver {
+export function createDriverForSource(row: StorageSourceRow): Promise<StorageDriver> {
   const config = decryptStorageConfig(row);
   return createDriverFromConfig(row.type, config);
 }
@@ -480,7 +482,7 @@ export async function testSavedStorageSource(id: string): Promise<{
 
   let result: DriverTestResult;
   try {
-    const driver = createDriverForSource(row);
+    const driver = await createDriverForSource(row);
     result = await driver.testConnection();
   } catch (err) {
     result = {
@@ -536,7 +538,7 @@ export async function testAdHocStorageConfig(params: {
             existingDecrypted as WebDavStorageConfig | null
           );
 
-    const driver = createDriverFromConfig(params.type, normalized);
+    const driver = await createDriverFromConfig(params.type, normalized);
     return await driver.testConnection();
   } catch (err) {
     return {
@@ -550,6 +552,7 @@ export async function testAdHocStorageConfig(params: {
 // --- Media Proxy & Thumbnail Cache ---
 
 const inFlightThumbs = new Map<string, Promise<Buffer>>();
+export const MAX_IMAGE_PIXELS = 25_000_000;
 
 function atomicWriteFile(absPath: string, data: Buffer): void {
   fs.mkdirSync(path.dirname(absPath), { recursive: true });
@@ -559,9 +562,10 @@ function atomicWriteFile(absPath: string, data: Buffer): void {
 }
 
 export async function generateWebpThumbnail(buffer: Buffer): Promise<Buffer> {
-  return sharp(buffer, { animated: false })
+  const { default: sharp } = await import("sharp");
+  return sharp(buffer, { animated: false, limitInputPixels: MAX_IMAGE_PIXELS })
     .rotate()
-    .resize({ width: 640, withoutEnlargement: true })
+    .resize({ width: 640, height: 640, fit: "inside", withoutEnlargement: true })
     .webp({ quality: 82 })
     .toBuffer();
 }
@@ -584,11 +588,7 @@ export async function buildAndCacheThumbnail(
 
   let origBuffer = providedOriginalBuffer;
   if (!origBuffer) {
-    const sourceRow = getStorageSourceRow(asset.storageSourceId);
-    if (!sourceRow) {
-      throw new Error("STORAGE_SOURCE_MISSING");
-    }
-    const driver = createDriverForSource(sourceRow);
+    const driver = await getMediaDriver(asset);
     const fetched = await driver.getObject(asset.remotePath);
     origBuffer = fetched.data;
   }
@@ -598,6 +598,7 @@ export async function buildAndCacheThumbnail(
 
   if (asset.thumbPath !== thumbRelPath || asset.width == null || asset.height == null) {
     try {
+      const { default: sharp } = await import("sharp");
       const meta = await sharp(origBuffer).metadata();
       const db = getDb();
       db.update(mediaAssets)
@@ -620,23 +621,27 @@ export async function buildAndCacheThumbnail(
   return { bytes: thumbBytes, thumbRelPath };
 }
 
-export async function readMediaBytes(
+export async function openCachedThumbnail(
   asset: MediaAssetRow,
-  variant: "thumb" | "original"
-): Promise<{ bytes: Buffer; contentType: string }> {
-  ensureDataDirs();
+  signal?: AbortSignal
+): Promise<StorageReadStream | null> {
+  const candidate = asset.thumbPath && safeResolveUnder(getThumbsDir(), asset.thumbPath);
+  if (!candidate) return null;
+  try {
+    const file = await openLocalFile(candidate, signal);
+    return { ...file, contentType: "image/webp" };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  }
+}
 
+export async function openMedia(
+  asset: MediaAssetRow,
+  variant: "thumb" | "original",
+  signal?: AbortSignal
+): Promise<StorageReadStream> {
   if (variant === "thumb") {
-    if (asset.thumbPath) {
-      const candidate = safeResolveUnder(getThumbsDir(), asset.thumbPath);
-      if (candidate && fs.existsSync(candidate)) {
-        return {
-          bytes: fs.readFileSync(candidate),
-          contentType: "image/webp",
-        };
-      }
-    }
-
     // Coalesce concurrent thumbnail generation requests for the same asset
     let pending = inFlightThumbs.get(asset.id);
     if (!pending) {
@@ -651,20 +656,30 @@ export async function readMediaBytes(
     try {
       const thumbBytes = await pending;
       return {
-        bytes: thumbBytes,
+        stream: Readable.from([thumbBytes], { objectMode: false }),
+        sizeBytes: thumbBytes.length,
         contentType: "image/webp",
       };
     } catch {
-      // Fallback to original bytes if sharp cannot transcode
+      // Fall back to the original stream if sharp cannot transcode.
     }
   }
 
-  const sourceRow = getStorageSourceRow(asset.storageSourceId);
-  if (!sourceRow) {
-    throw new Error("STORAGE_SOURCE_MISSING");
-  }
+  const driver = await getMediaDriver(asset);
+  const original = await driver.openObject(asset.remotePath, signal);
+  return { ...original, contentType: asset.mimeType || original.contentType };
+}
 
-  const driver = createDriverForSource(sourceRow);
+async function getMediaDriver(asset: MediaAssetRow): Promise<StorageDriver> {
+  const source = getStorageSourceRow(asset.storageSourceId);
+  if (!source) throw new Error("STORAGE_SOURCE_MISSING");
+  return createDriverForSource(source);
+}
+
+export async function readOriginalMediaBytes(
+  asset: MediaAssetRow
+): Promise<{ bytes: Buffer; contentType: string }> {
+  const driver = await getMediaDriver(asset);
   const { data, contentType } = await driver.getObject(asset.remotePath);
   return {
     bytes: data,

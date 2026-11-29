@@ -99,7 +99,7 @@ export function WebDavBrowserPanel({
 
   // Import options
   const [category, setCategory] = React.useState<PromptCategory>("FULL");
-  const [visibility, setVisibility] = React.useState<Visibility>("PUBLIC");
+  const [visibility, setVisibility] = React.useState<Visibility>("PRIVATE");
   const [tagsRaw, setTagsRaw] = React.useState("");
   const [recursive, setRecursive] = React.useState(true);
   const [skipExisting, setSkipExisting] = React.useState(true);

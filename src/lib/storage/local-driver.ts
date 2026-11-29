@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ensureDataDirs, getUploadsDir, safeResolveUnder } from "@/lib/paths";
+import { openLocalFile } from "./open-local-file";
 import {
   formatStorageError,
   guessMimeFromFilename,
@@ -13,6 +14,7 @@ import type {
   LocalStorageConfig,
   RemoteFileStat,
   StorageDriver,
+  StorageReadStream,
 } from "./types";
 
 export class LocalStorageDriver implements StorageDriver {
@@ -56,6 +58,11 @@ export class LocalStorageDriver implements StorageDriver {
       data,
       contentType: guessMimeFromFilename(remotePath),
     };
+  }
+
+  async openObject(remotePath: string, signal?: AbortSignal): Promise<StorageReadStream> {
+    const file = await openLocalFile(this.resolveSafe(remotePath), signal);
+    return { ...file, contentType: guessMimeFromFilename(remotePath) };
   }
 
   async deleteObject(remotePath: string): Promise<void> {

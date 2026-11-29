@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { and, asc, desc, eq, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
-import { getDb } from "@/db";
+import { getDb, getSqlite } from "@/db";
 import { prompts } from "@/db/schema";
 import { getClientIp, logAudit } from "@/lib/auth";
 import { generateId } from "@/lib/crypto";
@@ -15,7 +15,7 @@ import {
   getPromptByIdHydrated,
   hydratePrompts,
   setPromptTags,
-  verifyMediaOwnershipOrPublic,
+  verifyMediaForPrompt,
 } from "@/lib/prompts-service";
 import { getPublicSiteSettings } from "@/lib/settings";
 import {
@@ -177,48 +177,53 @@ export async function POST(request: Request) {
       ...extraMediaIds,
     ];
 
-    const mediaCheck = verifyMediaOwnershipOrPublic(allMediaIds, auth.user);
-    if (!mediaCheck.valid) {
-      return jsonError(
-        "引用的媒体资源不存在或无权使用",
-        400,
-        "INVALID_MEDIA_REF",
-        { missingIds: mediaCheck.missingIds }
-      );
-    }
-
     const db = getDb();
     const id = generateId();
     const now = Date.now();
     const isFeatured =
       auth.user.role === "ADMIN" ? Boolean(data.isFeatured) : false;
 
-    db.insert(prompts)
-      .values({
-        id,
-        title: data.title,
-        category: data.category,
-        visibility,
-        promptZh: data.promptZh ?? "",
-        promptEn: data.promptEn ?? "",
-        negativePrompt: data.negativePrompt ?? "",
-        notes: data.notes ?? "",
-        modelHint: data.modelHint || null,
-        aspectRatio: data.aspectRatio || null,
-        coverMediaId,
-        extraMediaIds: JSON.stringify(extraMediaIds),
-        sourceType: "API",
-        sourceMeta: JSON.stringify({ patId: auth.pat.id }),
-        authorId: auth.user.id,
-        isFeatured,
-        copyCount: 0,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .run();
+    const user = auth.user;
+    const validationError = getSqlite().transaction(() => {
+      const mediaCheck = verifyMediaForPrompt(allMediaIds, user, visibility);
+      if (!mediaCheck.valid) {
+        return jsonError(
+          "引用的媒体资源不存在或无权使用",
+          400,
+          "INVALID_MEDIA_REF",
+          { missingIds: mediaCheck.missingIds }
+        );
+      }
 
-    setPromptTags(id, data.tags ?? []);
-    syncMediaVisibility(allMediaIds, visibility);
+      db.insert(prompts)
+        .values({
+          id,
+          title: data.title,
+          category: data.category,
+          visibility,
+          promptZh: data.promptZh ?? "",
+          promptEn: data.promptEn ?? "",
+          negativePrompt: data.negativePrompt ?? "",
+          notes: data.notes ?? "",
+          modelHint: data.modelHint || null,
+          aspectRatio: data.aspectRatio || null,
+          coverMediaId,
+          extraMediaIds: JSON.stringify(extraMediaIds),
+          sourceType: "API",
+          sourceMeta: JSON.stringify({ patId: auth.pat.id }),
+          authorId: auth.user.id,
+          isFeatured,
+          copyCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+
+      setPromptTags(id, data.tags ?? []);
+      syncMediaVisibility(allMediaIds, user);
+      return null;
+    }).immediate();
+    if (validationError) return validationError;
 
     logAudit({
       actorId: auth.user.id,

@@ -143,10 +143,10 @@ export function PersonalAiProvidersSection() {
         <div>
           <CardTitle className="flex items-center gap-2">
             <Sparkles className="size-4 text-amber" />
-            生图配额与个人专属 AI 渠道
+            共享 AI 配额与个人渠道
           </CardTitle>
           <CardDescription>
-            支持将生图 API 与对话/润色 API 分开配置或兼用；个人渠道密钥仅自己可用，且生图不消耗站点每日全局配额。
+            共享渠道的生图和 AI 辅助共用每日配额。个人渠道使用自己的密钥。
           </CardDescription>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -182,9 +182,7 @@ export function PersonalAiProvidersSection() {
               <div>
                 <span className="text-muted">今日全局配额：</span>
                 <span className="font-medium text-ivory tabular-nums">
-                  {quota.dailyQuota > 0
-                    ? `${quota.usedToday} / ${quota.dailyQuota} 次（剩余 ${quota.remainingToday ?? 0} 次）`
-                    : `已用 ${quota.usedToday} 次 · 不限制`}
+                  {quota.usedToday} / {quota.dailyQuota} 次（剩余 {quota.remainingToday} 次）
                 </span>
               </div>
               <div>

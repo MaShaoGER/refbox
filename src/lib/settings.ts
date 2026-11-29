@@ -11,8 +11,8 @@ export const DEFAULT_SITE_SETTINGS: PublicSiteSettings = {
   siteName: "RefBox",
   siteSubtitle: "AI 参考库与视觉生成工作台",
   registrationMode: "ADMIN_ONLY",
-  allowGuestBrowse: true,
-  defaultVisibility: "PUBLIC",
+  allowGuestBrowse: false,
+  defaultVisibility: "PRIVATE",
 };
 
 const VALID_REG_MODES = new Set<RegistrationMode>([

@@ -1,0 +1,52 @@
+# Include this file in Nginx's http context. Edit the domain, certificate paths
+# and upstream port to match the deployment.
+limit_req_zone $binary_remote_addr zone=refbox_auth:10m rate=5r/m;
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name refbox.example.net;
+    return 308 https://refbox.example.net$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name refbox.example.net;
+
+    ssl_certificate /etc/letsencrypt/live/refbox.example.net/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/refbox.example.net/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+
+    client_max_body_size 512k;
+    proxy_http_version 1.1;
+    proxy_connect_timeout 5s;
+    proxy_read_timeout 300s;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-Port 443;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_cache off;
+    limit_req_status 429;
+
+    location ~ ^/api/setup/init/?$ {
+        return 404;
+    }
+
+    location ~ ^/api/auth/(login|register)/?$ {
+        limit_req zone=refbox_auth burst=5 nodelay;
+        proxy_pass http://127.0.0.1:3000;
+    }
+
+    location = /api/media/upload {
+        client_max_body_size 16m;
+        proxy_pass http://127.0.0.1:3000;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+    }
+}

@@ -8,12 +8,14 @@ import {
   users,
 } from "@/db/schema";
 import { generateId } from "@/lib/crypto";
-import { canEditPrompt } from "@/lib/permissions";
+import { canEditPrompt, canViewMedia, VISIBILITY_RANK } from "@/lib/permissions";
+import { getPublicSiteSettings } from "@/lib/settings";
 import type {
   MediaAssetDTO,
   PromptItemDTO,
   SafeUser,
   TagDTO,
+  Visibility,
 } from "@/types/api";
 
 export function toMediaAssetDTO(
@@ -164,13 +166,16 @@ export function hydratePrompts(
   const mediaIds = Array.from(mediaIdSet);
   const mediaMap = new Map<string, MediaAssetDTO>();
   if (mediaIds.length > 0) {
+    const site = getPublicSiteSettings();
     const assetRows = db
       .select()
       .from(mediaAssets)
       .where(inArray(mediaAssets.id, mediaIds))
       .all();
     for (const a of assetRows) {
-      mediaMap.set(a.id, toMediaAssetDTO(a));
+      if (canViewMedia(viewer, a, site)) {
+        mediaMap.set(a.id, toMediaAssetDTO(a));
+      }
     }
   }
 
@@ -206,7 +211,7 @@ export function hydratePrompts(
       displayName: "未知用户",
       avatarUrl: null,
     };
-    const extraIds = extraIdsByPrompt.get(row.id) ?? [];
+    const extraIds = (extraIdsByPrompt.get(row.id) ?? []).filter((id) => mediaMap.has(id));
     const extraMedia = extraIds
       .map((id) => mediaMap.get(id))
       .filter((m): m is MediaAssetDTO => Boolean(m));
@@ -222,7 +227,7 @@ export function hydratePrompts(
       notes: row.notes,
       modelHint: row.modelHint ?? null,
       aspectRatio: row.aspectRatio ?? null,
-      coverMediaId: row.coverMediaId ?? null,
+      coverMediaId: row.coverMediaId && mediaMap.has(row.coverMediaId) ? row.coverMediaId : null,
       coverMedia: row.coverMediaId ? (mediaMap.get(row.coverMediaId) ?? null) : null,
       extraMediaIds: extraIds,
       extraMedia,
@@ -254,9 +259,10 @@ export function getPromptByIdHydrated(
   return hydratePrompts([row], viewer)[0] ?? null;
 }
 
-export function verifyMediaOwnershipOrPublic(
+export function verifyMediaForPrompt(
   mediaIds: string[],
-  user: SafeUser
+  user: SafeUser,
+  visibility: Visibility
 ): { valid: boolean; missingIds: string[] } {
   const uniqueIds = Array.from(new Set(mediaIds.filter(Boolean)));
   if (uniqueIds.length === 0) return { valid: true, missingIds: [] };
@@ -279,8 +285,9 @@ export function verifyMediaOwnershipOrPublic(
     }
     if (
       user.role !== "ADMIN" &&
-      asset.visibility === "PRIVATE" &&
-      asset.ownerId !== user.id
+      asset.ownerId !== user.id &&
+      (asset.visibility === "PRIVATE" ||
+        VISIBILITY_RANK[asset.visibility] < VISIBILITY_RANK[visibility])
     ) {
       missingIds.push(id);
     }

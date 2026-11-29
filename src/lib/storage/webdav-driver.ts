@@ -1,4 +1,6 @@
 import path from "node:path";
+import { Readable } from "node:stream";
+import { ReadableStream } from "node:stream/web";
 import { AuthType, createClient, type FileStat, type WebDAVClient } from "webdav";
 import {
   formatStorageError,
@@ -12,6 +14,7 @@ import type {
   DriverTestResult,
   RemoteFileStat,
   StorageDriver,
+  StorageReadStream,
   WebDavStorageConfig,
 } from "./types";
 
@@ -147,6 +150,27 @@ export class WebDavStorageDriver implements StorageDriver {
       data: toBuffer(raw),
       contentType: guessMimeFromFilename(remotePath),
     };
+  }
+
+  async openObject(remotePath: string, signal?: AbortSignal): Promise<StorageReadStream> {
+    const response = await this.client.customRequest(this.toDavFilePath(remotePath), {
+      method: "GET",
+      signal,
+    });
+    const body = (response as { body?: unknown }).body;
+    const contentType = guessMimeFromFilename(remotePath);
+    if (body instanceof Readable || body instanceof ReadableStream) {
+      const stream = body instanceof Readable ? body : Readable.fromWeb(body);
+      const length = response.headers.get("content-length");
+      const size = length && !response.headers.get("content-encoding") ? Number(length) : NaN;
+      return {
+        stream,
+        contentType,
+        sizeBytes: Number.isSafeInteger(size) && size >= 0 ? size : undefined,
+      };
+    }
+    const data = Buffer.from(await response.arrayBuffer());
+    return { stream: Readable.from([data], { objectMode: false }), contentType, sizeBytes: data.length };
   }
 
   async deleteObject(remotePath: string): Promise<void> {

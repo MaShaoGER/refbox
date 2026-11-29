@@ -71,7 +71,7 @@ export function ReferenceEditorModal({
 
   const [title, setTitle] = React.useState("");
   const [category, setCategory] = React.useState<PromptCategory>("POSE");
-  const [visibility, setVisibility] = React.useState<Visibility>("PUBLIC");
+  const [visibility, setVisibility] = React.useState<Visibility>("PRIVATE");
   const [promptZh, setPromptZh] = React.useState("");
   const [promptEn, setPromptEn] = React.useState("");
   const [negativePrompt, setNegativePrompt] = React.useState("");
@@ -124,7 +124,7 @@ export function ReferenceEditorModal({
     } else if (initialDraft) {
       setTitle(initialDraft.title ?? "");
       setCategory(initialDraft.category ?? "FULL");
-      setVisibility(initialDraft.visibility ?? site?.defaultVisibility ?? "PUBLIC");
+      setVisibility(initialDraft.visibility ?? site?.defaultVisibility ?? "PRIVATE");
       setPromptZh(initialDraft.promptZh ?? "");
       setPromptEn(initialDraft.promptEn ?? "");
       setNegativePrompt(initialDraft.negativePrompt ?? "");
@@ -145,7 +145,7 @@ export function ReferenceEditorModal({
     } else {
       setTitle("");
       setCategory("POSE");
-      setVisibility(site?.defaultVisibility ?? "PUBLIC");
+      setVisibility(site?.defaultVisibility ?? "PRIVATE");
       setPromptZh("");
       setPromptEn("");
       setNegativePrompt("");

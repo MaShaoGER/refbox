@@ -8,7 +8,7 @@ import { encryptSecret } from "@/lib/crypto";
 
 export type RefBoxDb = BetterSQLite3Database<typeof schema>;
 
-const CURRENT_SCHEMA_VERSION = 2;
+const CURRENT_SCHEMA_VERSION = 3;
 
 interface DbContainer {
   dbPath: string;
@@ -247,15 +247,39 @@ function ensureDefaultLocalStorage(sqlite: Database.Database): void {
 }
 
 function ensureSchemaMigrations(sqlite: Database.Database): void {
-  const columns = sqlite
-    .prepare("PRAGMA table_info(ai_providers)")
-    .all() as Array<{ name: string }>;
-  const hasCapability = columns.some((col) => col.name === "capability");
-  if (!hasCapability) {
-    sqlite.exec(
-      "ALTER TABLE ai_providers ADD COLUMN capability TEXT NOT NULL DEFAULT 'BOTH'"
-    );
-  }
+  sqlite.transaction(() => {
+    const columns = sqlite
+      .prepare("PRAGMA table_info(ai_providers)")
+      .all() as Array<{ name: string }>;
+    if (!columns.some((col) => col.name === "capability")) {
+      sqlite.exec(
+        "ALTER TABLE ai_providers ADD COLUMN capability TEXT NOT NULL DEFAULT 'BOTH'"
+      );
+    }
+
+    if (Number(sqlite.pragma("user_version", { simple: true })) < 3) {
+      sqlite.exec(`
+        CREATE TABLE IF NOT EXISTS ai_usage (
+          id TEXT PRIMARY KEY NOT NULL,
+          user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ai_usage_user_created ON ai_usage(user_id, created_at);
+        CREATE INDEX IF NOT EXISTS idx_ai_usage_created ON ai_usage(created_at);
+        INSERT OR IGNORE INTO ai_usage (id, user_id, created_at)
+          SELECT jobs.id, jobs.user_id, jobs.created_at
+          FROM generation_jobs AS jobs
+          LEFT JOIN ai_providers AS providers ON jobs.provider_id = providers.id
+          WHERE jobs.status IN ('RUNNING', 'SUCCEEDED', 'FAILED')
+            AND COALESCE(
+              CASE WHEN json_valid(jobs.params_json)
+                THEN json_extract(jobs.params_json, '$.providerScope') END,
+              providers.scope, 'GLOBAL'
+            ) = 'GLOBAL';
+        PRAGMA user_version = 3;
+      `);
+    }
+  }).immediate();
 }
 
 function getContainer(): DbContainer {

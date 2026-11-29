@@ -187,6 +187,7 @@ export interface SetupInitRequest {
   defaultVisibility?: Visibility;
   seedDemo?: boolean;
   seedDemoData?: boolean;
+  setupToken?: string;
 }
 
 export interface SetupInitResponse {
@@ -491,10 +492,12 @@ export interface AvailableAiProviderOption {
   isDefault: boolean;
 }
 
+export const DEFAULT_DAILY_AI_QUOTA = 20;
+
 export interface UserQuotaSummary {
   dailyQuota: number;
   usedToday: number;
-  remainingToday: number | null;
+  remainingToday: number;
 }
 
 export interface CreateAiProviderRequest {

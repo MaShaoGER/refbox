@@ -20,7 +20,7 @@ const updateProfileSchema = z.object({
     .union([z.string().trim().email("邮箱格式不正确"), z.literal(""), z.null()])
     .optional(),
   currentPassword: z.string().min(1).optional(),
-  newPassword: z.string().min(6, "新密码至少 6 位").max(128).optional(),
+  newPassword: z.string().min(12, "新密码至少 12 位").max(128).optional(),
 });
 
 export async function PATCH(request: Request) {

@@ -55,31 +55,46 @@ pnpm build
 
 ---
 
-## Docker / VPS 一键部署
+## Docker / VPS 部署
 
-RefBox 采用单容器 + 本地 `./data` 目录持久化（SQLite 数据库、上传原图、WebP 缩略图与主密钥 `.secret` 均在 `./data` 中），1C1G/1C2G 轻量 VPS 即可稳定运行。
+容器以 UID/GID `1000:1000` 运行，宿主机只在 `127.0.0.1:3000` 开放应用端口。公网入口使用 [Nginx 配置模板](deploy/nginx.conf.example)。
 
-```bash
-# 1. 配置随机主密钥（推荐显式固定，便于跨容器迁移密钥解密）
-export REFBOX_SECRET_KEY=$(openssl rand -hex 32)
+### 首次部署
 
-# 2. 构建并后台启动
-docker compose up -d --build
+1. **在 VPS 创建数据目录并设置属主。** 旧实例升级前先停服并备份；已有数据仍使用原主密钥。以下命令适用于 VPS 上专用的 RefBox 项目目录。
 
-# 3. 查看健康状态与日志
-docker compose ps
-docker compose logs -f refbox
-```
+   ```bash
+   mkdir -p ./data
+   sudo chown -R 1000:1000 ./data
+   sudo chmod 700 ./data
+   ```
 
-### 环境变量说明
+2. **空库首次启动前创建 `.env`。** 如果文件已存在，在原文件中补齐配置，保留原主密钥。新实例可用以下命令一次性生成初始化令牌。
 
-| 变量名 | 默认值 | 说明 |
+   ```bash
+   (umask 077; set -C; printf 'REFBOX_SETUP_TOKEN=%s\n' "$(openssl rand -hex 32)" > .env)
+   docker compose up -d --build
+   docker compose ps
+   ```
+
+3. **在本机通过 SSH 隧道初始化。** 执行 `ssh -L 3000:127.0.0.1:3000 -N 用户名@VPS`，访问 `http://localhost:3000/setup`，填写 `.env` 中的初始化令牌和至少 12 位的管理员密码。初始化后可从 `.env` 移除令牌并重新执行 `docker compose up -d`。
+4. **配置域名、证书和 Nginx。** 按模板替换域名、证书路径和端口，执行 `sudo nginx -t` 通过后加载配置。模板配置了 HTTPS、登录和注册限流、上传请求体上限，并在公网封锁初始化接口。防火墙只需对公网开放应用入口 `80/443`，保留你现有的 SSH 管理规则。
+
+| 变量名 | 默认值 | 用途 |
 | :--- | :--- | :--- |
-| `REFBOX_DATA_DIR` | `./data`（容器内 `/app/data`） | 数据持久化根目录 |
-| `REFBOX_DB_PATH` | `<REFBOX_DATA_DIR>/refbox.db` | SQLite 数据库文件路径 |
-| `REFBOX_SECRET_KEY` | 自动生成于 `<DATA_DIR>/.secret` | 渠道密钥与配置加密主密钥 |
-| `REFBOX_COOKIE_SECURE` | 自动识别 HTTPS | 反向代理 HTTPS 部署时可设为 `true` |
-| `REFBOX_PORT` | `3000` | `docker-compose.yml` 宿主机映射端口 |
+| `REFBOX_SETUP_TOKEN` | 空 | 生产环境首次初始化必须填写，至少 32 字符 |
+| `REFBOX_SECRET_KEY` | 自动生成于挂载目录 `./data/.secret` | 配置加密主密钥。已设环境变量的实例继续使用同一值 |
+| `REFBOX_COOKIE_SECURE` | `true` | 公网部署保持开启 |
+| `REFBOX_PORT` | `3000` | 宿主机回环端口；修改后同步更新隧道和 Nginx |
+| `REFBOX_AI_ALLOWED_ORIGINS` | 空 | 追加允许的 HTTPS Origin，逗号分隔，如 `https://ai.example.net`。默认允许 OpenAI 和 Google 官方地址 |
+| `REFBOX_AI_DAILY_LIMIT` | `100` | 全站共享 AI 每日发起次数上限，使用正整数 |
+
+### 升级与备份
+
+- 已保存的站点设置保持原值。自用时在管理后台核对游客浏览、注册方式和默认可见性。新站点默认关闭游客浏览、管理员开通账号、新内容私有。
+- 共享 AI 的生图、辅助、自动打标按发起次数共用每日配额，`0` 表示使用默认值 **20 次/日**。日界线按容器时区计算，默认 UTC。个人渠道使用个人密钥，同样受出站策略和并发限制。
+- 在升级前停服，备份整个 `./data`（包含 SQLite、原图、缩略图和自动生成的主密钥），再启动服务。使用环境变量主密钥或远端存储时，一并备份原密钥和远端原图。备份存到 VPS 之外，在独立数据目录做一次恢复验证。需要在线备份时，使用 SQLite 的一致性快照，并同步备份图片。
+- 公网 VPS 上建议监控数据盘余量，在 AI 提供商账号设置支出上限。当前生图和导入会等待响应，批量导入建议分批操作。
 
 ---
 
@@ -116,7 +131,7 @@ curl -X POST http://localhost:3000/api/v1/prompts \
 | 方法与路径 | 所需作用域 | 说明 |
 | :--- | :--- | :--- |
 | `GET /api/openapi.json` | 公开 | 返回 OpenAPI 3.1.0 规范 JSON |
-| `GET /api/v1/me` | 任意有效 PAT | 查询所属用户、Token 信息与每日生图配额 |
+| `GET /api/v1/me` | 任意有效 PAT | 查询所属用户、Token 信息与每日共享 AI 配额 |
 | `GET /api/v1/prompts` | `prompts:read` | 分页检索可见范围内的参考卡片 |
 | `POST /api/v1/prompts` | `prompts:write` | 创建提示词参考卡片（标记为 `API` 来源） |
 | `GET /api/v1/prompts/:id` | `prompts:read` | 获取单张参考卡片详情 |

@@ -71,8 +71,8 @@ function RegisterForm() {
       toast.error("请输入邀请码");
       return;
     }
-    if (password.length < 6) {
-      toast.error("密码至少 6 位");
+    if (password.length < 12) {
+      toast.error("密码至少 12 位");
       return;
     }
     if (password !== confirm) {
@@ -167,7 +167,7 @@ function RegisterForm() {
             </Field>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Field label="密码" required htmlFor="reg-pass" hint="至少 6 位">
+              <Field label="密码" required htmlFor="reg-pass" hint="至少 12 位">
                 <Input
                   id="reg-pass"
                   type="password"

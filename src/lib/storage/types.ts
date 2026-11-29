@@ -1,3 +1,4 @@
+import type { Readable } from "node:stream";
 import type {
   LocalStorageConfigMasked,
   S3StorageConfigMasked,
@@ -40,6 +41,12 @@ export interface RemoteFileStat {
   lastModified: number | null;
 }
 
+export interface StorageReadStream {
+  stream: Readable;
+  contentType: string | null;
+  sizeBytes?: number;
+}
+
 export interface DriverListEntry {
   name: string;
   /** Relative path within the storage source (leading "/" for directories/browse display normalized without leading "/" for remotePath) */
@@ -60,6 +67,7 @@ export interface StorageDriver {
   readonly type: StorageSourceType;
   putObject(remotePath: string, data: Buffer, contentType: string): Promise<void>;
   getObject(remotePath: string): Promise<{ data: Buffer; contentType: string | null }>;
+  openObject(remotePath: string, signal?: AbortSignal): Promise<StorageReadStream>;
   deleteObject(remotePath: string): Promise<void>;
   statObject(remotePath: string): Promise<RemoteFileStat | null>;
   listDirectory(dirPath: string): Promise<DriverListEntry[]>;

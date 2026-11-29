@@ -755,8 +755,8 @@ export function AiProviderDialog({
                 htmlFor="ai-base-url"
                 hint={
                   providerType === "GEMINI"
-                    ? "默认 https://generativelanguage.googleapis.com"
-                    : "默认 https://api.openai.com/v1（NewAPI 填至 /v1）"
+                    ? "默认使用 Google。自定义域名需由站点管理员加入白名单。"
+                    : "默认使用 OpenAI。自定义域名需由站点管理员加入白名单。"
                 }
               >
                 <Input

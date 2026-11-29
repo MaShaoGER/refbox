@@ -25,7 +25,7 @@ const registerSchema = z.object({
     .regex(/^[a-zA-Z0-9_-]+$/, "用户名仅支持字母、数字、下划线和连字符"),
   password: z
     .string()
-    .min(6, "密码至少 6 位")
+    .min(12, "密码至少 12 位")
     .max(128, "密码最长 128 位"),
   displayName: z.string().trim().max(64).optional(),
   email: z

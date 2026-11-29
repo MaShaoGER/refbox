@@ -20,6 +20,7 @@ import type {
   UserRole,
 } from "@/types/api";
 import { api, errorMessage } from "@/hooks/api";
+import { DEFAULT_DAILY_AI_QUOTA } from "@/types/api";
 import { useAuth } from "@/components/auth-provider";
 import { formatDate, formatRelative } from "@/components/labels";
 import { Card } from "@/components/ui/card";
@@ -87,8 +88,8 @@ function CreateUserDialog({
       toast.error("用户名需为 3–32 位字母、数字、下划线或连字符");
       return;
     }
-    if (form.password.length < 6) {
-      toast.error("密码至少 6 位");
+    if (form.password.length < 12) {
+      toast.error("密码至少 12 位");
       return;
     }
     setBusy(true);
@@ -157,7 +158,7 @@ function CreateUserDialog({
                 autoComplete="new-password"
                 value={form.password}
                 onChange={(e) => setForm({ ...form, password: e.target.value })}
-                placeholder="至少 6 位"
+                placeholder="至少 12 位"
               />
             </Field>
             <Field label="角色">
@@ -171,7 +172,7 @@ function CreateUserDialog({
                 </SelectContent>
               </Select>
             </Field>
-            <Field label="每日生图配额" htmlFor="cu-quota" hint="0 为不限（Phase 3 生效）">
+            <Field label="每日共享 AI 配额" htmlFor="cu-quota" hint={`0 使用站点默认值（${DEFAULT_DAILY_AI_QUOTA} 次/日）`}>
               <Input
                 id="cu-quota"
                 type="number"
@@ -218,7 +219,7 @@ function ResetPasswordDialog({
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
-    if (pw.length < 6) return toast.error("新密码至少 6 位");
+    if (pw.length < 12) return toast.error("新密码至少 12 位");
     if (pw !== confirm) return toast.error("两次输入的密码不一致");
     setBusy(true);
     try {
@@ -254,7 +255,7 @@ function ResetPasswordDialog({
                 autoComplete="new-password"
                 value={pw}
                 onChange={(e) => setPw(e.target.value)}
-                placeholder="至少 6 位"
+                placeholder="至少 12 位"
               />
             </Field>
             <Field label="确认新密码" htmlFor="rp-confirm" required>
@@ -534,7 +535,7 @@ export function UsersPanel() {
                             value={u.dailyQuota}
                             disabled={busy}
                             onCommit={(n) =>
-                              patchUser(u, { dailyQuota: n }, `已更新 ${u.username} 的配额为 ${n === 0 ? "不限" : `${n}/日`}`)
+                              patchUser(u, { dailyQuota: n }, `已更新 ${u.username} 的配额为 ${n || DEFAULT_DAILY_AI_QUOTA} 次/日`)
                             }
                           />
                         </td>

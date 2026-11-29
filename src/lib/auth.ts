@@ -41,6 +41,9 @@ export function shouldUseSecureCookie(request?: Request): boolean {
   if (process.env.REFBOX_COOKIE_SECURE === "false") {
     return false;
   }
+  if (process.env.NODE_ENV === "production") {
+    return true;
+  }
   if (request) {
     const proto = request.headers.get("x-forwarded-proto");
     if (proto) {

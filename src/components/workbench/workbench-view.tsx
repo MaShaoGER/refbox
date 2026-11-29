@@ -684,9 +684,7 @@ export function WorkbenchView() {
                   size="sm"
                   className="tabular-nums"
                 >
-                  {quota.dailyQuota > 0
-                    ? `${quota.usedToday} / ${quota.dailyQuota}`
-                    : `已用 ${quota.usedToday} · 不限`}
+                  {quota.usedToday} / {quota.dailyQuota}
                 </Badge>
                 <Link
                   href={isAdmin ? "/admin?tab=ai" : "/profile"}

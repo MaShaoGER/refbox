@@ -16,7 +16,7 @@ const createUserSchema = z.object({
     .min(3, "用户名至少 3 个字符")
     .max(32, "用户名最多 32 个字符")
     .regex(/^[a-zA-Z0-9_-]+$/, "用户名仅支持字母、数字、下划线和连字符"),
-  password: z.string().min(6, "密码至少 6 位").max(128),
+  password: z.string().min(12, "密码至少 12 位").max(128),
   displayName: z.string().trim().max(64).optional(),
   email: z
     .union([z.string().trim().email("邮箱格式不正确"), z.literal("")])

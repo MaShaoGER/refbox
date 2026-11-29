@@ -1,3 +1,4 @@
+import { fetchAiResponse, parseAiProviderUrl } from "./outbound";
 import {
   buildAssistPrompts,
   buildGenerationPrompt,
@@ -17,20 +18,8 @@ import {
 
 export function normalizeOpenAiBaseUrl(baseUrl?: string | null): string {
   const raw = (baseUrl || "").trim() || DEFAULT_OPENAI_BASE_URL;
-  let parsed: URL;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    throw new Error("OpenAI 兼容 Base URL 格式无效，请提供完整的 http:// 或 https:// 地址");
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error("OpenAI 兼容 Base URL 仅支持 http:// 或 https:// 协议");
-  }
-  const clean = raw.replace(/\/+$/, "");
-  if (parsed.pathname === "" || parsed.pathname === "/") {
-    return `${clean}/v1`;
-  }
-  return clean;
+  const url = parseAiProviderUrl(raw);
+  return url.pathname === "/" ? `${url.origin}/v1` : url.href.replace(/\/+$/, "");
 }
 
 async function readErrorMessage(res: Response): Promise<string> {
@@ -80,7 +69,7 @@ export async function testOpenAiConnection(params: {
   const start = Date.now();
   try {
     const v1 = normalizeOpenAiBaseUrl(params.baseUrl);
-    const res = await fetch(`${v1}/models`, {
+    const res = await fetchAiResponse(`${v1}/models`, {
       method: "GET",
       headers: {
         Authorization: `Bearer ${params.apiKey}`,
@@ -109,7 +98,8 @@ export async function testOpenAiConnection(params: {
 
     // Some OpenAI-compatible proxies disable GET /models; fallback to lightweight chat ping if model provided
     if (res.status === 404 && params.model?.trim()) {
-      const ping = await fetch(`${v1}/chat/completions`, {
+      await res.body?.cancel();
+      const ping = await fetchAiResponse(`${v1}/chat/completions`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -123,6 +113,7 @@ export async function testOpenAiConnection(params: {
         signal: AbortSignal.timeout(15_000),
       });
       if (ping.ok) {
+        await ping.body?.cancel();
         return {
           ok: true,
           message: "连接成功（已通过对话接口完成鉴权验证）",
@@ -156,18 +147,9 @@ async function fetchRemoteImageUrl(urlStr: string): Promise<{
   imageBuffer: Buffer;
   mimeType: string;
 }> {
-  let parsed: URL;
-  try {
-    parsed = new URL(urlStr);
-  } catch {
-    throw new Error("上游返回的图像 URL 格式无效");
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error("不支持的图像 URL 协议");
-  }
-  const imgRes = await fetch(parsed.toString(), {
+  const imgRes = await fetchAiResponse(urlStr, {
     signal: AbortSignal.timeout(60_000),
-  });
+  }, "image");
   if (!imgRes.ok) {
     throw new Error(`下载生成结果图片失败 (${imgRes.status})`);
   }
@@ -330,7 +312,7 @@ async function generateViaChatCompletions(
   });
   contentParts.push({ type: "text", text: builtPrompt });
 
-  const res = await fetch(`${v1}/chat/completions`, {
+  const res = await fetchAiResponse(`${v1}/chat/completions`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -464,7 +446,7 @@ async function generateViaImagesEndpoint(
       withResponseFormat: boolean;
       withSize: boolean;
     }) =>
-      fetch(`${v1}/images/generations`, {
+      fetchAiResponse(`${v1}/images/generations`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -553,7 +535,7 @@ async function generateViaImagesEndpoint(
     return fd;
   };
 
-  let editRes = await fetch(`${v1}/images/edits`, {
+  let editRes = await fetchAiResponse(`${v1}/images/edits`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${provider.apiKey}`,
@@ -566,7 +548,7 @@ async function generateViaImagesEndpoint(
     const firstMsg = await readErrorMessage(editRes);
     const lowMsg = firstMsg.toLowerCase();
     if (lowMsg.includes("size") || lowMsg.includes("aspect")) {
-      editRes = await fetch(`${v1}/images/edits`, {
+      editRes = await fetchAiResponse(`${v1}/images/edits`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${provider.apiKey}`,
@@ -724,7 +706,7 @@ export async function assistWithOpenAi(
     : user;
 
   const sendChat = async (useJsonFormat: boolean) =>
-    fetch(`${v1}/chat/completions`, {
+    fetchAiResponse(`${v1}/chat/completions`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

@@ -2,3 +2,9 @@ allowBuilds:
   better-sqlite3: true
   sharp: true
   esbuild: true
+
+overrides:
+  next>postcss: ^8.5.34
+  next>sharp: 0.35.5
+  rc>ini: ^1.3.8
+  webdav>minimatch: ^11.0.1

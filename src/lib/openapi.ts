@@ -134,7 +134,7 @@ export function buildOpenApiSpec(serverUrl: string) {
           tags: ["Identity"],
           summary: "获取当前 Token 所属用户信息、权限与配额",
           responses: {
-            "200": { description: "用户信息、Token 元数据与每日生图配额" },
+            "200": { description: "用户信息、Token 元数据与每日共享 AI 配额" },
             "401": { description: "未授权或 Token 无效" },
           },
         },
@@ -292,7 +292,7 @@ export function buildOpenApiSpec(serverUrl: string) {
             "201": { description: "生图任务完成并返回结果" },
             "400": { description: "参数错误" },
             "403": { description: "缺少 ai:generate 作用域" },
-            "429": { description: "超出每日生图配额" },
+            "429": { description: "超出每日共享 AI 配额" },
           },
         },
       },
@@ -332,6 +332,7 @@ export function buildOpenApiSpec(serverUrl: string) {
           },
           responses: {
             "200": { description: "AI 辅助结果" },
+            "429": { description: "超出每日共享 AI 配额或并发上限" },
           },
         },
       },

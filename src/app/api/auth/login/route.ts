@@ -17,9 +17,9 @@ export const dynamic = "force-dynamic";
 
 const loginSchema = z
   .object({
-    identifier: z.string().trim().min(1).optional(),
-    username: z.string().trim().min(1).optional(),
-    password: z.string().min(1, "请输入密码"),
+    identifier: z.string().trim().min(1).max(320).optional(),
+    username: z.string().trim().min(1).max(320).optional(),
+    password: z.string().min(1, "请输入密码").max(128),
   })
   .refine((v) => Boolean(v.identifier || v.username), {
     message: "请输入用户名或邮箱",

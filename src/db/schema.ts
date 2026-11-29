@@ -303,6 +303,19 @@ export const generationJobs = sqliteTable(
 );
 
 // Phase 4: External AI Agent PATs
+export const aiUsage = sqliteTable(
+  "ai_usage",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    index("idx_ai_usage_user_created").on(table.userId, table.createdAt),
+    index("idx_ai_usage_created").on(table.createdAt),
+  ]
+);
+
 export const personalAccessTokens = sqliteTable(
   "personal_access_tokens",
   {

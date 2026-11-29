@@ -1,17 +1,20 @@
 import fs from "node:fs";
 import path from "node:path";
-import sharp from "sharp";
+import sharp, { type Metadata } from "sharp";
 import { and, desc, eq, gte, inArray, ne, sql } from "drizzle-orm";
 import { getDb, getSqlite } from "@/db";
 import {
   aiProviders,
+  aiUsage,
   generationJobs,
   mediaAssets,
   prompts,
   promptTags,
   tags,
+  users,
 } from "@/db/schema";
 import { logAudit } from "@/lib/auth";
+import { withOperationLimit } from "@/lib/http";
 import {
   decryptSecret,
   encryptSecret,
@@ -25,7 +28,8 @@ import {
   createDriverForSource,
   generateWebpThumbnail,
   getDefaultStorageSource,
-  readMediaBytes,
+  MAX_IMAGE_PIXELS,
+  readOriginalMediaBytes,
 } from "@/lib/storage/service";
 import type {
   AiAssistRequest,
@@ -52,6 +56,7 @@ import type {
   UpdateAiProviderRequest,
   UserQuotaSummary,
 } from "@/types/api";
+import { DEFAULT_DAILY_AI_QUOTA } from "@/types/api";
 import { getReferenceRolePreset } from "./reference-presets";
 import {
   assistWithGemini,
@@ -173,10 +178,23 @@ function normalizeProviderBaseUrl(
 ): string | null {
   const trimmed = baseUrl?.trim() || "";
   if (!trimmed) return null;
-  if (providerType === "GEMINI") {
-    return normalizeGeminiRootUrl(trimmed);
+  try {
+    return providerType === "GEMINI"
+      ? normalizeGeminiRootUrl(trimmed)
+      : normalizeOpenAiBaseUrl(trimmed);
+  } catch (err) {
+    throw new AiServiceError(formatAiError(err), 400, "INVALID_PROVIDER_URL");
   }
-  return normalizeOpenAiBaseUrl(trimmed);
+}
+
+function checkProviderModel(provider: DecryptedAiProvider, modelId: string): void {
+  if (
+    provider.scope === "GLOBAL" &&
+    modelId !== provider.defaultModel &&
+    !provider.models.includes(modelId)
+  ) {
+    throw new AiServiceError("所选模型未在共享 AI 渠道中启用", 400, "MODEL_UNAVAILABLE");
+  }
 }
 
 export function decryptAiProvider(row: AiProviderRow): DecryptedAiProvider {
@@ -336,54 +354,48 @@ export function listAvailableProvidersForUser(
   });
 }
 
-function getStartOfTodayMs(): number {
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+function getUsageToday(now: number, userId?: string): number {
+  const today = new Date(now);
+  today.setHours(0, 0, 0, 0);
+  return getDb()
+    .select({ used: sql<number>`count(*)` })
+    .from(aiUsage)
+    .where(and(
+      gte(aiUsage.createdAt, today.getTime()),
+      userId ? eq(aiUsage.userId, userId) : undefined
+    ))
+    .get()?.used ?? 0;
 }
 
 export function getUserQuotaSummary(user: SafeUser): UserQuotaSummary {
+  const dailyQuota = user.dailyQuota || DEFAULT_DAILY_AI_QUOTA;
+  const usedToday = getUsageToday(Date.now(), user.id);
+  return { dailyQuota, usedToday, remainingToday: Math.max(0, dailyQuota - usedToday) };
+}
+
+// Call inside an immediate write transaction so parallel requests share the same quota.
+function reserveAiUsage(userId: string, id: string, now: number): void {
   const db = getDb();
-  const startOfDay = getStartOfTodayMs();
-  const rows = db
-    .select({
-      status: generationJobs.status,
-      paramsJson: generationJobs.paramsJson,
-      providerScope: aiProviders.scope,
-    })
-    .from(generationJobs)
-    .leftJoin(aiProviders, eq(generationJobs.providerId, aiProviders.id))
-    .where(
-      and(
-        eq(generationJobs.userId, user.id),
-        gte(generationJobs.createdAt, startOfDay)
-      )
-    )
-    .all();
-
-  let usedToday = 0;
-  for (const r of rows) {
-    if (r.status !== "SUCCEEDED" && r.status !== "RUNNING") continue;
-    let scope: string | null = r.providerScope ?? null;
-    if (r.paramsJson) {
-      try {
-        const parsed = JSON.parse(r.paramsJson) as { providerScope?: string };
-        if (parsed.providerScope) scope = parsed.providerScope;
-      } catch {
-        // ignore
-      }
-    }
-    if (scope !== "USER") {
-      usedToday += 1;
-    }
+  const current = db
+    .select({ status: users.status, dailyQuota: users.dailyQuota })
+    .from(users)
+    .where(eq(users.id, userId))
+    .get();
+  if (current?.status !== "ACTIVE") {
+    throw new AiServiceError("账号已停用", 403, "ACCOUNT_DISABLED");
   }
-
-  const dailyQuota = user.dailyQuota ?? 0;
-  return {
-    dailyQuota,
-    usedToday,
-    remainingToday:
-      dailyQuota > 0 ? Math.max(0, dailyQuota - usedToday) : null,
-  };
+  const limit = current.dailyQuota || DEFAULT_DAILY_AI_QUOTA;
+  if (getUsageToday(now, userId) >= limit) {
+    throw new AiServiceError(`今日共享 AI 配额（${limit} 次）已用完`, 429, "QUOTA_EXCEEDED");
+  }
+  const configuredSiteLimit = Number(process.env.REFBOX_AI_DAILY_LIMIT);
+  const siteLimit = Number.isSafeInteger(configuredSiteLimit) && configuredSiteLimit > 0
+    ? configuredSiteLimit
+    : 100;
+  if (getUsageToday(now) >= siteLimit) {
+    throw new AiServiceError("今日站点共享 AI 配额已用完", 429, "SITE_AI_QUOTA_EXCEEDED");
+  }
+  db.insert(aiUsage).values({ id, userId, createdAt: now }).run();
 }
 
 export function getUserProvidersPayload(
@@ -633,17 +645,18 @@ export async function testSavedAiProvider(params: {
   }
 
   const decrypted = decryptAiProvider(row);
-  const result =
+  const result = await withOperationLimit("ai", () =>
     row.providerType === "GEMINI"
-      ? await testGeminiConnection({
+      ? testGeminiConnection({
           baseUrl: decrypted.baseUrl,
           apiKey: decrypted.apiKey,
         })
-      : await testOpenAiConnection({
+      : testOpenAiConnection({
           baseUrl: decrypted.baseUrl,
           apiKey: decrypted.apiKey,
           model: decrypted.defaultModel,
-        });
+        })
+  );
 
   const now = Date.now();
   const db = getDb();
@@ -682,25 +695,15 @@ export async function testAdHocAiProvider(params: {
     return { ok: false, message: "请填写 API Key 后再测试连通性", latencyMs: 0 };
   }
 
-  try {
-    if (params.input.providerType === "GEMINI") {
-      return await testGeminiConnection({
-        baseUrl: params.input.baseUrl,
-        apiKey,
-      });
-    }
-    return await testOpenAiConnection({
-      baseUrl: params.input.baseUrl,
-      apiKey,
-      model: params.input.model,
-    });
-  } catch (err) {
-    return {
-      ok: false,
-      message: formatAiError(err),
-      latencyMs: 0,
-    };
-  }
+  return withOperationLimit("ai", () =>
+    params.input.providerType === "GEMINI"
+      ? testGeminiConnection({ baseUrl: params.input.baseUrl, apiKey })
+      : testOpenAiConnection({
+          baseUrl: params.input.baseUrl,
+          apiKey,
+          model: params.input.model,
+        })
+  );
 }
 
 // --- Provider Resolution & Media Persistence ---
@@ -811,9 +814,12 @@ async function saveGeneratedMediaAsset(params: {
   rawBuffer: Buffer;
   ownerId: string;
 }): Promise<typeof mediaAssets.$inferSelect> {
-  let meta: sharp.Metadata;
+  let meta: Metadata;
   try {
-    meta = await sharp(params.rawBuffer).metadata();
+    meta = await sharp(params.rawBuffer, { limitInputPixels: MAX_IMAGE_PIXELS }).metadata();
+    if ((meta.width ?? 0) * (meta.height ?? 0) > MAX_IMAGE_PIXELS) {
+      throw new Error("图片超过像素限制");
+    }
   } catch {
     throw new AiServiceError("上游返回的图片数据无法解析", 502, "INVALID_AI_IMAGE");
   }
@@ -821,7 +827,7 @@ async function saveGeneratedMediaAsset(params: {
   let finalBuffer = params.rawBuffer;
   let detected = meta.format ? FORMAT_TO_MIME[meta.format] : null;
   if (!detected) {
-    finalBuffer = await sharp(params.rawBuffer).png().toBuffer();
+    finalBuffer = await sharp(params.rawBuffer, { limitInputPixels: MAX_IMAGE_PIXELS }).png().toBuffer();
     meta = await sharp(finalBuffer).metadata();
     detected = { mime: "image/png", ext: "png" };
   }
@@ -835,7 +841,7 @@ async function saveGeneratedMediaAsset(params: {
   const sourceSlug = targetSource.id.replace(/[^a-zA-Z0-9_-]/g, "_");
   const thumbRelPath = `${sourceSlug}/generated/${yearMonth}/${id}-thumb.webp`;
 
-  const driver = createDriverForSource(targetSource);
+  const driver = await createDriverForSource(targetSource);
   await driver.putObject(origRelPath, finalBuffer, detected.mime);
 
   let savedThumbPath: string | null = null;
@@ -898,16 +904,18 @@ async function loadReferenceMediaForAi(
     );
   }
 
-  const { bytes, contentType } = await readMediaBytes(asset, "original");
+  const { bytes, contentType } = await readOriginalMediaBytes(asset);
   // Downscale huge images before base64 upload so upstream latency stays low
   try {
-    const meta = await sharp(bytes).metadata();
+    const image = sharp(bytes, { limitInputPixels: MAX_IMAGE_PIXELS });
+    const meta = await image.metadata();
     const maxDim = Math.max(meta.width ?? 0, meta.height ?? 0);
     if (
       maxDim > 2048 ||
+      bytes.length > 2 * 1024 * 1024 ||
       (meta.format !== "png" && meta.format !== "jpeg" && meta.format !== "webp")
     ) {
-      const resized = await sharp(bytes)
+      const resized = await image
         .rotate()
         .resize({ width: 2048, height: 2048, fit: "inside", withoutEnlargement: true })
         .jpeg({ quality: 92 })
@@ -915,7 +923,7 @@ async function loadReferenceMediaForAi(
       return { slot, roleLabel, buffer: resized, mimeType: "image/jpeg" };
     }
   } catch {
-    // keep raw bytes if sharp transform fails
+    throw new AiServiceError("参考图无法处理或超过大小限制", 400, "INVALID_REFERENCE_IMAGE");
   }
 
   return {
@@ -1182,18 +1190,7 @@ export async function runGenerationJob(params: {
     provider.defaultModel ||
     provider.models[0] ||
     (provider.providerType === "GEMINI" ? "gemini-2.5-flash-image" : "gpt-image-1");
-
-  // Enforce daily quota on GLOBAL providers
-  if (provider.scope === "GLOBAL" && user.dailyQuota > 0) {
-    const quota = getUserQuotaSummary(user);
-    if (quota.usedToday >= user.dailyQuota) {
-      throw new AiServiceError(
-        `今日站点全局生图配额（${user.dailyQuota} 次）已用完。你可以在「个人资料」中配置个人专属 API 渠道，个人渠道不受站点配额限制。`,
-        429,
-        "QUOTA_EXCEEDED"
-      );
-    }
-  }
+  checkProviderModel(provider, modelId);
 
   // Load all dynamic reference images with RBAC check
   const references: InputReferenceImage[] = [];
@@ -1213,29 +1210,32 @@ export async function runGenerationJob(params: {
     references: normalizedRefs,
   });
 
-  db.insert(generationJobs)
-    .values({
-      id: jobId,
-      userId: user.id,
-      providerId: provider.id,
-      modelId,
-      mode: effectiveMode,
-      prompt: promptText,
-      negativePrompt,
-      aspectRatio,
-      subjectMediaId,
-      poseMediaId,
-      outfitMediaId,
-      sourceMediaId,
-      outputMediaId: null,
-      status: "RUNNING",
-      errorMessage: null,
-      paramsJson,
-      durationMs: null,
-      createdAt: startedAt,
-      completedAt: null,
-    })
-    .run();
+  getSqlite().transaction(() => {
+    if (provider.scope === "GLOBAL") reserveAiUsage(user.id, jobId, startedAt);
+    db.insert(generationJobs)
+      .values({
+        id: jobId,
+        userId: user.id,
+        providerId: provider.id,
+        modelId,
+        mode: effectiveMode,
+        prompt: promptText,
+        negativePrompt,
+        aspectRatio,
+        subjectMediaId,
+        poseMediaId,
+        outfitMediaId,
+        sourceMediaId,
+        outputMediaId: null,
+        status: "RUNNING",
+        errorMessage: null,
+        paramsJson,
+        durationMs: null,
+        createdAt: startedAt,
+        completedAt: null,
+      })
+      .run();
+  }).immediate();
 
   try {
     const driverResult =
@@ -1403,6 +1403,7 @@ export async function runAiAssist(params: {
     provider.defaultModel ||
     provider.models[0] ||
     (provider.providerType === "GEMINI" ? "gemini-2.5-flash" : "gpt-4o-mini");
+  checkProviderModel(provider, modelId);
 
   let image: { buffer: Buffer; mimeType: string } | undefined;
   if (input.action === "caption") {
@@ -1434,6 +1435,9 @@ export async function runAiAssist(params: {
     }
   }
 
+  if (provider.scope === "GLOBAL") {
+    getSqlite().transaction(() => reserveAiUsage(user.id, generateId(), Date.now())).immediate();
+  }
   let res: DriverAssistResult;
   try {
     res =
@@ -1489,33 +1493,40 @@ export async function tryAutoCaptionBufferForImport(params: {
   mimeType: string;
 }): Promise<DriverAssistResult | null> {
   try {
-    const provider = resolveProviderForUser(params.actorUserId, "CHAT");
-    let prepared = params.imageBuffer;
-    let preparedMime = params.mimeType;
-    try {
-      const resized = await sharp(params.imageBuffer)
-        .rotate()
-        .resize({ width: 1280, height: 1280, fit: "inside", withoutEnlargement: true })
-        .jpeg({ quality: 86 })
-        .toBuffer();
-      prepared = resized;
-      preparedMime = "image/jpeg";
-    } catch {
-      // keep original
-    }
+    return await withOperationLimit("ai", async () => {
+      const provider = resolveProviderForUser(params.actorUserId, "CHAT");
+      let prepared = params.imageBuffer;
+      let preparedMime = params.mimeType;
+      try {
+        const resized = await sharp(params.imageBuffer, { limitInputPixels: MAX_IMAGE_PIXELS })
+          .rotate()
+          .resize({ width: 1280, height: 1280, fit: "inside", withoutEnlargement: true })
+          .jpeg({ quality: 86 })
+          .toBuffer();
+        prepared = resized;
+        preparedMime = "image/jpeg";
+      } catch {
+        // keep original
+      }
 
-    const modelId = provider.defaultModel || provider.models[0] || "";
-    if (provider.providerType === "GEMINI") {
-      return await assistWithGemini(provider, {
+      const modelId = provider.defaultModel || provider.models[0] || "";
+      if (provider.scope === "GLOBAL") {
+        getSqlite()
+          .transaction(() => reserveAiUsage(params.actorUserId, generateId(), Date.now()))
+          .immediate();
+      }
+      if (provider.providerType === "GEMINI") {
+        return await assistWithGemini(provider, {
+          action: "caption",
+          modelId,
+          image: { buffer: prepared, mimeType: preparedMime },
+        });
+      }
+      return await assistWithOpenAi(provider, {
         action: "caption",
         modelId,
         image: { buffer: prepared, mimeType: preparedMime },
       });
-    }
-    return await assistWithOpenAi(provider, {
-      action: "caption",
-      modelId,
-      image: { buffer: prepared, mimeType: preparedMime },
     });
   } catch {
     return null;
