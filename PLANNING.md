@@ -51,5 +51,5 @@
 | :--- | :--- | :--- |
 | **Phase 1** | 工程底座与数据库全量 Schema + 初始化向导 / 登录注册 / RBAC 访客隔离 + Posewear 风格探索画廊 + 基础管理后台 | 已完成 |
 | **Phase 2** | S3 与 WebDAV 双存储驱动 + 多源管理后台 + `/api/media/[id]` 鉴权代理与 `sharp` WebP 缩略图缓存 + WebDAV 目录浏览与批量扫描导入 | 已完成 |
-| **Phase 3** | Posewear 风格三槽位生图工作台（人物/姿势/服装）+ Google Gemini/Imagen 与 OpenAI 兼容驱动 + 前后对比滑块 + 应用内 AI 改图/反推/润色 | 待开始 |
-| **Phase 4** | 外部 AI 操控 REST API（`/api/v1/*` + PAT + OpenAPI）+ 全套自动化测试 + 单容器 `Dockerfile` / `docker-compose.yml` 与 VPS 部署指南 | 待开始 |
+| **Phase 3** | Posewear 风格三槽位生图工作台（人物/姿势/服装）+ Google Gemini/Imagen 与 OpenAI 兼容驱动 + 前后对比滑块 + 应用内 AI 改图/反推/润色 | 已完成 |
+| **Phase 4** | 外部 AI 操控 REST API（`/api/v1/*` + PAT + OpenAPI）+ 全套自动化测试 + 单容器 `Dockerfile` / `docker-compose.yml` 与 VPS 部署指南 | 已完成 |

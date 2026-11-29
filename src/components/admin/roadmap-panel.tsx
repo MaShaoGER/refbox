@@ -21,7 +21,7 @@ const ROADMAP = [
   },
   {
     phase: "Phase 3",
-    status: "upcoming" as const,
+    status: "done" as const,
     title: "AI 生图渠道与三槽位工作台",
     subtitle: "Google Gemini / Imagen · OpenAI 兼容中转站",
     icon: Sparkles,
@@ -33,7 +33,7 @@ const ROADMAP = [
   },
   {
     phase: "Phase 4",
-    status: "upcoming" as const,
+    status: "done" as const,
     title: "Agent PAT 与开放 API",
     subtitle: "/api/v1/* 标准化接口 · OpenAPI 3.1 描述",
     icon: Bot,
@@ -50,7 +50,7 @@ export function RoadmapPanel() {
     <div>
       <PanelHeader
         title="路线预览"
-        description="Phase 2 已交付；Phase 3–4 能力架构与后台模块规划（数据库 Schema 已就绪）。"
+        description="Phase 2–4 已全部交付：多存储源、三槽位生图工作台与外部 Agent REST API 均已上线。"
       />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -100,7 +100,11 @@ export function RoadmapPanel() {
                 </ul>
               </div>
               <div className="mt-5 border-t border-white/[0.06] pt-3 text-[11px] text-subtle">
-                {isDone ? "已在「存储源」面板上线可用" : "规划就绪，待后续阶段实施"}
+                {item.phase === "Phase 2"
+                  ? "已在「存储源」面板上线可用"
+                  : item.phase === "Phase 3"
+                    ? "已在「AI 渠道」与「生图工作台」上线可用"
+                    : "已在「个人中心 / PAT」与 /api/openapi.json 上线可用"}
               </div>
             </Card>
           );

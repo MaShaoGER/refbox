@@ -235,6 +235,8 @@ export interface CreatePromptRequest {
   extraMediaIds?: string[];
   tags?: string[];
   isFeatured?: boolean;
+  sourceType?: "MANUAL" | "GENERATED";
+  generationJobId?: string | null;
 }
 
 export type UpdatePromptRequest = Partial<CreatePromptRequest>;
@@ -444,4 +446,245 @@ export interface WebDavImportResponse {
   imported: WebDavImportItemResult[];
   skipped: WebDavImportItemResult[];
   failed: WebDavImportItemResult[];
+}
+
+// --- Phase 3: AI Providers, 3-Slot Generation Workbench & AI Assist ---
+
+export type AiProviderType = "GEMINI" | "OPENAI_COMPAT";
+export type AiProviderCapability = "IMAGE" | "CHAT" | "BOTH";
+export type AiProviderTask = "IMAGE" | "CHAT";
+export type AiProviderScope = "GLOBAL" | "USER";
+export type GenerationMode = "COMPOSE" | "TEXT2IMG" | "EDIT";
+export type GenerationJobStatus = "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED";
+export type AiAssistAction = "enhance" | "translate" | "caption";
+
+export interface AiProviderDTO {
+  id: string;
+  name: string;
+  providerType: AiProviderType;
+  baseUrl: string | null;
+  apiKeyMasked: string;
+  hasApiKey: boolean;
+  models: string[];
+  defaultModel: string | null;
+  capability: AiProviderCapability;
+  scope: AiProviderScope;
+  ownerId: string | null;
+  isDefault: boolean;
+  isEnabled: boolean;
+  lastTestedAt: number | null;
+  lastTestStatus: "OK" | "ERROR" | null;
+  lastTestMessage: string | null;
+  usageCount?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AvailableAiProviderOption {
+  id: string;
+  name: string;
+  providerType: AiProviderType;
+  capability: AiProviderCapability;
+  scope: AiProviderScope;
+  models: string[];
+  defaultModel: string | null;
+  isDefault: boolean;
+}
+
+export interface UserQuotaSummary {
+  dailyQuota: number;
+  usedToday: number;
+  remainingToday: number | null;
+}
+
+export interface CreateAiProviderRequest {
+  name: string;
+  providerType: AiProviderType;
+  capability?: AiProviderCapability;
+  baseUrl?: string | null;
+  apiKey: string;
+  models?: string[];
+  defaultModel?: string | null;
+  isDefault?: boolean;
+  isEnabled?: boolean;
+}
+
+export interface UpdateAiProviderRequest {
+  name?: string;
+  capability?: AiProviderCapability;
+  baseUrl?: string | null;
+  apiKey?: string;
+  models?: string[];
+  defaultModel?: string | null;
+  isDefault?: boolean;
+  isEnabled?: boolean;
+}
+
+export interface TestAiProviderRequest {
+  providerType: AiProviderType;
+  providerId?: string;
+  baseUrl?: string | null;
+  apiKey?: string;
+  model?: string | null;
+}
+
+export interface AiProviderTestResponse {
+  ok: boolean;
+  message: string;
+  latencyMs: number;
+  detectedModels?: string[];
+  provider?: AiProviderDTO;
+}
+
+export interface AiProvidersResponse {
+  available: AvailableAiProviderOption[];
+  personal: AiProviderDTO[];
+  quota: UserQuotaSummary;
+}
+
+export interface AdminAiProvidersListResponse {
+  items: AiProviderDTO[];
+}
+
+export interface GenerationReferenceInput {
+  mediaId: string;
+  roleKey: string;
+  roleLabel: string;
+  label?: string;
+  promptId?: string | null;
+}
+
+export interface GenerationReferenceDTO {
+  mediaId: string;
+  roleKey: string;
+  roleLabel: string;
+  label?: string;
+  media: MediaAssetDTO;
+}
+
+export interface GenerateImageRequest {
+  providerId?: string;
+  modelId?: string;
+  mode?: GenerationMode;
+  prompt?: string;
+  negativePrompt?: string;
+  aspectRatio?: string | null;
+  references?: GenerationReferenceInput[];
+  subjectMediaId?: string | null;
+  poseMediaId?: string | null;
+  outfitMediaId?: string | null;
+  sourceMediaId?: string | null;
+}
+
+export interface GenerationJobDTO {
+  id: string;
+  userId: string;
+  providerId: string | null;
+  providerName: string | null;
+  providerScope: AiProviderScope | null;
+  modelId: string;
+  mode: GenerationMode;
+  prompt: string;
+  negativePrompt: string;
+  aspectRatio: string | null;
+  references: GenerationReferenceDTO[];
+  subjectMediaId: string | null;
+  subjectMedia: MediaAssetDTO | null;
+  poseMediaId: string | null;
+  poseMedia: MediaAssetDTO | null;
+  outfitMediaId: string | null;
+  outfitMedia: MediaAssetDTO | null;
+  sourceMediaId: string | null;
+  sourceMedia: MediaAssetDTO | null;
+  outputMediaId: string | null;
+  outputMedia: MediaAssetDTO | null;
+  status: GenerationJobStatus;
+  errorMessage: string | null;
+  durationMs: number | null;
+  createdAt: number;
+  completedAt: number | null;
+}
+
+export interface GenerateImageResponse {
+  job: GenerationJobDTO;
+  quota: UserQuotaSummary;
+}
+
+export interface GenerationJobsListResponse {
+  items: GenerationJobDTO[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface AiAssistRequest {
+  action: AiAssistAction;
+  providerId?: string;
+  modelId?: string;
+  prompt?: string;
+  promptZh?: string;
+  promptEn?: string;
+  category?: PromptCategory;
+  mediaId?: string;
+}
+
+export interface AiAssistResponse {
+  title?: string;
+  category?: PromptCategory;
+  promptZh: string;
+  promptEn: string;
+  negativePrompt?: string;
+  tags?: string[];
+  aspectRatio?: string | null;
+  providerName: string;
+  modelId: string;
+}
+
+export interface GenerationParamsFillResponse {
+  jobId: string;
+  title: string;
+  category: PromptCategory;
+  promptZh: string;
+  promptEn: string;
+  negativePrompt: string;
+  modelHint: string;
+  aspectRatio: string | null;
+  tags: string[];
+  notes: string;
+  matchedSlotCount: number;
+}
+
+// --- Phase 4: External AI Agent PATs & OpenAPI ---
+
+export type PatScope =
+  | "prompts:read"
+  | "prompts:write"
+  | "ai:generate"
+  | "storage:import";
+
+export interface PersonalAccessTokenDTO {
+  id: string;
+  name: string;
+  tokenPrefix: string;
+  scopes: PatScope[];
+  expiresAt: number | null;
+  lastUsedAt: number | null;
+  revokedAt: number | null;
+  createdAt: number;
+}
+
+export interface CreatePatRequest {
+  name: string;
+  scopes: PatScope[];
+  expiresInDays?: number | null;
+}
+
+export interface CreatePatResponse {
+  pat: PersonalAccessTokenDTO;
+  token: string;
+}
+
+export interface PatListResponse {
+  tokens: PersonalAccessTokenDTO[];
 }

@@ -14,6 +14,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input, Field } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PersonalAiProvidersSection } from "@/components/profile/personal-ai-providers";
+import { PersonalAccessTokensSection } from "@/components/profile/personal-access-tokens";
 
 export default function ProfilePage() {
   const { user, loading, isAdmin, setUser, refresh } = useAuth();
@@ -246,6 +248,12 @@ export default function ProfilePage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Personal AI Providers & Quota */}
+      <PersonalAiProvidersSection />
+
+      {/* External AI Agent PATs */}
+      <PersonalAccessTokensSection />
     </div>
   );
 }

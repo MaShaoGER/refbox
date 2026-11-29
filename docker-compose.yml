@@ -1,0 +1,16 @@
+services:
+  refbox:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: refbox
+    restart: unless-stopped
+    ports:
+      - "${REFBOX_PORT:-3000}:3000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      NODE_ENV: production
+      REFBOX_DATA_DIR: /app/data
+      REFBOX_SECRET_KEY: ${REFBOX_SECRET_KEY:-}
+      REFBOX_COOKIE_SECURE: ${REFBOX_COOKIE_SECURE:-false}

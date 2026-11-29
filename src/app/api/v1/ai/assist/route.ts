@@ -1,0 +1,25 @@
+import { NextResponse } from "next/server";
+import { aiAssistSchema, handleAiRouteError } from "@/lib/ai/route-schemas";
+import { runAiAssist } from "@/lib/ai/service";
+import { requirePatAuth } from "@/lib/pat";
+
+export const dynamic = "force-dynamic";
+
+export async function POST(request: Request) {
+  try {
+    const auth = await requirePatAuth(request, "ai:generate");
+    if (auth.error) return auth.error;
+
+    const body = await request.json();
+    const parsed = aiAssistSchema.parse(body);
+
+    const result = await runAiAssist({
+      user: auth.user,
+      input: parsed,
+    });
+
+    return NextResponse.json({ result });
+  } catch (err) {
+    return handleAiRouteError(err);
+  }
+}

@@ -7,7 +7,9 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "db:generate": "drizzle-kit generate"
+    "test": "tsx --test scripts/test-phase4.ts",
+    "db:generate": "drizzle-kit generate",
+    "import:posewear": "tsx scripts/import-posewear.ts"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
