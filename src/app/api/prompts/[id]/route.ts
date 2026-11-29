@@ -1,0 +1,203 @@
+import { NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
+import { z } from "zod";
+import { getDb } from "@/db";
+import { prompts } from "@/db/schema";
+import { getClientIp, getCurrentUser, logAudit, requireUser } from "@/lib/auth";
+import { handleRouteError, jsonError } from "@/lib/http";
+import {
+  canEditPrompt,
+  canViewPrompt,
+  syncMediaVisibility,
+} from "@/lib/permissions";
+import {
+  getPromptByIdHydrated,
+  hydratePrompts,
+  parseExtraMediaIds,
+  setPromptTags,
+  verifyMediaOwnershipOrPublic,
+} from "@/lib/prompts-service";
+import { getPublicSiteSettings } from "@/lib/settings";
+
+export const dynamic = "force-dynamic";
+
+const updatePromptSchema = z.object({
+  title: z.string().trim().min(1, "标题不能为空").max(120).optional(),
+  category: z.enum(["POSE", "OUTFIT", "SUBJECT", "SCENE", "FULL"]).optional(),
+  visibility: z.enum(["PUBLIC", "AUTH_ONLY", "PRIVATE"]).optional(),
+  promptZh: z.string().max(10000).optional(),
+  promptEn: z.string().max(10000).optional(),
+  negativePrompt: z.string().max(5000).optional(),
+  notes: z.string().max(5000).optional(),
+  modelHint: z.string().trim().max(120).nullable().optional(),
+  aspectRatio: z.string().trim().max(24).nullable().optional(),
+  coverMediaId: z.string().trim().nullable().optional(),
+  extraMediaIds: z.array(z.string().trim()).max(12).optional(),
+  tags: z.array(z.string().trim()).max(20).optional(),
+  isFeatured: z.boolean().optional(),
+});
+
+export async function GET(
+  _request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await context.params;
+    const db = getDb();
+    const row = db.select().from(prompts).where(eq(prompts.id, id)).get();
+    if (!row) {
+      return jsonError("参考卡片不存在", 404, "NOT_FOUND");
+    }
+
+    const user = await getCurrentUser();
+    const site = getPublicSiteSettings();
+    if (!canViewPrompt(user, row, site)) {
+      return jsonError(
+        user ? "无权查看该参考卡片" : "请登录后查看该参考卡片",
+        user ? 403 : 401,
+        user ? "FORBIDDEN" : "UNAUTHORIZED"
+      );
+    }
+
+    const item = hydratePrompts([row], user)[0];
+    return NextResponse.json({ item });
+  } catch (err) {
+    return handleRouteError(err);
+  }
+}
+
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const auth = await requireUser();
+    if (auth.error) return auth.error;
+
+    const { id } = await context.params;
+    const db = getDb();
+    const existing = db.select().from(prompts).where(eq(prompts.id, id)).get();
+    if (!existing) {
+      return jsonError("参考卡片不存在", 404, "NOT_FOUND");
+    }
+
+    if (!canEditPrompt(auth.user, existing)) {
+      return jsonError("仅创建者或管理员可编辑此卡片", 403, "FORBIDDEN");
+    }
+
+    const body = await request.json();
+    const data = updatePromptSchema.parse(body);
+
+    const oldMediaIds = [
+      ...(existing.coverMediaId ? [existing.coverMediaId] : []),
+      ...parseExtraMediaIds(existing.extraMediaIds),
+    ];
+
+    const nextCoverMediaId =
+      data.coverMediaId !== undefined
+        ? data.coverMediaId || null
+        : existing.coverMediaId;
+    const nextExtraMediaIds =
+      data.extraMediaIds !== undefined
+        ? Array.from(
+            new Set(
+              data.extraMediaIds.filter((mid) => mid && mid !== nextCoverMediaId)
+            )
+          )
+        : parseExtraMediaIds(existing.extraMediaIds);
+
+    const nextMediaIds = [
+      ...(nextCoverMediaId ? [nextCoverMediaId] : []),
+      ...nextExtraMediaIds,
+    ];
+
+    if (data.coverMediaId !== undefined || data.extraMediaIds !== undefined) {
+      const check = verifyMediaOwnershipOrPublic(nextMediaIds, auth.user);
+      if (!check.valid) {
+        return jsonError("引用的媒体资源不存在或无权使用", 400, "INVALID_MEDIA_REF");
+      }
+    }
+
+    const nextVisibility = data.visibility ?? existing.visibility;
+    const updates: Partial<typeof prompts.$inferInsert> = {
+      updatedAt: Date.now(),
+    };
+
+    if (data.title !== undefined) updates.title = data.title;
+    if (data.category !== undefined) updates.category = data.category;
+    if (data.visibility !== undefined) updates.visibility = data.visibility;
+    if (data.promptZh !== undefined) updates.promptZh = data.promptZh;
+    if (data.promptEn !== undefined) updates.promptEn = data.promptEn;
+    if (data.negativePrompt !== undefined)
+      updates.negativePrompt = data.negativePrompt;
+    if (data.notes !== undefined) updates.notes = data.notes;
+    if (data.modelHint !== undefined) updates.modelHint = data.modelHint || null;
+    if (data.aspectRatio !== undefined)
+      updates.aspectRatio = data.aspectRatio || null;
+    if (data.coverMediaId !== undefined) updates.coverMediaId = nextCoverMediaId;
+    if (data.extraMediaIds !== undefined) {
+      updates.extraMediaIds = JSON.stringify(nextExtraMediaIds);
+    }
+    if (data.isFeatured !== undefined && auth.user.role === "ADMIN") {
+      updates.isFeatured = data.isFeatured;
+    }
+
+    db.update(prompts).set(updates).where(eq(prompts.id, id)).run();
+
+    if (data.tags !== undefined) {
+      setPromptTags(id, data.tags);
+    }
+
+    syncMediaVisibility([...oldMediaIds, ...nextMediaIds], nextVisibility);
+
+    logAudit({
+      actorId: auth.user.id,
+      action: "prompt.update",
+      targetType: "prompt",
+      targetId: id,
+      detail: { visibility: nextVisibility },
+      ipAddress: getClientIp(request),
+    });
+
+    const item = getPromptByIdHydrated(id, auth.user);
+    return NextResponse.json({ item });
+  } catch (err) {
+    return handleRouteError(err);
+  }
+}
+
+export async function DELETE(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const auth = await requireUser();
+    if (auth.error) return auth.error;
+
+    const { id } = await context.params;
+    const db = getDb();
+    const existing = db.select().from(prompts).where(eq(prompts.id, id)).get();
+    if (!existing) {
+      return jsonError("参考卡片不存在", 404, "NOT_FOUND");
+    }
+
+    if (!canEditPrompt(auth.user, existing)) {
+      return jsonError("仅创建者或管理员可删除此卡片", 403, "FORBIDDEN");
+    }
+
+    db.delete(prompts).where(eq(prompts.id, id)).run();
+
+    logAudit({
+      actorId: auth.user.id,
+      action: "prompt.delete",
+      targetType: "prompt",
+      targetId: id,
+      detail: { title: existing.title },
+      ipAddress: getClientIp(request),
+    });
+
+    return NextResponse.json({ ok: true, id });
+  } catch (err) {
+    return handleRouteError(err);
+  }
+}

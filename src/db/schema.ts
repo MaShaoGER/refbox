@@ -1,0 +1,337 @@
+import {
+  sqliteTable,
+  text,
+  integer,
+  primaryKey,
+  index,
+} from "drizzle-orm/sqlite-core";
+
+export const users = sqliteTable("users", {
+  id: text("id").primaryKey(),
+  username: text("username").notNull().unique(),
+  email: text("email").unique(),
+  displayName: text("display_name").notNull(),
+  passwordHash: text("password_hash").notNull(),
+  role: text("role", { enum: ["ADMIN", "USER"] })
+    .notNull()
+    .default("USER"),
+  status: text("status", { enum: ["ACTIVE", "DISABLED"] })
+    .notNull()
+    .default("ACTIVE"),
+  dailyQuota: integer("daily_quota").notNull().default(0),
+  avatarUrl: text("avatar_url"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+  lastLoginAt: integer("last_login_at"),
+});
+
+export const sessions = sqliteTable(
+  "sessions",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    userAgent: text("user_agent"),
+    ipAddress: text("ip_address"),
+    expiresAt: integer("expires_at").notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [index("idx_sessions_user_id").on(table.userId)]
+);
+
+export const siteSettings = sqliteTable("site_settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+export const inviteCodes = sqliteTable("invite_codes", {
+  id: text("id").primaryKey(),
+  code: text("code").notNull().unique(),
+  createdBy: text("created_by").references(() => users.id, {
+    onDelete: "set null",
+  }),
+  maxUses: integer("max_uses").notNull().default(1),
+  usedCount: integer("used_count").notNull().default(0),
+  expiresAt: integer("expires_at"),
+  note: text("note"),
+  isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
+  createdAt: integer("created_at").notNull(),
+});
+
+export const storageSources = sqliteTable("storage_sources", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  type: text("type", { enum: ["LOCAL", "S3", "WEBDAV"] }).notNull(),
+  configEncrypted: text("config_encrypted").notNull(),
+  isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
+  isEnabled: integer("is_enabled", { mode: "boolean" }).notNull().default(true),
+  lastTestedAt: integer("last_tested_at"),
+  lastTestStatus: text("last_test_status"),
+  lastTestMessage: text("last_test_message"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+export const mediaAssets = sqliteTable(
+  "media_assets",
+  {
+    id: text("id").primaryKey(),
+    storageSourceId: text("storage_source_id")
+      .notNull()
+      .references(() => storageSources.id, { onDelete: "restrict" }),
+    remotePath: text("remote_path").notNull(),
+    thumbPath: text("thumb_path"),
+    mimeType: text("mime_type").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    width: integer("width"),
+    height: integer("height"),
+    sha256: text("sha256"),
+    visibility: text("visibility", {
+      enum: ["PUBLIC", "AUTH_ONLY", "PRIVATE"],
+    })
+      .notNull()
+      .default("PUBLIC"),
+    ownerId: text("owner_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    index("idx_media_owner").on(table.ownerId),
+    index("idx_media_visibility").on(table.visibility),
+  ]
+);
+
+export const prompts = sqliteTable(
+  "prompts",
+  {
+    id: text("id").primaryKey(),
+    title: text("title").notNull(),
+    category: text("category", {
+      enum: ["POSE", "OUTFIT", "SUBJECT", "SCENE", "FULL"],
+    })
+      .notNull()
+      .default("FULL"),
+    visibility: text("visibility", {
+      enum: ["PUBLIC", "AUTH_ONLY", "PRIVATE"],
+    })
+      .notNull()
+      .default("PUBLIC"),
+    promptZh: text("prompt_zh").notNull().default(""),
+    promptEn: text("prompt_en").notNull().default(""),
+    negativePrompt: text("negative_prompt").notNull().default(""),
+    notes: text("notes").notNull().default(""),
+    modelHint: text("model_hint"),
+    aspectRatio: text("aspect_ratio"),
+    coverMediaId: text("cover_media_id").references(() => mediaAssets.id, {
+      onDelete: "set null",
+    }),
+    extraMediaIds: text("extra_media_ids").notNull().default("[]"),
+    sourceType: text("source_type", {
+      enum: ["MANUAL", "WEBDAV_IMPORT", "GENERATED", "API"],
+    })
+      .notNull()
+      .default("MANUAL"),
+    sourceMeta: text("source_meta"),
+    authorId: text("author_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    isFeatured: integer("is_featured", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    copyCount: integer("copy_count").notNull().default(0),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    index("idx_prompts_category").on(table.category),
+    index("idx_prompts_visibility").on(table.visibility),
+    index("idx_prompts_author").on(table.authorId),
+    index("idx_prompts_created_at").on(table.createdAt),
+  ]
+);
+
+export const tags = sqliteTable("tags", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull().unique(),
+  slug: text("slug").notNull().unique(),
+  color: text("color"),
+  createdAt: integer("created_at").notNull(),
+});
+
+export const promptTags = sqliteTable(
+  "prompt_tags",
+  {
+    promptId: text("prompt_id")
+      .notNull()
+      .references(() => prompts.id, { onDelete: "cascade" }),
+    tagId: text("tag_id")
+      .notNull()
+      .references(() => tags.id, { onDelete: "cascade" }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.promptId, table.tagId] }),
+    index("idx_prompt_tags_tag_id").on(table.tagId),
+  ]
+);
+
+export const collections = sqliteTable(
+  "collections",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    visibility: text("visibility", {
+      enum: ["PUBLIC", "AUTH_ONLY", "PRIVATE"],
+    })
+      .notNull()
+      .default("PRIVATE"),
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    coverMediaId: text("cover_media_id").references(() => mediaAssets.id, {
+      onDelete: "set null",
+    }),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [index("idx_collections_owner").on(table.ownerId)]
+);
+
+export const collectionItems = sqliteTable(
+  "collection_items",
+  {
+    collectionId: text("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "cascade" }),
+    promptId: text("prompt_id")
+      .notNull()
+      .references(() => prompts.id, { onDelete: "cascade" }),
+    sortOrder: integer("sort_order").notNull().default(0),
+    addedAt: integer("added_at").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.collectionId, table.promptId] })]
+);
+
+// Phase 3: AI Providers & Generation Jobs
+export const aiProviders = sqliteTable(
+  "ai_providers",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    providerType: text("provider_type", {
+      enum: ["GEMINI", "OPENAI_COMPAT"],
+    }).notNull(),
+    baseUrl: text("base_url"),
+    apiKeyEncrypted: text("api_key_encrypted").notNull(),
+    modelsJson: text("models_json").notNull().default("[]"),
+    defaultModel: text("default_model"),
+    scope: text("scope", { enum: ["GLOBAL", "USER"] })
+      .notNull()
+      .default("GLOBAL"),
+    ownerId: text("owner_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
+    isDefault: integer("is_default", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    isEnabled: integer("is_enabled", { mode: "boolean" })
+      .notNull()
+      .default(true),
+    lastTestedAt: integer("last_tested_at"),
+    lastTestStatus: text("last_test_status"),
+    lastTestMessage: text("last_test_message"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [index("idx_ai_providers_owner").on(table.ownerId)]
+);
+
+export const generationJobs = sqliteTable(
+  "generation_jobs",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    providerId: text("provider_id").references(() => aiProviders.id, {
+      onDelete: "set null",
+    }),
+    modelId: text("model_id").notNull(),
+    mode: text("mode", { enum: ["COMPOSE", "TEXT2IMG", "EDIT"] })
+      .notNull()
+      .default("COMPOSE"),
+    prompt: text("prompt").notNull(),
+    negativePrompt: text("negative_prompt").notNull().default(""),
+    aspectRatio: text("aspect_ratio"),
+    subjectMediaId: text("subject_media_id").references(() => mediaAssets.id, {
+      onDelete: "set null",
+    }),
+    poseMediaId: text("pose_media_id").references(() => mediaAssets.id, {
+      onDelete: "set null",
+    }),
+    outfitMediaId: text("outfit_media_id").references(() => mediaAssets.id, {
+      onDelete: "set null",
+    }),
+    sourceMediaId: text("source_media_id").references(() => mediaAssets.id, {
+      onDelete: "set null",
+    }),
+    outputMediaId: text("output_media_id").references(() => mediaAssets.id, {
+      onDelete: "set null",
+    }),
+    status: text("status", {
+      enum: ["PENDING", "RUNNING", "SUCCEEDED", "FAILED"],
+    })
+      .notNull()
+      .default("PENDING"),
+    errorMessage: text("error_message"),
+    paramsJson: text("params_json"),
+    durationMs: integer("duration_ms"),
+    createdAt: integer("created_at").notNull(),
+    completedAt: integer("completed_at"),
+  },
+  (table) => [
+    index("idx_generation_jobs_user").on(table.userId),
+    index("idx_generation_jobs_created").on(table.createdAt),
+  ]
+);
+
+// Phase 4: External AI Agent PATs
+export const personalAccessTokens = sqliteTable(
+  "personal_access_tokens",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    tokenPrefix: text("token_prefix").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    scopesJson: text("scopes_json").notNull().default("[]"),
+    expiresAt: integer("expires_at"),
+    lastUsedAt: integer("last_used_at"),
+    revokedAt: integer("revoked_at"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [index("idx_pats_user").on(table.userId)]
+);
+
+export const auditLogs = sqliteTable(
+  "audit_logs",
+  {
+    id: text("id").primaryKey(),
+    actorId: text("actor_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    action: text("action").notNull(),
+    targetType: text("target_type"),
+    targetId: text("target_id"),
+    detailJson: text("detail_json"),
+    ipAddress: text("ip_address"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [index("idx_audit_logs_created").on(table.createdAt)]
+);

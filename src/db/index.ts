@@ -1,0 +1,285 @@
+import fs from "node:fs";
+import path from "node:path";
+import Database from "better-sqlite3";
+import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
+import * as schema from "./schema";
+import { ensureDataDirs, getDbPath } from "@/lib/paths";
+import { encryptSecret } from "@/lib/crypto";
+
+export type RefBoxDb = BetterSQLite3Database<typeof schema>;
+
+interface DbContainer {
+  dbPath: string;
+  sqlite: Database.Database;
+  db: RefBoxDb;
+}
+
+declare global {
+  var __refboxDbContainer: DbContainer | undefined;
+}
+
+const BOOTSTRAP_SQL = `
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY NOT NULL,
+  username TEXT NOT NULL UNIQUE,
+  email TEXT UNIQUE,
+  display_name TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'USER',
+  status TEXT NOT NULL DEFAULT 'ACTIVE',
+  daily_quota INTEGER NOT NULL DEFAULT 0,
+  avatar_url TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  last_login_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  user_agent TEXT,
+  ip_address TEXT,
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
+
+CREATE TABLE IF NOT EXISTS site_settings (
+  key TEXT PRIMARY KEY NOT NULL,
+  value TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS invite_codes (
+  id TEXT PRIMARY KEY NOT NULL,
+  code TEXT NOT NULL UNIQUE,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  max_uses INTEGER NOT NULL DEFAULT 1,
+  used_count INTEGER NOT NULL DEFAULT 0,
+  expires_at INTEGER,
+  note TEXT,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS storage_sources (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL,
+  config_encrypted TEXT NOT NULL,
+  is_default INTEGER NOT NULL DEFAULT 0,
+  is_enabled INTEGER NOT NULL DEFAULT 1,
+  last_tested_at INTEGER,
+  last_test_status TEXT,
+  last_test_message TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS media_assets (
+  id TEXT PRIMARY KEY NOT NULL,
+  storage_source_id TEXT NOT NULL REFERENCES storage_sources(id) ON DELETE RESTRICT,
+  remote_path TEXT NOT NULL,
+  thumb_path TEXT,
+  mime_type TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  width INTEGER,
+  height INTEGER,
+  sha256 TEXT,
+  visibility TEXT NOT NULL DEFAULT 'PUBLIC',
+  owner_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_media_owner ON media_assets(owner_id);
+CREATE INDEX IF NOT EXISTS idx_media_visibility ON media_assets(visibility);
+
+CREATE TABLE IF NOT EXISTS prompts (
+  id TEXT PRIMARY KEY NOT NULL,
+  title TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'FULL',
+  visibility TEXT NOT NULL DEFAULT 'PUBLIC',
+  prompt_zh TEXT NOT NULL DEFAULT '',
+  prompt_en TEXT NOT NULL DEFAULT '',
+  negative_prompt TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  model_hint TEXT,
+  aspect_ratio TEXT,
+  cover_media_id TEXT REFERENCES media_assets(id) ON DELETE SET NULL,
+  extra_media_ids TEXT NOT NULL DEFAULT '[]',
+  source_type TEXT NOT NULL DEFAULT 'MANUAL',
+  source_meta TEXT,
+  author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  is_featured INTEGER NOT NULL DEFAULT 0,
+  copy_count INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_prompts_category ON prompts(category);
+CREATE INDEX IF NOT EXISTS idx_prompts_visibility ON prompts(visibility);
+CREATE INDEX IF NOT EXISTS idx_prompts_author ON prompts(author_id);
+CREATE INDEX IF NOT EXISTS idx_prompts_created_at ON prompts(created_at);
+
+CREATE TABLE IF NOT EXISTS tags (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL UNIQUE,
+  slug TEXT NOT NULL UNIQUE,
+  color TEXT,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS prompt_tags (
+  prompt_id TEXT NOT NULL REFERENCES prompts(id) ON DELETE CASCADE,
+  tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+  PRIMARY KEY (prompt_id, tag_id)
+);
+CREATE INDEX IF NOT EXISTS idx_prompt_tags_tag_id ON prompt_tags(tag_id);
+
+CREATE TABLE IF NOT EXISTS collections (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  visibility TEXT NOT NULL DEFAULT 'PRIVATE',
+  owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  cover_media_id TEXT REFERENCES media_assets(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_collections_owner ON collections(owner_id);
+
+CREATE TABLE IF NOT EXISTS collection_items (
+  collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+  prompt_id TEXT NOT NULL REFERENCES prompts(id) ON DELETE CASCADE,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  added_at INTEGER NOT NULL,
+  PRIMARY KEY (collection_id, prompt_id)
+);
+
+CREATE TABLE IF NOT EXISTS ai_providers (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  provider_type TEXT NOT NULL,
+  base_url TEXT,
+  api_key_encrypted TEXT NOT NULL,
+  models_json TEXT NOT NULL DEFAULT '[]',
+  default_model TEXT,
+  scope TEXT NOT NULL DEFAULT 'GLOBAL',
+  owner_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+  is_default INTEGER NOT NULL DEFAULT 0,
+  is_enabled INTEGER NOT NULL DEFAULT 1,
+  last_tested_at INTEGER,
+  last_test_status TEXT,
+  last_test_message TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_providers_owner ON ai_providers(owner_id);
+
+CREATE TABLE IF NOT EXISTS generation_jobs (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  provider_id TEXT REFERENCES ai_providers(id) ON DELETE SET NULL,
+  model_id TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'COMPOSE',
+  prompt TEXT NOT NULL,
+  negative_prompt TEXT NOT NULL DEFAULT '',
+  aspect_ratio TEXT,
+  subject_media_id TEXT REFERENCES media_assets(id) ON DELETE SET NULL,
+  pose_media_id TEXT REFERENCES media_assets(id) ON DELETE SET NULL,
+  outfit_media_id TEXT REFERENCES media_assets(id) ON DELETE SET NULL,
+  source_media_id TEXT REFERENCES media_assets(id) ON DELETE SET NULL,
+  output_media_id TEXT REFERENCES media_assets(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'PENDING',
+  error_message TEXT,
+  params_json TEXT,
+  duration_ms INTEGER,
+  created_at INTEGER NOT NULL,
+  completed_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_generation_jobs_user ON generation_jobs(user_id);
+CREATE INDEX IF NOT EXISTS idx_generation_jobs_created ON generation_jobs(created_at);
+
+CREATE TABLE IF NOT EXISTS personal_access_tokens (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  token_prefix TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  scopes_json TEXT NOT NULL DEFAULT '[]',
+  expires_at INTEGER,
+  last_used_at INTEGER,
+  revoked_at INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pats_user ON personal_access_tokens(user_id);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id TEXT PRIMARY KEY NOT NULL,
+  actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  action TEXT NOT NULL,
+  target_type TEXT,
+  target_id TEXT,
+  detail_json TEXT,
+  ip_address TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at);
+`;
+
+function ensureDefaultLocalStorage(sqlite: Database.Database): void {
+  const existing = sqlite
+    .prepare("SELECT id FROM storage_sources WHERE id = 'local'")
+    .get();
+  if (!existing) {
+    const now = Date.now();
+    const encryptedConfig = encryptSecret(JSON.stringify({ root: "uploads" }));
+    sqlite
+      .prepare(
+        `INSERT INTO storage_sources (id, name, type, config_encrypted, is_default, is_enabled, created_at, updated_at)
+         VALUES ('local', '本地存储', 'LOCAL', ?, 1, 1, ?, ?)`
+      )
+      .run(encryptedConfig, now, now);
+  }
+}
+
+function getContainer(): DbContainer {
+  const dbPath = getDbPath();
+  if (globalThis.__refboxDbContainer) {
+    if (globalThis.__refboxDbContainer.dbPath === dbPath) {
+      return globalThis.__refboxDbContainer;
+    }
+    try {
+      globalThis.__refboxDbContainer.sqlite.close();
+    } catch {
+      // ignore close errors on path switch
+    }
+    globalThis.__refboxDbContainer = undefined;
+  }
+
+  ensureDataDirs();
+  const parentDir = path.dirname(dbPath);
+  if (!fs.existsSync(parentDir)) {
+    fs.mkdirSync(parentDir, { recursive: true });
+  }
+
+  const sqlite = new Database(dbPath);
+  sqlite.pragma("journal_mode = WAL");
+  sqlite.pragma("foreign_keys = ON");
+  sqlite.pragma("busy_timeout = 5000");
+
+  sqlite.exec(BOOTSTRAP_SQL);
+  ensureDefaultLocalStorage(sqlite);
+
+  const db = drizzle(sqlite, { schema });
+  const container: DbContainer = { dbPath, sqlite, db };
+  globalThis.__refboxDbContainer = container;
+  return container;
+}
+
+export function getDb(): RefBoxDb {
+  return getContainer().db;
+}
+
+export function getSqlite(): Database.Database {
+  return getContainer().sqlite;
+}

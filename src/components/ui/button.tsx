@@ -1,0 +1,73 @@
+import * as React from "react";
+import { Slot } from "@radix-ui/react-slot";
+import { cva, type VariantProps } from "class-variance-authority";
+import { Loader2 } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+export const buttonVariants = cva(
+  "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm font-medium transition-all duration-200 active:scale-[0.97] outline-none focus-visible:ring-2 focus-visible:ring-amber/50 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+  {
+    variants: {
+      variant: {
+        primary:
+          "bg-ivory text-canvas hover:bg-white shadow-[0_1px_0_rgba(255,255,255,0.4)_inset,0_8px_24px_-12px_rgba(245,240,230,0.5)]",
+        accent:
+          "bg-amber text-canvas hover:bg-amber-soft shadow-[0_8px_24px_-12px_rgba(229,169,82,0.7)]",
+        secondary:
+          "bg-white/[0.06] text-ivory border border-white/[0.08] hover:bg-white/[0.1] hover:border-white/[0.14]",
+        outline:
+          "border border-white/[0.1] bg-transparent text-ivory hover:bg-white/[0.05] hover:border-white/[0.18]",
+        ghost: "text-ivory/80 hover:text-ivory hover:bg-white/[0.06]",
+        danger:
+          "bg-red-500/10 text-red-300 border border-red-500/20 hover:bg-red-500/20 hover:text-red-200",
+        link: "text-amber underline-offset-4 hover:underline px-0 h-auto",
+      },
+      size: {
+        sm: "h-8 px-3 text-xs rounded-md",
+        md: "h-9 px-4",
+        lg: "h-11 px-6 text-[15px]",
+        icon: "size-9",
+        "icon-sm": "size-8 rounded-md",
+      },
+    },
+    defaultVariants: { variant: "secondary", size: "md" },
+  }
+);
+
+export interface ButtonProps
+  extends React.ButtonHTMLAttributes<HTMLButtonElement>,
+    VariantProps<typeof buttonVariants> {
+  asChild?: boolean;
+  loading?: boolean;
+}
+
+export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
+  (
+    { className, variant, size, asChild = false, loading, disabled, children, ...props },
+    ref
+  ) => {
+    if (asChild) {
+      return (
+        <Slot
+          ref={ref}
+          className={cn(buttonVariants({ variant, size }), className)}
+          {...props}
+        >
+          {children}
+        </Slot>
+      );
+    }
+    return (
+      <button
+        ref={ref}
+        className={cn(buttonVariants({ variant, size }), className)}
+        disabled={disabled || loading}
+        {...props}
+      >
+        {loading && <Loader2 className="animate-spin" />}
+        {children}
+      </button>
+    );
+  }
+);
+Button.displayName = "Button";
