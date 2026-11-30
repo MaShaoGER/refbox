@@ -8,7 +8,7 @@ import { encryptSecret } from "@/lib/crypto";
 
 export type RefBoxDb = BetterSQLite3Database<typeof schema>;
 
-const CURRENT_SCHEMA_VERSION = 3;
+const CURRENT_SCHEMA_VERSION = 5;
 
 interface DbContainer {
   dbPath: string;
@@ -277,6 +277,53 @@ function ensureSchemaMigrations(sqlite: Database.Database): void {
               providers.scope, 'GLOBAL'
             ) = 'GLOBAL';
         PRAGMA user_version = 3;
+      `);
+    }
+    if (Number(sqlite.pragma("user_version", { simple: true })) < 4) {
+      sqlite.exec(`
+        CREATE TABLE IF NOT EXISTS prompt_categories (
+          key TEXT PRIMARY KEY NOT NULL,
+          label TEXT NOT NULL,
+          color TEXT,
+          position INTEGER NOT NULL,
+          listed INTEGER NOT NULL DEFAULT 1,
+          merged_into TEXT
+        );
+        PRAGMA user_version = 4;
+      `);
+    }
+    if (Number(sqlite.pragma("user_version", { simple: true })) < 5) {
+      const jobColumns = sqlite.prepare("PRAGMA table_info(generation_jobs)").all() as Array<{ name: string }>;
+      if (!jobColumns.some(({ name }) => name === "group_id")) {
+        sqlite.exec("ALTER TABLE generation_jobs ADD COLUMN group_id TEXT");
+      }
+      sqlite.exec(`
+        CREATE INDEX IF NOT EXISTS idx_jobs_owner_output_created
+          ON generation_jobs(user_id, output_media_id, created_at);
+        CREATE INDEX IF NOT EXISTS idx_jobs_owner_created
+          ON generation_jobs(user_id, created_at);
+        CREATE INDEX IF NOT EXISTS idx_generated_prompts_author_cover
+          ON prompts(author_id, cover_media_id) WHERE source_type = 'GENERATED';
+        WITH RECURSIVE links(id, parent_id) AS MATERIALIZED (
+          SELECT child.id, (
+            SELECT parent.id FROM generation_jobs AS parent
+            WHERE parent.user_id = child.user_id
+              AND parent.output_media_id = child.source_media_id
+              AND parent.created_at < child.created_at AND parent.status = 'SUCCEEDED'
+            ORDER BY parent.created_at DESC, parent.id DESC LIMIT 1
+          )
+          FROM generation_jobs AS child
+        ), roots(id, group_id) AS (
+          SELECT id, id FROM links WHERE parent_id IS NULL
+          UNION ALL
+          SELECT links.id, roots.group_id FROM links JOIN roots ON links.parent_id = roots.id
+        )
+        UPDATE generation_jobs
+        SET group_id = (SELECT roots.group_id FROM roots WHERE roots.id = generation_jobs.id)
+        WHERE group_id IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_jobs_owner_group_created
+          ON generation_jobs(user_id, coalesce(group_id, id), created_at);
+        PRAGMA user_version = 5;
       `);
     }
   }).immediate();

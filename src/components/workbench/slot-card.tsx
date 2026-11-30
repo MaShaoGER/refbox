@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { LoadingImage } from "@/components/ui/loading-image";
 import { ImagePlus, Library, Loader2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import type { MediaAssetDTO, MediaUploadResponse } from "@/types/api";
@@ -112,11 +113,12 @@ export function WorkbenchSlotCard({
       >
         {value ? (
           <>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
+            <LoadingImage
               src={value.media.thumbUrl}
               alt={value.label}
-              className="size-full object-cover"
+              imageClassName="object-cover"
+              className="absolute inset-0"
+              compact
             />
             <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent px-2.5 pb-2 pt-6">
               <div className="truncate text-[11px] font-medium text-ivory">

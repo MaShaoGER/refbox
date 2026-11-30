@@ -15,7 +15,7 @@ const v1ImportSchema = z.object({
     .min(1, "请至少指定一个文件或目录路径")
     .max(200, "单次最多导入 200 个条目"),
   recursive: z.boolean().optional().default(true),
-  category: z.enum(["POSE", "OUTFIT", "SUBJECT", "SCENE", "FULL"]).default("FULL"),
+  category: z.string().trim().min(1, "分类不能为空").max(40, "分类最多 40 字").default("FULL"),
   visibility: z.enum(["PUBLIC", "AUTH_ONLY", "PRIVATE"]).default("PRIVATE"),
   tags: z.array(z.string().trim().min(1).max(40)).max(20).optional().default([]),
   skipExisting: z.boolean().optional().default(true),

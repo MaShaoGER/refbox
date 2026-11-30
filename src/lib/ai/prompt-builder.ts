@@ -63,6 +63,8 @@ const VALID_CATEGORIES = new Set<PromptCategory>([
   "POSE",
   "OUTFIT",
   "SUBJECT",
+  "EXPRESSION",
+  "HAIR",
   "SCENE",
   "FULL",
 ]);
@@ -77,19 +79,23 @@ export function buildAssistPrompts(input: {
   const system =
     "You are an expert AI photography & visual prompt engineer for RefBox. Always reply with a single valid JSON object only (no markdown explanation outside JSON).";
 
-  if (input.action === "caption") {
+  if (input.action === "caption" || input.action === "prepare") {
+    const idea = [input.prompt, input.promptZh, input.promptEn].map((part) => part?.trim()).filter(Boolean).join("\n");
     return {
       system,
       user: [
-        "Analyze the attached reference image for an AI visual prompt library.",
+        input.action === "caption"
+          ? "Analyze the attached reference image for an AI visual prompt library."
+          : "Prepare an image generation draft for a visual prompt library. Prioritize the creator's description and use the attached image, when present, for visual context.",
+        input.action === "prepare" && idea ? `Creator description: ${idea}` : "",
         "Return a JSON object with exact keys:",
         "- title: concise Chinese title (4-18 chars) summarizing the shot",
-        '- category: one of "POSE", "OUTFIT", "SUBJECT", "SCENE", "FULL"',
+        '- category: one of "POSE", "OUTFIT", "SUBJECT", "EXPRESSION", "HAIR", "SCENE", "FULL"',
         "- promptZh: rich, natural Chinese image generation prompt describing subject, pose, outfit, lighting, camera angle, and mood",
         "- promptEn: accurate English image generation prompt matching promptZh",
         "- negativePrompt: concise English negative prompt (e.g. lowres, blurry, extra fingers, watermark)",
         "- tags: array of 3-6 concise Chinese/English tags (without #)",
-      ].join("\n"),
+      ].filter(Boolean).join("\n"),
     };
   }
 

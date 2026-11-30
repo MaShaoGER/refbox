@@ -2,7 +2,8 @@ import * as React from "react";
 import { Globe2, Lock, Star, Users } from "lucide-react";
 import type { PromptCategory, Visibility } from "@/types/api";
 import { cn } from "@/lib/utils";
-import { CATEGORY_META, VISIBILITY_META } from "@/components/labels";
+import { useCategoryCatalog } from "@/components/category-catalog";
+import { VISIBILITY_META } from "@/components/labels";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 
 export function CategoryPill({
@@ -16,12 +17,13 @@ export function CategoryPill({
   variant?: BadgeProps["variant"];
   showEn?: boolean;
 }) {
-  const meta = CATEGORY_META[category];
+  const { meta: findMeta } = useCategoryCatalog();
+  const meta = findMeta(category);
   return (
     <Badge variant={variant} size="sm" className={cn("gap-1.5", className)}>
-      <span className={cn("size-1.5 rounded-full", meta.dot)} />
+      <span className={cn("size-1.5 rounded-full", meta.dot)} style={{ backgroundColor: meta.color }} />
       {meta.zh}
-      {showEn && <span className="text-ivory/50">{meta.en}</span>}
+      {showEn && meta.en && <span className="text-ivory/50">{meta.en}</span>}
     </Badge>
   );
 }

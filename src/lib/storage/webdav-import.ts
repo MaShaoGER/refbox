@@ -1,3 +1,4 @@
+import { resolveCategory } from "@/lib/categories";
 import path from "node:path";
 import sharp, { type Metadata } from "sharp";
 import { and, eq, inArray } from "drizzle-orm";
@@ -444,7 +445,7 @@ export async function importFromStorageSource(params: {
         .values({
           id: promptId,
           title,
-          category: params.category,
+          category: resolveCategory(params.category),
           visibility: params.visibility,
           promptZh,
           promptEn,

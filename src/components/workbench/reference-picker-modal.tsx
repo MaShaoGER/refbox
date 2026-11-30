@@ -10,9 +10,9 @@ import type {
   PromptItemDTO,
   PromptsListResponse,
 } from "@/types/api";
-import { PROMPT_CATEGORIES } from "@/types/api";
 import { api, errorMessage } from "@/hooks/api";
-import { CATEGORY_META } from "@/components/labels";
+import { useCategoryCatalog } from "@/components/category-catalog";
+import { QUICK_TAGS_BY_CATEGORY } from "@/components/gallery/quick-tags";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -42,22 +42,38 @@ export function ReferencePickerModal({
   onSelect: (item: PromptItemDTO) => void;
   onUploadDirect?: (asset: MediaAssetDTO, fileName: string) => void;
 }) {
+  const { categories, meta } = useCategoryCatalog();
   const [category, setCategory] = React.useState<PromptCategory | "ALL" | "NONE">(
     defaultCategory
   );
+  const [selectedTag, setSelectedTag] = React.useState("");
   const [mineOnly, setMineOnly] = React.useState(false);
   const [query, setQuery] = React.useState("");
   const [debouncedQuery, setDebouncedQuery] = React.useState("");
   const [items, setItems] = React.useState<PromptItemDTO[]>([]);
+  const [page, setPage] = React.useState(1);
+  const [total, setTotal] = React.useState(0);
   const [loading, setLoading] = React.useState(false);
+  const [loadingMore, setLoadingMore] = React.useState(false);
   const [uploading, setUploading] = React.useState(false);
   const fileRef = React.useRef<HTMLInputElement>(null);
+
+  const handleCategoryChange = React.useCallback(
+    (next: PromptCategory | "ALL" | "NONE") => {
+      setCategory(next);
+      setSelectedTag("");
+      setPage(1);
+    },
+    []
+  );
 
   React.useEffect(() => {
     if (open) {
       setCategory(defaultCategory);
+      setSelectedTag("");
       setQuery("");
       setDebouncedQuery("");
+      setPage(1);
     }
   }, [open, defaultCategory]);
 
@@ -67,38 +83,66 @@ export function ReferencePickerModal({
   }, [query]);
 
   React.useEffect(() => {
+    setPage(1);
+  }, [category, selectedTag, debouncedQuery, mineOnly]);
+
+  React.useEffect(() => {
     if (!open) return;
     if (category === "NONE") {
       setItems([]);
+      setTotal(0);
       setLoading(false);
+      setLoadingMore(false);
       return;
     }
     let active = true;
-    setLoading(true);
+    const isFirstPage = page === 1;
+    if (isFirstPage) {
+      setLoading(true);
+    } else {
+      setLoadingMore(true);
+    }
     const params = new URLSearchParams();
     if (category !== "ALL") params.set("category", category);
+    if (selectedTag) params.set("tag", selectedTag);
     if (debouncedQuery) params.set("q", debouncedQuery);
     if (mineOnly) params.set("mine", "1");
-    params.set("pageSize", "36");
+    params.set("page", String(page));
+    params.set("pageSize", "48");
     params.set("sort", "latest");
 
     api<PromptsListResponse>(`/api/prompts?${params.toString()}`)
       .then((res) => {
-        if (active) {
-          setItems(res.items.filter((it) => Boolean(it.coverMedia)));
-        }
+        if (!active) return;
+        const withCover = res.items.filter((it) => Boolean(it.coverMedia));
+        setTotal(res.total);
+        setItems((prev) => {
+          if (isFirstPage) return withCover;
+          const seen = new Set(prev.map((p) => p.id));
+          const next = [...prev];
+          for (const it of withCover) {
+            if (!seen.has(it.id)) next.push(it);
+          }
+          return next;
+        });
       })
       .catch(() => {
-        if (active) setItems([]);
+        if (active && isFirstPage) {
+          setItems([]);
+          setTotal(0);
+        }
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (active) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       });
 
     return () => {
       active = false;
     };
-  }, [open, category, debouncedQuery, mineOnly]);
+  }, [open, category, selectedTag, debouncedQuery, mineOnly, page]);
 
   const handleUploadFile = async (file: File | undefined) => {
     if (!file || !onUploadDirect) return;
@@ -149,7 +193,7 @@ export function ReferencePickerModal({
                   const val = e.target.value;
                   setQuery(val);
                   if (val.trim() && category === "NONE") {
-                    setCategory("ALL");
+                    handleCategoryChange("ALL");
                   }
                 }}
                 placeholder="搜索标题、提示词或标签…"
@@ -198,7 +242,7 @@ export function ReferencePickerModal({
           <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
             <button
               type="button"
-              onClick={() => setCategory("ALL")}
+              onClick={() => handleCategoryChange("ALL")}
               className={cn(
                 "shrink-0 rounded-full border px-3 py-1 text-xs transition-colors",
                 category === "ALL"
@@ -208,11 +252,11 @@ export function ReferencePickerModal({
             >
               全部
             </button>
-            {PROMPT_CATEGORIES.map((c) => (
+            {categories.filter(({ key }) => key !== "NONE").map(({ key: c, label }) => (
               <button
                 key={c}
                 type="button"
-                onClick={() => setCategory(c)}
+                onClick={() => handleCategoryChange(c)}
                 className={cn(
                   "shrink-0 rounded-full border px-3 py-1 text-xs transition-colors",
                   category === c
@@ -220,10 +264,46 @@ export function ReferencePickerModal({
                     : "border-white/[0.08] bg-white/[0.03] text-muted hover:text-ivory"
                 )}
               >
-                {CATEGORY_META[c].zh}
+                {label}
               </button>
             ))}
           </div>
+
+          {category !== "NONE" && (
+            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
+              <span className="shrink-0 text-[11px] text-subtle">快速标签</span>
+              <button
+                type="button"
+                onClick={() => setSelectedTag("")}
+                className={cn(
+                  "shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] transition-colors",
+                  !selectedTag
+                    ? "border-ivory/30 bg-ivory/15 text-ivory"
+                    : "border-white/[0.08] bg-white/[0.02] text-muted hover:text-ivory"
+                )}
+              >
+                全部
+              </button>
+              {(Object.hasOwn(QUICK_TAGS_BY_CATEGORY, category) ? QUICK_TAGS_BY_CATEGORY[category] : QUICK_TAGS_BY_CATEGORY.ALL).map((tag) => {
+                const active = selectedTag === tag;
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => setSelectedTag(active ? "" : tag)}
+                    className={cn(
+                      "shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] transition-colors",
+                      active
+                        ? "border-amber/40 bg-amber/15 text-amber"
+                        : "border-white/[0.08] bg-white/[0.02] text-muted hover:border-white/[0.16] hover:text-ivory"
+                    )}
+                  >
+                    #{tag}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <DialogBody className="flex-1 overflow-y-auto">
@@ -243,7 +323,7 @@ export function ReferencePickerModal({
                   type="button"
                   size="sm"
                   variant="secondary"
-                  onClick={() => setCategory("ALL")}
+                  onClick={() => handleCategoryChange("ALL")}
                 >
                   查看全部参考库
                 </Button>
@@ -276,50 +356,65 @@ export function ReferencePickerModal({
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
-              {items.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    onSelect(item);
-                    onOpenChange(false);
-                  }}
-                  className="group relative flex flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-surface-2 text-left transition-all hover:border-amber/50 hover:shadow-[0_12px_30px_-10px_rgba(0,0,0,0.8)]"
-                >
-                  <div className="relative aspect-[3/4] w-full overflow-hidden bg-black/40">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={item.coverMedia!.thumbUrl}
-                      alt={item.title}
-                      loading="lazy"
-                      className="size-full object-cover transition-transform duration-300 group-hover:scale-105"
-                    />
-                    <div className="absolute inset-x-0 top-0 flex items-center justify-between p-2">
-                      <Badge variant="muted" size="sm" className="bg-black/60 backdrop-blur">
-                        {CATEGORY_META[item.category].zh}
-                      </Badge>
-                    </div>
-                    <div className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100">
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber px-3 py-1 text-xs font-medium text-canvas">
-                        <Check className="size-3.5" />
-                        选用此图
-                      </span>
-                    </div>
-                  </div>
-                  <div className="p-2.5">
-                    <div className="truncate text-xs font-medium text-ivory">
-                      {item.title}
-                    </div>
-                    {(item.promptZh || item.promptEn) && (
-                      <div className="mt-0.5 truncate text-[11px] text-muted">
-                        {item.promptZh || item.promptEn}
+            <>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+                {items.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      onSelect(item);
+                      onOpenChange(false);
+                    }}
+                    className="group relative flex flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-surface-2 text-left transition-all hover:border-amber/50 hover:shadow-[0_12px_30px_-10px_rgba(0,0,0,0.8)]"
+                  >
+                    <div className="relative aspect-[3/4] w-full overflow-hidden bg-black/40">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={item.coverMedia!.thumbUrl}
+                        alt={item.title}
+                        loading="lazy"
+                        className="size-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      />
+                      <div className="absolute inset-x-0 top-0 flex items-center justify-between p-2">
+                        <Badge variant="muted" size="sm" className="bg-black/60 backdrop-blur">
+                          {meta(item.category).zh}
+                        </Badge>
                       </div>
-                    )}
-                  </div>
-                </button>
-              ))}
-            </div>
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber px-3 py-1 text-xs font-medium text-canvas">
+                          <Check className="size-3.5" />
+                          选用此图
+                        </span>
+                      </div>
+                    </div>
+                    <div className="p-2.5">
+                      <div className="truncate text-xs font-medium text-ivory">
+                        {item.title}
+                      </div>
+                      {(item.promptZh || item.promptEn) && (
+                        <div className="mt-0.5 truncate text-[11px] text-muted">
+                          {item.promptZh || item.promptEn}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                ))}
+              </div>
+              {items.length < total && (
+                <div className="mt-4 flex justify-center">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    loading={loadingMore}
+                    onClick={() => setPage((p) => p + 1)}
+                  >
+                    加载更多（已显示 {items.length} / {total}）
+                  </Button>
+                </div>
+              )}
+            </>
           )}
         </DialogBody>
       </DialogContent>

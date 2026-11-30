@@ -6,14 +6,18 @@ import {
   Compass,
   HardDrive,
   LayoutDashboard,
+  ListTree,
   Sliders,
   Sparkles,
+  Tags,
   Ticket,
   Users,
 } from "lucide-react";
 import { useAuth, FullScreenLoader } from "@/components/auth-provider";
 import { ForbiddenGate, LoginRequiredGate, PageHeader } from "@/components/studio";
 import { OverviewPanel } from "@/components/admin/overview-panel";
+import { CategoriesPanel } from "@/components/admin/categories-panel";
+import { TagsPanel } from "@/components/admin/tags-panel";
 import { SettingsPanel } from "@/components/admin/settings-panel";
 import { StoragePanel } from "@/components/admin/storage-panel";
 import { AiProvidersPanel } from "@/components/admin/ai-providers-panel";
@@ -26,6 +30,8 @@ type AdminTab =
   | "overview"
   | "ai"
   | "storage"
+  | "categories"
+  | "tags"
   | "settings"
   | "users"
   | "invites"
@@ -40,6 +46,8 @@ const NAV_ITEMS: Array<{
   { id: "overview", label: "概览", sub: "Overview", icon: LayoutDashboard },
   { id: "ai", label: "AI 渠道", sub: "Gemini / OAI", icon: Sparkles },
   { id: "storage", label: "存储源", sub: "S3 / DAV", icon: HardDrive },
+  { id: "categories", label: "分类管理", sub: "Categories", icon: ListTree },
+  { id: "tags", label: "标签管理", sub: "Quick Tags", icon: Tags },
   { id: "settings", label: "站点设置", sub: "Settings", icon: Sliders },
   { id: "users", label: "用户管理", sub: "Users", icon: Users },
   { id: "invites", label: "邀请码", sub: "Invites", icon: Ticket },
@@ -152,6 +160,8 @@ function AdminConsoleInner() {
           {tab === "overview" && <OverviewPanel />}
           {tab === "ai" && <AiProvidersPanel />}
           {tab === "storage" && <StoragePanel />}
+          {tab === "categories" && <CategoriesPanel />}
+          {tab === "tags" && <TagsPanel />}
           {tab === "settings" && <SettingsPanel />}
           {tab === "users" && <UsersPanel />}
           {tab === "invites" && <InvitesPanel />}

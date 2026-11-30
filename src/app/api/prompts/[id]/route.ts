@@ -1,3 +1,4 @@
+import { resolveCategory } from "@/lib/categories";
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
@@ -23,7 +24,7 @@ export const dynamic = "force-dynamic";
 
 const updatePromptSchema = z.object({
   title: z.string().trim().min(1, "标题不能为空").max(120).optional(),
-  category: z.enum(["POSE", "OUTFIT", "SUBJECT", "SCENE", "FULL"]).optional(),
+  category: z.string().trim().min(1, "分类不能为空").max(40, "分类最多 40 字").optional(),
   visibility: z.enum(["PUBLIC", "AUTH_ONLY", "PRIVATE"]).optional(),
   promptZh: z.string().max(10000).optional(),
   promptEn: z.string().max(10000).optional(),
@@ -126,7 +127,7 @@ export async function PATCH(
       };
 
       if (data.title !== undefined) updates.title = data.title;
-      if (data.category !== undefined) updates.category = data.category;
+      if (data.category !== undefined) updates.category = resolveCategory(data.category);
       if (data.visibility !== undefined) updates.visibility = data.visibility;
       if (data.promptZh !== undefined) updates.promptZh = data.promptZh;
       if (data.promptEn !== undefined) updates.promptEn = data.promptEn;

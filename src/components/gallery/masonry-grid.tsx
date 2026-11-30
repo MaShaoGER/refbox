@@ -6,22 +6,33 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { itemRatio, ReferenceCard } from "./reference-card";
 import type { CopyLang } from "./use-copy-prompt";
 
-function getColumnCount(width: number) {
-  if (width >= 1536) return 5;
-  if (width >= 1024) return 4;
-  if (width >= 768) return 3;
-  return 2;
+export const GALLERY_DENSITIES = {
+  compact: "紧凑",
+  standard: "标准",
+  large: "大图",
+} as const;
+export type GalleryDensity = keyof typeof GALLERY_DENSITIES;
+
+function getColumnCount(width: number, density: GalleryDensity) {
+  const columns = width >= 1280 ? 5 : width >= 920 ? 4 : width >= 620 ? 3 : 2;
+  if (density === "large") return columns - 1;
+  if (density === "compact" && width >= 350) return columns + 1;
+  return columns;
 }
 
-export function useColumnCount() {
-  const [cols, setCols] = React.useState(4);
-  React.useEffect(() => {
-    const update = () => setCols(getColumnCount(window.innerWidth));
-    update();
-    window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
-  }, []);
-  return cols;
+function useColumnCount(density: GalleryDensity) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  const [cols, setCols] = React.useState(() => getColumnCount(1024, density));
+  React.useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const update = (width: number) => setCols(getColumnCount(width, density));
+    update(node.clientWidth);
+    const observer = new ResizeObserver(([entry]) => update(entry.contentRect.width));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [density]);
+  return { ref, cols };
 }
 
 /**
@@ -30,14 +41,16 @@ export function useColumnCount() {
  */
 export function MasonryGrid({
   items,
+  density,
   onOpen,
   onCopy,
 }: {
   items: PromptItemDTO[];
+  density: GalleryDensity;
   onOpen: (item: PromptItemDTO) => void;
   onCopy: (item: PromptItemDTO, lang: CopyLang) => Promise<boolean>;
 }) {
-  const cols = useColumnCount();
+  const { ref, cols } = useColumnCount(density);
 
   const columns = React.useMemo(() => {
     const buckets: Array<Array<{ item: PromptItemDTO; index: number }>> = Array.from(
@@ -56,7 +69,7 @@ export function MasonryGrid({
   }, [items, cols]);
 
   return (
-    <div className="flex items-start gap-3 sm:gap-4">
+    <div ref={ref} className="flex items-start gap-3 sm:gap-4">
       {columns.map((col, i) => (
         <div key={i} className="flex min-w-0 flex-1 flex-col gap-4 sm:gap-5">
           {col.map(({ item, index }) => (
@@ -70,12 +83,12 @@ export function MasonryGrid({
 
 const SKELETON_RATIOS = [0.75, 1, 0.66, 1.33, 0.8, 0.7, 1.1, 0.9, 0.75, 1.25];
 
-export function MasonrySkeleton({ count = 10 }: { count?: number }) {
-  const cols = useColumnCount();
+export function MasonrySkeleton({ count = 10, density = "standard" }: { count?: number; density?: GalleryDensity }) {
+  const { ref, cols } = useColumnCount(density);
   const columns: number[][] = Array.from({ length: cols }, () => []);
   for (let i = 0; i < count; i++) columns[i % cols].push(SKELETON_RATIOS[i % SKELETON_RATIOS.length]);
   return (
-    <div className="flex items-start gap-3 sm:gap-4">
+    <div ref={ref} className="flex items-start gap-3 sm:gap-4">
       {columns.map((col, i) => (
         <div key={i} className="flex min-w-0 flex-1 flex-col gap-4 sm:gap-5">
           {col.map((r, j) => (

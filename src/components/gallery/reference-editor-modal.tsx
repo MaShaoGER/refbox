@@ -22,11 +22,13 @@ import type {
   TagDTO,
   Visibility,
 } from "@/types/api";
-import { PROMPT_CATEGORIES, VISIBILITIES } from "@/types/api";
+import { VISIBILITIES } from "@/types/api";
 import { cn } from "@/lib/utils";
 import { api, errorMessage } from "@/hooks/api";
 import { useAuth } from "@/components/auth-provider";
-import { CATEGORY_META, VISIBILITY_META } from "@/components/labels";
+import { useCategoryCatalog } from "@/components/category-catalog";
+import { VISIBILITY_META } from "@/components/labels";
+import { QUICK_TAGS_BY_CATEGORY } from "./quick-tags";
 import { Button } from "@/components/ui/button";
 import { Input, Field } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -67,6 +69,8 @@ export function ReferenceEditorModal({
   onSaved: (item: PromptItemDTO, mode: "create" | "edit") => void;
 }) {
   const { site, isAdmin } = useAuth();
+  const { categories, meta: categoryMeta } = useCategoryCatalog();
+  const categoryKeys = categories.map(({ key }) => key);
   const isEdit = Boolean(editing);
 
   const [title, setTitle] = React.useState("");
@@ -319,11 +323,16 @@ export function ReferenceEditorModal({
       toast.error("请填写参考标题");
       return;
     }
+    const cleanCategory = category.trim();
+    if (!cleanCategory) {
+      toast.error("请填写分类名称");
+      return;
+    }
     setSaving(true);
     try {
       const payload = {
         title: title.trim(),
-        category,
+        category: cleanCategory,
         visibility,
         promptZh: promptZh.trim(),
         promptEn: promptEn.trim(),
@@ -361,6 +370,12 @@ export function ReferenceEditorModal({
   const availableSuggestions = suggestedTags
     .filter((t) => !tags.some((cur) => cur.toLowerCase() === t.name.toLowerCase()))
     .slice(0, 8);
+
+  const quickCategoryTags = (QUICK_TAGS_BY_CATEGORY[category] ?? []).filter(
+    (name) =>
+      !tags.some((cur) => cur.toLowerCase() === name.toLowerCase()) &&
+      !availableSuggestions.some((s) => s.name.toLowerCase() === name.toLowerCase())
+  );
 
   return (
     <Dialog open={open} onOpenChange={(o) => !saving && onOpenChange(o)}>
@@ -505,18 +520,44 @@ export function ReferenceEditorModal({
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Field label="分类">
-                  <Select value={category} onValueChange={(v) => setCategory(v as PromptCategory)}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {PROMPT_CATEGORIES.map((c) => (
-                        <SelectItem key={c} value={c}>
-                          {CATEGORY_META[c].zh} ({CATEGORY_META[c].en})
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <div className="flex flex-col gap-2">
+                    <Select
+                      value={
+                        categoryKeys.includes(category)
+                          ? category
+                          : "__CUSTOM__"
+                      }
+                      onValueChange={(v) => {
+                        if (v === "__CUSTOM__") {
+                          if (categoryKeys.includes(category)) {
+                            setCategory("");
+                          }
+                        } else {
+                          setCategory(v);
+                        }
+                      }}
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {categories.map(({ key: c, label }) => (
+                          <SelectItem key={c} value={c}>
+                            {label}{categoryMeta(c).en ? ` (${categoryMeta(c).en})` : ""}
+                          </SelectItem>
+                        ))}
+                        <SelectItem value="__CUSTOM__">自定义分类…</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    {!categoryKeys.includes(category) && (
+                      <Input
+                        value={category}
+                        onChange={(e) => setCategory(e.target.value)}
+                        placeholder="输入新分类名称，如 光影、道具、画风"
+                        maxLength={40}
+                      />
+                    )}
+                  </div>
                 </Field>
 
                 <Field label="可见性">
@@ -700,6 +741,21 @@ export function ReferenceEditorModal({
                         className="rounded-full border border-white/[0.06] bg-white/[0.02] px-2 py-0.5 text-[11px] text-muted transition-colors hover:border-white/[0.14] hover:text-ivory"
                       >
                         + {t.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {quickCategoryTags.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1 pt-1">
+                    <span className="text-[11px] text-subtle">快速选择：</span>
+                    {quickCategoryTags.map((name) => (
+                      <button
+                        key={name}
+                        type="button"
+                        onClick={() => addTag(name)}
+                        className="rounded-full border border-amber/20 bg-amber/[0.05] px-2 py-0.5 text-[11px] text-amber/80 transition-colors hover:border-amber/40 hover:bg-amber/15 hover:text-amber"
+                      >
+                        + {name}
                       </button>
                     ))}
                   </div>

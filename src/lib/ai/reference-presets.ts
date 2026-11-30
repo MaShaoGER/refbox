@@ -71,7 +71,7 @@ export const REFERENCE_ROLE_PRESETS: readonly ReferenceRolePreset[] = [
     enLabel: "Expression",
     accentClass: "text-violet-300",
     badgeClass: "border-violet-400/35 bg-violet-400/10 text-violet-300",
-    defaultCategory: "NONE",
+    defaultCategory: "EXPRESSION",
     placeholderZh:
       "描述面部神态、眼神方向与情绪氛围，例如：温柔浅笑，眼神自然直视镜头…",
     basePromptZh: "【表情】匹配参考图的面部神态、眼神方向与情绪氛围",
@@ -110,7 +110,7 @@ export const REFERENCE_ROLE_PRESETS: readonly ReferenceRolePreset[] = [
     enLabel: "Hair & Makeup",
     accentClass: "text-pink-300",
     badgeClass: "border-pink-400/35 bg-pink-400/10 text-pink-300",
-    defaultCategory: "NONE",
+    defaultCategory: "HAIR",
     placeholderZh:
       "描述发型轮廓与妆面风格，例如：微卷锁骨发，清透伪素颜裸妆…",
     basePromptZh: "【发型/妆容】参考该图的发型轮廓与妆面风格",

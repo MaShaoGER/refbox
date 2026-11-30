@@ -1,8 +1,9 @@
+import { resolveCategory } from "@/lib/categories";
 import { NextResponse } from "next/server";
 import { and, asc, desc, eq, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, getSqlite } from "@/db";
-import { prompts } from "@/db/schema";
+import { generationJobs, prompts } from "@/db/schema";
 import { getClientIp, getCurrentUser, logAudit, requireUser } from "@/lib/auth";
 import { generateId } from "@/lib/crypto";
 import { handleRouteError, jsonError } from "@/lib/http";
@@ -10,6 +11,7 @@ import {
   buildPromptVisibilityWhere,
   syncMediaVisibility,
 } from "@/lib/permissions";
+import { buildPromptTagFilter, countMatchingPromptTags } from "@/lib/prompt-tag-filter";
 import {
   getPromptByIdHydrated,
   hydratePrompts,
@@ -18,9 +20,7 @@ import {
 } from "@/lib/prompts-service";
 import { getPublicSiteSettings } from "@/lib/settings";
 import {
-  PROMPT_CATEGORIES,
   VISIBILITIES,
-  type PromptCategory,
   type Visibility,
 } from "@/types/api";
 
@@ -28,7 +28,7 @@ export const dynamic = "force-dynamic";
 
 const createPromptSchema = z.object({
   title: z.string().trim().min(1, "标题不能为空").max(120, "标题最多 120 字"),
-  category: z.enum(["POSE", "OUTFIT", "SUBJECT", "SCENE", "FULL"]),
+  category: z.string().trim().min(1, "分类不能为空").max(40, "分类最多 40 字"),
   visibility: z.enum(["PUBLIC", "AUTH_ONLY", "PRIVATE"]).optional(),
   promptZh: z.string().max(10000).optional().default(""),
   promptEn: z.string().max(10000).optional().default(""),
@@ -42,6 +42,7 @@ const createPromptSchema = z.object({
   isFeatured: z.boolean().optional(),
   sourceType: z.enum(["MANUAL", "GENERATED"]).optional(),
   generationJobId: z.string().trim().max(80).nullable().optional(),
+  deduplicateGeneration: z.boolean().optional(),
 });
 
 export async function GET(request: Request) {
@@ -54,12 +55,11 @@ export async function GET(request: Request) {
     const q = (url.searchParams.get("q") || "").trim();
     const categoryParam = url.searchParams.get("category") || "ALL";
     const visibilityParam = url.searchParams.get("visibility") || "";
-    const tagParam = (url.searchParams.get("tag") || "").trim();
     const mineParam = url.searchParams.get("mine");
     const sortParam = url.searchParams.get("sort") || "latest";
     const page = Math.max(1, parseInt(url.searchParams.get("page") || "1", 10) || 1);
     const pageSize = Math.min(
-      60,
+      120,
       Math.max(1, parseInt(url.searchParams.get("pageSize") || "24", 10) || 24)
     );
 
@@ -82,17 +82,8 @@ export async function GET(request: Request) {
       baseConditions.push(eq(prompts.visibility, visibilityParam as Visibility));
     }
 
-    if (tagParam) {
-      const lowered = tagParam.toLowerCase();
-      baseConditions.push(
-        sql`EXISTS (
-          SELECT 1 FROM prompt_tags pt
-          INNER JOIN tags t ON t.id = pt.tag_id
-          WHERE pt.prompt_id = ${prompts.id}
-            AND (lower(t.slug) = ${lowered} OR lower(t.name) = ${lowered})
-        )`
-      );
-    }
+    const tagFilter = buildPromptTagFilter(url.searchParams);
+    if (tagFilter) baseConditions.push(tagFilter);
 
     if (q) {
       const pattern = `%${q.toLowerCase()}%`;
@@ -127,26 +118,26 @@ export async function GET(request: Request) {
       .groupBy(prompts.category)
       .all();
 
-    const categoryCounts: Record<PromptCategory | "ALL", number> = {
+    const categoryCounts: Record<string, number> = Object.assign(Object.create(null), {
       ALL: 0,
       POSE: 0,
       OUTFIT: 0,
       SUBJECT: 0,
+      EXPRESSION: 0,
+      HAIR: 0,
       SCENE: 0,
       FULL: 0,
-    };
+    });
     for (const r of countRows) {
       const cnt = Number(r.count ?? 0);
-      categoryCounts[r.category] = cnt;
+      if (r.category !== "ALL") categoryCounts[r.category] = cnt;
       categoryCounts.ALL += cnt;
     }
 
     const listConditions = [...baseConditions];
-    if (
-      categoryParam !== "ALL" &&
-      (PROMPT_CATEGORIES as readonly string[]).includes(categoryParam)
-    ) {
-      listConditions.push(eq(prompts.category, categoryParam as PromptCategory));
+    const trimmedCategory = categoryParam.trim();
+    if (trimmedCategory && trimmedCategory !== "ALL") {
+      listConditions.push(eq(prompts.category, resolveCategory(trimmedCategory)));
     }
     const listWhere =
       listConditions.length > 0 ? and(...listConditions) : undefined;
@@ -178,6 +169,9 @@ export async function GET(request: Request) {
       .all();
 
     const items = hydratePrompts(rows, user);
+    const tagCounts = url.searchParams.get("includeTagCounts") === "1"
+      ? countMatchingPromptTags(listWhere)
+      : undefined;
 
     return NextResponse.json({
       items,
@@ -186,6 +180,7 @@ export async function GET(request: Request) {
       pageSize,
       totalPages,
       categoryCounts,
+      tagCounts,
     });
   } catch (err) {
     return handleRouteError(err);
@@ -219,22 +214,42 @@ export async function POST(request: Request) {
       auth.user.role === "ADMIN" ? Boolean(data.isFeatured) : false;
 
     const user = auth.user;
-    const validationError = getSqlite().transaction(() => {
+    const result = getSqlite().transaction(() => {
+      if (data.deduplicateGeneration) {
+        const jobId = data.generationJobId;
+        if (data.sourceType !== "GENERATED" || !jobId || !coverMediaId) {
+          return { error: jsonError("缺少生成记录或封面", 400, "INVALID_GENERATION_REF") };
+        }
+        const existing = db.select({ id: prompts.id }).from(prompts).where(and(
+          eq(prompts.authorId, user.id),
+          eq(prompts.coverMediaId, coverMediaId),
+          eq(prompts.sourceType, "GENERATED"),
+          sql`json_extract(CASE WHEN json_valid(${prompts.sourceMeta}) THEN ${prompts.sourceMeta} END, '$.generationJobId') = ${jobId}`
+        )).get();
+        if (existing) return { existingId: existing.id };
+        const job = db.select({ id: generationJobs.id }).from(generationJobs).where(and(
+          eq(generationJobs.id, jobId),
+          eq(generationJobs.userId, user.id),
+          eq(generationJobs.outputMediaId, coverMediaId),
+          eq(generationJobs.status, "SUCCEEDED")
+        )).get();
+        if (!job) return { error: jsonError("无权使用此生成结果", 400, "INVALID_GENERATION_REF") };
+      }
       const mediaCheck = verifyMediaForPrompt(allMediaIds, user, visibility);
       if (!mediaCheck.valid) {
-        return jsonError(
+        return { error: jsonError(
           "引用的媒体资源不存在或无权使用",
           400,
           "INVALID_MEDIA_REF",
           { missingIds: mediaCheck.missingIds }
-        );
+        ) };
       }
 
       db.insert(prompts)
         .values({
           id,
           title: data.title,
-          category: data.category,
+          category: resolveCategory(data.category),
           visibility,
           promptZh: data.promptZh ?? "",
           promptEn: data.promptEn ?? "",
@@ -260,7 +275,10 @@ export async function POST(request: Request) {
       syncMediaVisibility(allMediaIds, user);
       return null;
     }).immediate();
-    if (validationError) return validationError;
+    if (result?.error) return result.error;
+    if (result?.existingId) {
+      return NextResponse.json({ item: getPromptByIdHydrated(result.existingId, user) });
+    }
 
     logAudit({
       actorId: auth.user.id,

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { LoadingImage } from "@/components/ui/loading-image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -315,13 +316,17 @@ export function WorkbenchView() {
               ? "source"
               : item.category === "SUBJECT"
                 ? "subject"
-                : item.category === "POSE"
-                  ? "pose"
-                  : item.category === "OUTFIT"
-                    ? "outfit"
-                    : item.category === "SCENE"
-                      ? "scene"
-                      : "pose";
+                : item.category === "EXPRESSION"
+                  ? "expression"
+                  : item.category === "HAIR"
+                    ? "hair_makeup"
+                    : item.category === "POSE"
+                      ? "pose"
+                      : item.category === "OUTFIT"
+                        ? "outfit"
+                        : item.category === "SCENE"
+                          ? "scene"
+                          : "pose";
           const preset = getReferenceRolePreset(roleKey);
           const roleLabel = preset?.label ?? "参考";
           const uid = makeUid();
@@ -665,6 +670,12 @@ export function WorkbenchView() {
         description="点击添加「人物、姿势、服装、表情、场景、光影」等提示词片段，点开即可细化描述或按需挂载参考图。"
         actions={
           <div className="flex flex-wrap items-center gap-2.5">
+            <Button asChild size="sm" variant="secondary">
+              <Link href="/workbench/materials"><ImageIcon /> 素材生成与入库</Link>
+            </Button>
+            <Button asChild size="sm" variant="secondary">
+              <Link href="/workbench/history"><History /> 生图历史</Link>
+            </Button>
             <Button
               type="button"
               size="sm"
@@ -899,11 +910,11 @@ export function WorkbenchView() {
                         className="flex cursor-pointer items-center gap-2.5 px-3 py-2"
                       >
                         {frag.media ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
+                          <LoadingImage
                             src={frag.media.thumbUrl}
                             alt={frag.mediaLabel || frag.roleLabel}
-                            className="size-8 shrink-0 rounded-md border border-white/10 object-cover"
+                            className="size-8 shrink-0 rounded-md border border-white/10"
+                            imageClassName="object-cover" compact retry={false}
                           />
                         ) : (
                           <span className="inline-flex h-8 shrink-0 items-center justify-center rounded-md border border-dashed border-white/15 bg-white/[0.02] px-1.5 text-[10px] text-muted">
@@ -1006,11 +1017,11 @@ export function WorkbenchView() {
 
                             {frag.media ? (
                               <div className="flex items-center gap-2">
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img
+                                <LoadingImage
                                   src={frag.media.thumbUrl}
                                   alt={frag.mediaLabel || frag.roleLabel}
-                                  className="size-12 shrink-0 rounded-lg border border-white/10 object-cover"
+                                  className="size-12 shrink-0 rounded-lg border border-white/10"
+                                  imageClassName="object-cover" compact retry={false}
                                 />
                                 <div className="flex flex-col gap-0.5">
                                   <span className="max-w-32 truncate text-[11px] text-ivory/85">
@@ -1400,12 +1411,11 @@ export function WorkbenchView() {
                     />
                   ) : (
                     <>
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
+                      <LoadingImage
                         key={activeJob.outputMedia.url}
                         src={activeJob.outputMedia.url}
                         alt="生成结果"
-                        className="max-h-full max-w-full animate-fade-in rounded-xl object-contain shadow-[0_24px_80px_-20px_rgba(0,0,0,0.9)]"
+                        className="rounded-xl"
                       />
                       <a
                         href={activeJob.outputMedia.url}
@@ -1552,12 +1562,12 @@ export function WorkbenchView() {
                         className="relative aspect-[3/4] w-full overflow-hidden bg-black/40 text-left"
                       >
                         {job.outputMedia ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
+                          <LoadingImage
                             src={job.outputMedia.thumbUrl}
                             alt={job.prompt || "生成记录"}
                             loading="lazy"
-                            className="size-full object-cover"
+                            imageClassName="object-cover"
+                            compact retry={false}
                           />
                         ) : (
                           <div className="flex size-full flex-col items-center justify-center gap-1 p-2 text-center text-[11px] text-red-300">

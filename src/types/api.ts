@@ -1,4 +1,4 @@
-export type PromptCategory = "POSE" | "OUTFIT" | "SUBJECT" | "SCENE" | "FULL";
+export type PromptCategory = string;
 export type Visibility = "PUBLIC" | "AUTH_ONLY" | "PRIVATE";
 export type RegistrationMode = "OPEN" | "INVITE_ONLY" | "ADMIN_ONLY";
 export type UserRole = "ADMIN" | "USER";
@@ -14,9 +14,18 @@ export const PROMPT_CATEGORIES: readonly PromptCategory[] = [
   "POSE",
   "OUTFIT",
   "SUBJECT",
+  "EXPRESSION",
+  "HAIR",
   "SCENE",
   "FULL",
 ] as const;
+
+export interface PromptCategoryDTO {
+  key: string;
+  label: string;
+  color: string | null;
+  position: number;
+}
 
 export const VISIBILITIES: readonly Visibility[] = [
   "PUBLIC",
@@ -112,7 +121,8 @@ export interface PromptsListResponse {
   page: number;
   pageSize: number;
   totalPages: number;
-  categoryCounts: Record<PromptCategory | "ALL", number>;
+  categoryCounts: Record<string, number>;
+  tagCounts?: Record<string, number>;
 }
 
 export interface InviteCodeDTO {
@@ -457,7 +467,7 @@ export type AiProviderTask = "IMAGE" | "CHAT";
 export type AiProviderScope = "GLOBAL" | "USER";
 export type GenerationMode = "COMPOSE" | "TEXT2IMG" | "EDIT";
 export type GenerationJobStatus = "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED";
-export type AiAssistAction = "enhance" | "translate" | "caption";
+export type AiAssistAction = "enhance" | "translate" | "caption" | "prepare";
 
 export interface AiProviderDTO {
   id: string;
@@ -621,6 +631,32 @@ export interface GenerationJobsListResponse {
   totalPages: number;
 }
 
+export type GenerationHistoryTurn = Pick<GenerationJobDTO,
+  "id" | "prompt" | "negativePrompt" | "modelId" | "outputMedia" |
+  "status" | "errorMessage" | "createdAt" | "completedAt"
+>;
+
+export interface GenerationHistoryGroup {
+  id: string;
+  roundCount: number;
+  updatedAt: number;
+  cover: GenerationHistoryTurn;
+}
+
+export interface GenerationHistoryResponse {
+  items: GenerationHistoryGroup[];
+  tags: Array<Pick<TagDTO, "id" | "name">>;
+  total: number;
+  totalPages: number;
+}
+
+export interface GenerationHistoryDetail {
+  pageSize: number;
+  items: GenerationHistoryTurn[];
+  total: number;
+  totalPages: number;
+}
+
 export interface AiAssistRequest {
   action: AiAssistAction;
   providerId?: string;
@@ -690,4 +726,17 @@ export interface CreatePatResponse {
 
 export interface PatListResponse {
   tokens: PersonalAccessTokenDTO[];
+}
+
+// --- Phase 5: Tag Matrix & Admin Quick-Tag Config ---
+
+export type QuickTagConfigMap = Record<string, string[]>;
+
+export interface QuickTagsConfigResponse {
+  scopes: QuickTagConfigMap;
+  updatedAt: number | null;
+}
+
+export interface UpdateQuickTagsConfigRequest {
+  scopes: QuickTagConfigMap;
 }

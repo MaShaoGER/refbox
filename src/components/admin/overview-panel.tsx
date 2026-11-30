@@ -15,9 +15,9 @@ import {
   EyeOff,
 } from "lucide-react";
 import type { AdminOverviewResponse, AuditLogDTO } from "@/types/api";
-import { PROMPT_CATEGORIES } from "@/types/api";
+import { useCategoryCatalog } from "@/components/category-catalog";
 import { api, errorMessage } from "@/hooks/api";
-import { CATEGORY_META, formatBytes, formatDate, formatRelative } from "@/components/labels";
+import { formatBytes, formatDate, formatRelative } from "@/components/labels";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -137,6 +137,7 @@ function AuditRow({ log }: { log: AuditLogDTO }) {
 }
 
 export function OverviewPanel() {
+  const { categories, meta: categoryMeta } = useCategoryCatalog();
   const [data, setData] = React.useState<AdminOverviewResponse | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -159,7 +160,7 @@ export function OverviewPanel() {
 
   const s = data?.stats;
   const maxCat = data
-    ? Math.max(1, ...PROMPT_CATEGORIES.map((c) => data.categoryBreakdown[c] ?? 0))
+    ? Math.max(1, ...categories.map(({ key }) => data.categoryBreakdown[key] ?? 0))
     : 1;
 
   return (
@@ -246,14 +247,14 @@ export function OverviewPanel() {
                 </Badge>
               </div>
               <ul className="flex flex-col gap-3.5">
-                {PROMPT_CATEGORIES.map((c) => {
+                {categories.map(({ key: c }) => {
                   const n = data.categoryBreakdown[c] ?? 0;
-                  const meta = CATEGORY_META[c];
+                  const meta = categoryMeta(c);
                   return (
                     <li key={c}>
                       <div className="mb-1.5 flex items-center justify-between text-xs">
                         <span className="inline-flex items-center gap-2 text-ivory/85">
-                          <span className={cn("size-1.5 rounded-full", meta.dot)} />
+                          <span className={cn("size-1.5 rounded-full", meta.dot)} style={{ backgroundColor: meta.color }} />
                           {meta.zh}
                           <span className="text-subtle">{meta.en}</span>
                         </span>

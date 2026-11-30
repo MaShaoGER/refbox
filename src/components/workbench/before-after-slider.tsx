@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { LoadingImage } from "@/components/ui/loading-image";
 import { MoveHorizontal } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -66,6 +67,7 @@ export function BeforeAfterSlider({
       aria-valuemax={98}
       aria-valuenow={Math.round(percent)}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
         if (e.key === "ArrowLeft") {
           e.preventDefault();
           setPercent((p) => Math.max(2, p - 4));
@@ -74,7 +76,9 @@ export function BeforeAfterSlider({
           setPercent((p) => Math.min(98, p + 4));
         }
       }}
-      onPointerDown={handlePointerDown}
+      onPointerDown={(event) => {
+        if (!(event.target instanceof HTMLElement && event.target.closest("button"))) handlePointerDown(event);
+      }}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
@@ -84,12 +88,11 @@ export function BeforeAfterSlider({
       )}
     >
       {/* After (full layer underneath) */}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
+      <LoadingImage
         src={afterUrl}
         alt={afterLabel}
-        draggable={false}
-        className="pointer-events-none max-h-full max-w-full object-contain select-none"
+        imageClassName="pointer-events-none select-none"
+        errorClassName="items-end justify-end"
       />
 
       {/* Before (clipped overlay) */}
@@ -97,12 +100,11 @@ export function BeforeAfterSlider({
         className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden"
         style={{ clipPath: `inset(0 ${100 - percent}% 0 0)` }}
       >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
+        <LoadingImage
           src={beforeUrl}
           alt={beforeLabel}
-          draggable={false}
-          className="pointer-events-none max-h-full max-w-full object-contain select-none"
+          imageClassName="pointer-events-none select-none"
+          errorClassName="items-start justify-end"
         />
       </div>
 

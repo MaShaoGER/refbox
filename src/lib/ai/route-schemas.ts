@@ -57,13 +57,13 @@ export const generateJobSchema = z.object({
 });
 
 export const aiAssistSchema = z.object({
-  action: z.enum(["enhance", "translate", "caption"]),
+  action: z.enum(["enhance", "translate", "caption", "prepare"]),
   providerId: z.string().trim().optional(),
   modelId: z.string().trim().max(120).optional(),
   prompt: z.string().max(10000).optional(),
   promptZh: z.string().max(10000).optional(),
   promptEn: z.string().max(10000).optional(),
-  category: z.enum(["POSE", "OUTFIT", "SUBJECT", "SCENE", "FULL"]).optional(),
+  category: z.enum(["POSE", "OUTFIT", "SUBJECT", "EXPRESSION", "HAIR", "SCENE", "FULL"]).optional(),
   mediaId: z.string().trim().optional(),
 });
 

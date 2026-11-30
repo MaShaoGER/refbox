@@ -51,13 +51,15 @@ export async function GET() {
       .groupBy(prompts.category)
       .all();
 
-    const categoryBreakdown: Record<PromptCategory, number> = {
+    const categoryBreakdown: Record<PromptCategory, number> = Object.assign(Object.create(null), {
       POSE: 0,
       OUTFIT: 0,
       SUBJECT: 0,
+      EXPRESSION: 0,
+      HAIR: 0,
       SCENE: 0,
       FULL: 0,
-    };
+    });
     for (const r of catRows) {
       categoryBreakdown[r.category] = Number(r.count ?? 0);
     }

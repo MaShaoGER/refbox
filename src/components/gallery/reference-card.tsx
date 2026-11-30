@@ -4,7 +4,7 @@ import * as React from "react";
 import { Check, Copy, ImageOff, Languages } from "lucide-react";
 import type { PromptItemDTO } from "@/types/api";
 import { cn } from "@/lib/utils";
-import { CATEGORY_META } from "@/components/labels";
+import { useCategoryCatalog } from "@/components/category-catalog";
 import { CategoryPill, FeaturedBadge, VisibilityBadge } from "./badges";
 import type { CopyLang } from "./use-copy-prompt";
 
@@ -29,6 +29,8 @@ export function coverOriginalUrl(item: PromptItemDTO) {
 }
 
 function CardImage({ item }: { item: PromptItemDTO }) {
+  const { meta } = useCategoryCatalog();
+  const category = meta(item.category);
   const [loaded, setLoaded] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
   const src = coverThumbUrl(item);
@@ -58,7 +60,7 @@ function CardImage({ item }: { item: PromptItemDTO }) {
         <div className="absolute inset-0 flex flex-col justify-between bg-[radial-gradient(120%_80%_at_0%_0%,rgba(229,169,82,0.14),transparent_60%),linear-gradient(160deg,#18181c,#0e0e11)] p-4">
           <div className="flex items-center gap-1.5 text-[11px] tracking-[0.2em] text-muted uppercase">
             {failed ? <ImageOff className="size-3.5" /> : null}
-            {CATEGORY_META[item.category].en}
+            {category.en ?? category.zh}
           </div>
           <p className="line-clamp-5 text-[13px] leading-relaxed text-ivory/70">
             {item.promptZh || item.promptEn || item.title}

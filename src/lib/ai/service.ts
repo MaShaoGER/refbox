@@ -1,3 +1,4 @@
+import { resolveCategory } from "@/lib/categories";
 import fs from "node:fs";
 import path from "node:path";
 import sharp, { type Metadata } from "sharp";
@@ -1211,11 +1212,19 @@ export async function runGenerationJob(params: {
   });
 
   getSqlite().transaction(() => {
+    const previousTurn = sourceMediaId ? db.select({
+      id: generationJobs.id, groupId: generationJobs.groupId,
+    }).from(generationJobs).where(and(
+      eq(generationJobs.userId, user.id),
+      eq(generationJobs.outputMediaId, sourceMediaId),
+      eq(generationJobs.status, "SUCCEEDED")
+    )).orderBy(desc(generationJobs.createdAt), desc(generationJobs.id)).get() : undefined;
     if (provider.scope === "GLOBAL") reserveAiUsage(user.id, jobId, startedAt);
     db.insert(generationJobs)
       .values({
         id: jobId,
         userId: user.id,
+        groupId: previousTurn?.groupId ?? previousTurn?.id ?? jobId,
         providerId: provider.id,
         modelId,
         mode: effectiveMode,
@@ -1406,33 +1415,22 @@ export async function runAiAssist(params: {
   checkProviderModel(provider, modelId);
 
   let image: { buffer: Buffer; mimeType: string } | undefined;
-  if (input.action === "caption") {
-    if (!input.mediaId?.trim()) {
-      throw new AiServiceError("请先上传或选择图片后再执行反推", 400, "MEDIA_REQUIRED");
-    }
-    const loaded = await loadReferenceMediaForAi(
-      user,
-      input.mediaId.trim(),
-      "source",
-      "参考图"
-    );
+  const hasText = [input.prompt, input.promptZh, input.promptEn].some((value) => Boolean(value?.trim()));
+  const mediaId = input.mediaId?.trim();
+  if (input.action === "caption" && !mediaId) {
+    throw new AiServiceError("请先上传或选择图片后再执行反推", 400, "MEDIA_REQUIRED");
+  }
+  if ((input.action === "caption" || input.action === "prepare") && mediaId) {
+    const loaded = await loadReferenceMediaForAi(user, mediaId, "source", "参考图");
     image = { buffer: loaded.buffer, mimeType: loaded.mimeType };
-  } else if (input.action === "enhance") {
-    const hasText =
-      Boolean(input.prompt?.trim()) ||
-      Boolean(input.promptZh?.trim()) ||
-      Boolean(input.promptEn?.trim());
-    if (!hasText) {
-      throw new AiServiceError("请先输入简短灵感或提示词再进行 AI 润色", 400, "PROMPT_REQUIRED");
-    }
-  } else if (input.action === "translate") {
-    const hasText =
-      Boolean(input.prompt?.trim()) ||
-      Boolean(input.promptZh?.trim()) ||
-      Boolean(input.promptEn?.trim());
-    if (!hasText) {
-      throw new AiServiceError("请输入需要互译的中文或英文提示词", 400, "PROMPT_REQUIRED");
-    }
+  }
+  if (input.action !== "caption" && !hasText && !image) {
+    const message = input.action === "prepare"
+      ? "请填写画面描述或选择一张参考图"
+      : input.action === "translate"
+        ? "请输入需要互译的中文或英文提示词"
+        : "请先输入简短灵感或提示词再进行 AI 润色";
+    throw new AiServiceError(message, 400, "PROMPT_REQUIRED");
   }
 
   if (provider.scope === "GLOBAL") {
@@ -1466,7 +1464,7 @@ export async function runAiAssist(params: {
 
   return {
     title: res.title,
-    category: res.category,
+    category: input.action === "prepare" ? resolveCategory(res.category ?? "FULL") : res.category,
     promptZh: res.promptZh,
     promptEn: res.promptEn,
     negativePrompt: res.negativePrompt,

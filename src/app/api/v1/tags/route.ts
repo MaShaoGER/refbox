@@ -2,11 +2,11 @@ import { NextResponse } from "next/server";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { prompts, promptTags, tags } from "@/db/schema";
+import { resolveCategory } from "@/lib/categories";
 import { handleRouteError } from "@/lib/http";
 import { requirePatAuth } from "@/lib/pat";
 import { buildPromptVisibilityWhere } from "@/lib/permissions";
 import { getPublicSiteSettings } from "@/lib/settings";
-import { PROMPT_CATEGORIES, type PromptCategory } from "@/types/api";
 
 export const dynamic = "force-dynamic";
 
@@ -19,17 +19,13 @@ export async function GET(request: Request) {
     const db = getDb();
 
     const url = new URL(request.url);
-    const categoryParam = url.searchParams.get("category");
-    const category =
-      categoryParam &&
-      (PROMPT_CATEGORIES as readonly string[]).includes(categoryParam)
-        ? (categoryParam as PromptCategory)
-        : null;
+    const categoryParam = (url.searchParams.get("category") || "").trim();
+    const category = categoryParam && categoryParam !== "ALL" ? categoryParam : null;
 
     const conditions = [];
     const visWhere = buildPromptVisibilityWhere(auth.user, site);
     if (visWhere) conditions.push(visWhere);
-    if (category) conditions.push(eq(prompts.category, category));
+    if (category) conditions.push(eq(prompts.category, resolveCategory(category)));
 
     const rows = db
       .select({

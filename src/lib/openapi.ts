@@ -37,7 +37,7 @@ export function buildOpenApiSpec(serverUrl: string) {
         },
         PromptCategory: {
           type: "string",
-          enum: ["POSE", "OUTFIT", "SUBJECT", "SCENE", "FULL"],
+          enum: ["POSE", "OUTFIT", "SUBJECT", "EXPRESSION", "HAIR", "SCENE", "FULL"],
         },
         Visibility: {
           type: "string",
@@ -100,7 +100,7 @@ export function buildOpenApiSpec(serverUrl: string) {
           type: "object",
           required: ["action"],
           properties: {
-            action: { type: "string", enum: ["enhance", "translate", "caption"] },
+            action: { type: "string", enum: ["enhance", "translate", "caption", "prepare"] },
             providerId: { type: "string" },
             modelId: { type: "string" },
             prompt: { type: "string" },
@@ -150,10 +150,16 @@ export function buildOpenApiSpec(serverUrl: string) {
               in: "query",
               schema: {
                 type: "string",
-                enum: ["ALL", "POSE", "OUTFIT", "SUBJECT", "SCENE", "FULL"],
+                enum: ["ALL", "POSE", "OUTFIT", "SUBJECT", "EXPRESSION", "HAIR", "SCENE", "FULL"],
               },
             },
             { name: "tag", in: "query", schema: { type: "string" } },
+            {
+              name: "tags",
+              in: "query",
+              description: "逗号分隔的标签名或标识，素材需同时匹配所有标签。",
+              schema: { type: "string" },
+            },
             {
               name: "visibility",
               in: "query",

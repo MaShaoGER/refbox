@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Toaster } from "sonner";
 import { AuthProvider } from "@/components/auth-provider";
+import { CategoryCatalogProvider } from "@/components/category-catalog";
 import { Navbar } from "@/components/navbar";
 import { GlobalReferenceEditor } from "@/components/gallery/global-reference-editor";
 import "./globals.css";
@@ -23,11 +24,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="zh-CN" className="dark" suppressHydrationWarning>
       <body className="min-h-dvh bg-canvas text-ivory antialiased">
         <AuthProvider>
-          <div className="studio-grain relative flex min-h-dvh flex-col">
-            <Navbar />
-            <main className="flex flex-1 flex-col">{children}</main>
-          </div>
-          <GlobalReferenceEditor />
+          <CategoryCatalogProvider>
+            <div className="studio-grain relative flex min-h-dvh flex-col">
+              <Navbar />
+              <main className="flex flex-1 flex-col">{children}</main>
+            </div>
+            <GlobalReferenceEditor />
+          </CategoryCatalogProvider>
         </AuthProvider>
         <Toaster
           theme="dark"

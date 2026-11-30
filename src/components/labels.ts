@@ -1,21 +1,44 @@
 import type {
   AiProviderCapability,
-  PromptCategory,
   PromptSortOption,
   RegistrationMode,
   Visibility,
 } from "@/types/api";
 
 export const CATEGORY_META: Record<
-  PromptCategory,
-  { zh: string; en: string; dot: string }
+  string,
+  { zh: string; en?: string; dot: string }
 > = {
   POSE: { zh: "姿势", en: "Pose", dot: "bg-amber" },
   OUTFIT: { zh: "服装", en: "Outfit", dot: "bg-rose-300" },
   SUBJECT: { zh: "人物", en: "Subject", dot: "bg-sky-300" },
+  EXPRESSION: { zh: "表情", en: "Expression", dot: "bg-orange-300" },
+  HAIR: { zh: "头发", en: "Hair", dot: "bg-cyan-300" },
   SCENE: { zh: "场景", en: "Scene", dot: "bg-emerald-300" },
   FULL: { zh: "完整提示词", en: "Full", dot: "bg-violet-300" },
 };
+
+const DYNAMIC_CATEGORY_DOTS = [
+  "bg-cyan-300",
+  "bg-indigo-300",
+  "bg-teal-300",
+  "bg-orange-300",
+  "bg-pink-300",
+  "bg-lime-300",
+] as const;
+
+export function getCategoryMeta(category: string): { zh: string; en?: string; dot: string } {
+  const builtin = Object.hasOwn(CATEGORY_META, category) ? CATEGORY_META[category] : undefined;
+  if (builtin) return builtin;
+  let hash = 0;
+  for (let i = 0; i < category.length; i++) {
+    hash = (hash * 31 + category.charCodeAt(i)) >>> 0;
+  }
+  return {
+    zh: category,
+    dot: DYNAMIC_CATEGORY_DOTS[hash % DYNAMIC_CATEGORY_DOTS.length],
+  };
+}
 
 export const VISIBILITY_META: Record<
   Visibility,

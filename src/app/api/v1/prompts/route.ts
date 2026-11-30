@@ -1,3 +1,4 @@
+import { resolveCategory } from "@/lib/categories";
 import { NextResponse } from "next/server";
 import { and, asc, desc, eq, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
@@ -11,6 +12,7 @@ import {
   buildPromptVisibilityWhere,
   syncMediaVisibility,
 } from "@/lib/permissions";
+import { buildPromptTagFilter } from "@/lib/prompt-tag-filter";
 import {
   getPromptByIdHydrated,
   hydratePrompts,
@@ -19,9 +21,7 @@ import {
 } from "@/lib/prompts-service";
 import { getPublicSiteSettings } from "@/lib/settings";
 import {
-  PROMPT_CATEGORIES,
   VISIBILITIES,
-  type PromptCategory,
   type Visibility,
 } from "@/types/api";
 
@@ -29,7 +29,7 @@ export const dynamic = "force-dynamic";
 
 const createV1PromptSchema = z.object({
   title: z.string().trim().min(1, "标题不能为空").max(120, "标题最多 120 字"),
-  category: z.enum(["POSE", "OUTFIT", "SUBJECT", "SCENE", "FULL"]).default("FULL"),
+  category: z.string().trim().min(1, "分类不能为空").max(40, "分类最多 40 字").default("FULL"),
   visibility: z.enum(["PUBLIC", "AUTH_ONLY", "PRIVATE"]).optional(),
   promptZh: z.string().max(10000).optional().default(""),
   promptEn: z.string().max(10000).optional().default(""),
@@ -55,12 +55,11 @@ export async function GET(request: Request) {
     const q = (url.searchParams.get("q") || "").trim();
     const categoryParam = url.searchParams.get("category") || "ALL";
     const visibilityParam = url.searchParams.get("visibility") || "";
-    const tagParam = (url.searchParams.get("tag") || "").trim();
     const mineParam = url.searchParams.get("mine");
     const sortParam = url.searchParams.get("sort") || "latest";
     const page = Math.max(1, parseInt(url.searchParams.get("page") || "1", 10) || 1);
     const pageSize = Math.min(
-      60,
+      120,
       Math.max(1, parseInt(url.searchParams.get("pageSize") || "24", 10) || 24)
     );
 
@@ -79,24 +78,13 @@ export async function GET(request: Request) {
       conditions.push(eq(prompts.visibility, visibilityParam as Visibility));
     }
 
-    if (
-      categoryParam !== "ALL" &&
-      (PROMPT_CATEGORIES as readonly string[]).includes(categoryParam)
-    ) {
-      conditions.push(eq(prompts.category, categoryParam as PromptCategory));
+    const trimmedCategory = categoryParam.trim();
+    if (trimmedCategory && trimmedCategory !== "ALL") {
+      conditions.push(eq(prompts.category, resolveCategory(trimmedCategory)));
     }
 
-    if (tagParam) {
-      const lowered = tagParam.toLowerCase();
-      conditions.push(
-        sql`EXISTS (
-          SELECT 1 FROM prompt_tags pt
-          INNER JOIN tags t ON t.id = pt.tag_id
-          WHERE pt.prompt_id = ${prompts.id}
-            AND (lower(t.slug) = ${lowered} OR lower(t.name) = ${lowered})
-        )`
-      );
-    }
+    const tagFilter = buildPromptTagFilter(url.searchParams);
+    if (tagFilter) conditions.push(tagFilter);
 
     if (q) {
       const pattern = `%${q.toLowerCase()}%`;
@@ -199,7 +187,7 @@ export async function POST(request: Request) {
         .values({
           id,
           title: data.title,
-          category: data.category,
+          category: resolveCategory(data.category),
           visibility,
           promptZh: data.promptZh ?? "",
           promptEn: data.promptEn ?? "",

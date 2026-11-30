@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { LoadingImage } from "@/components/ui/loading-image";
 import { useRouter } from "next/navigation";
 import {
   Check,
@@ -150,12 +151,11 @@ export function ReferenceDetailModal({
             <div className="relative flex min-h-[260px] flex-col justify-between overflow-hidden border-b border-white/[0.06] bg-[#060608] lg:border-b-0 lg:border-r">
               <div className="relative flex flex-1 items-center justify-center overflow-hidden p-4 sm:p-6">
                 {imgUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
+                  <LoadingImage
                     key={imgUrl}
                     src={imgUrl}
                     alt={item.title}
-                    className="max-h-full max-w-full animate-fade-in rounded-xl object-contain shadow-[0_30px_90px_-20px_rgba(0,0,0,0.9)]"
+                    className="absolute inset-0 rounded-xl"
                   />
                 ) : (
                   <div className="flex flex-col items-center gap-2 text-muted">
@@ -191,8 +191,7 @@ export function ReferenceDetailModal({
                           : "size-12 shrink-0 overflow-hidden rounded-lg opacity-60 transition-all duration-200 hover:scale-105 hover:opacity-100 active:scale-95"
                       }
                     >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={m.thumbUrl} alt="" className="size-full object-cover" />
+                      <LoadingImage src={m.thumbUrl} alt="" imageClassName="object-cover" compact retry={false} />
                     </button>
                   ))}
                 </div>
@@ -276,6 +275,16 @@ export function ReferenceDetailModal({
                     <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-ivory/80">
                       {item.notes}
                     </p>
+                    {item.notes.includes("搬运自 PoseWear (https://posewear.pages.dev/)") && (
+                      <a
+                        href="https://posewear.pages.dev/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-2 inline-block text-sm text-muted underline underline-offset-4"
+                      >
+                        查看素材来源与许可：PoseWear
+                      </a>
+                    )}
                   </div>
                 )}
 

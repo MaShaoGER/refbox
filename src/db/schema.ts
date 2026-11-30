@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   sqliteTable,
   text,
@@ -110,11 +111,7 @@ export const prompts = sqliteTable(
   {
     id: text("id").primaryKey(),
     title: text("title").notNull(),
-    category: text("category", {
-      enum: ["POSE", "OUTFIT", "SUBJECT", "SCENE", "FULL"],
-    })
-      .notNull()
-      .default("FULL"),
+    category: text("category").notNull().default("FULL"),
     visibility: text("visibility", {
       enum: ["PUBLIC", "AUTH_ONLY", "PRIVATE"],
     })
@@ -148,11 +145,22 @@ export const prompts = sqliteTable(
   },
   (table) => [
     index("idx_prompts_category").on(table.category),
+    index("idx_generated_prompts_author_cover").on(table.authorId, table.coverMediaId)
+      .where(sql`${table.sourceType} = 'GENERATED'`),
     index("idx_prompts_visibility").on(table.visibility),
     index("idx_prompts_author").on(table.authorId),
     index("idx_prompts_created_at").on(table.createdAt),
   ]
 );
+
+export const promptCategories = sqliteTable("prompt_categories", {
+  key: text("key").primaryKey(),
+  label: text("label").notNull(),
+  color: text("color"),
+  position: integer("position").notNull(),
+  listed: integer("listed", { mode: "boolean" }).notNull().default(true),
+  mergedInto: text("merged_into"),
+});
 
 export const tags = sqliteTable("tags", {
   id: text("id").primaryKey(),
@@ -263,6 +271,7 @@ export const generationJobs = sqliteTable(
     providerId: text("provider_id").references(() => aiProviders.id, {
       onDelete: "set null",
     }),
+    groupId: text("group_id"),
     modelId: text("model_id").notNull(),
     mode: text("mode", { enum: ["COMPOSE", "TEXT2IMG", "EDIT"] })
       .notNull()
@@ -299,6 +308,9 @@ export const generationJobs = sqliteTable(
   (table) => [
     index("idx_generation_jobs_user").on(table.userId),
     index("idx_generation_jobs_created").on(table.createdAt),
+    index("idx_jobs_owner_output_created").on(table.userId, table.outputMediaId, table.createdAt),
+    index("idx_jobs_owner_created").on(table.userId, table.createdAt),
+    index("idx_jobs_owner_group_created").on(table.userId, sql`coalesce(${table.groupId}, ${table.id})`, table.createdAt),
   ]
 );
 
