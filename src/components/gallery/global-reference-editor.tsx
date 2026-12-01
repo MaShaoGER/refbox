@@ -4,6 +4,7 @@ import * as React from "react";
 import type { PromptItemDTO, TagDTO, TagsListResponse } from "@/types/api";
 import { api } from "@/hooks/api";
 import { useAuth } from "@/components/auth-provider";
+import { useNsfw } from "@/components/nsfw-provider";
 import { ReferenceEditorModal } from "./reference-editor-modal";
 import {
   emitPromptSaved,
@@ -18,6 +19,7 @@ import {
  */
 export function GlobalReferenceEditor() {
   const { user } = useAuth();
+  const { showNsfw } = useNsfw();
   const [open, setOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<PromptItemDTO | null>(null);
   const [draft, setDraft] = React.useState<ReferenceEditorDraft | null>(null);
@@ -37,7 +39,7 @@ export function GlobalReferenceEditor() {
   React.useEffect(() => {
     if (!open || !user) return;
     let active = true;
-    api<TagsListResponse>("/api/tags")
+    api<TagsListResponse>(`/api/tags${showNsfw ? "?includeNsfw=1" : ""}`)
       .then((res) => {
         if (active) setSuggestedTags(res.items);
       })
@@ -47,7 +49,7 @@ export function GlobalReferenceEditor() {
     return () => {
       active = false;
     };
-  }, [open, user]);
+  }, [open, user, showNsfw]);
 
   if (!user) return null;
 

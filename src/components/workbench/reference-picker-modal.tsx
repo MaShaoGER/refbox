@@ -12,7 +12,9 @@ import type {
 } from "@/types/api";
 import { api, errorMessage } from "@/hooks/api";
 import { useCategoryCatalog } from "@/components/category-catalog";
+import { useNsfw } from "@/components/nsfw-provider";
 import { QUICK_TAGS_BY_CATEGORY } from "@/components/gallery/quick-tags";
+import { isNsfwTagName } from "@/lib/nsfw";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -43,6 +45,7 @@ export function ReferencePickerModal({
   onUploadDirect?: (asset: MediaAssetDTO, fileName: string) => void;
 }) {
   const { categories, meta } = useCategoryCatalog();
+  const { showNsfw } = useNsfw();
   const [category, setCategory] = React.useState<PromptCategory | "ALL" | "NONE">(
     defaultCategory
   );
@@ -107,6 +110,7 @@ export function ReferencePickerModal({
     if (selectedTag) params.set("tag", selectedTag);
     if (debouncedQuery) params.set("q", debouncedQuery);
     if (mineOnly) params.set("mine", "1");
+    if (showNsfw) params.set("includeNsfw", "1");
     params.set("page", String(page));
     params.set("pageSize", "48");
     params.set("sort", "latest");
@@ -142,7 +146,7 @@ export function ReferencePickerModal({
     return () => {
       active = false;
     };
-  }, [open, category, selectedTag, debouncedQuery, mineOnly, page]);
+  }, [open, category, selectedTag, debouncedQuery, mineOnly, page, showNsfw]);
 
   const handleUploadFile = async (file: File | undefined) => {
     if (!file || !onUploadDirect) return;
@@ -183,7 +187,7 @@ export function ReferencePickerModal({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-col gap-3 border-b border-white/[0.06] px-6 py-3">
+        <div className="flex flex-col gap-3 border-b border-line bg-g0 px-6 py-3">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-48 flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
@@ -204,10 +208,10 @@ export function ReferencePickerModal({
               type="button"
               onClick={() => setMineOnly((v) => !v)}
               className={cn(
-                "inline-flex h-10 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors",
+                "inline-flex h-10 items-center gap-1.5 border px-3 font-mono text-[11px] uppercase transition-colors",
                 mineOnly
-                  ? "border-amber/40 bg-amber/10 text-amber"
-                  : "border-white/[0.08] bg-white/[0.03] text-muted hover:text-ivory"
+                  ? "border-accent bg-accent font-semibold text-black"
+                  : "border-line bg-g1 text-muted hover:text-fg"
               )}
             >
               <FolderHeart className="size-3.5" />
@@ -239,15 +243,15 @@ export function ReferencePickerModal({
             )}
           </div>
 
-          <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
+          <div className="no-scrollbar flex items-center gap-1 overflow-x-auto">
             <button
               type="button"
               onClick={() => handleCategoryChange("ALL")}
               className={cn(
-                "shrink-0 rounded-full border px-3 py-1 text-xs transition-colors",
+                "shrink-0 border px-3 py-1 font-mono text-[11px] transition-colors",
                 category === "ALL"
-                  ? "border-amber/40 bg-amber/15 text-amber"
-                  : "border-white/[0.08] bg-white/[0.03] text-muted hover:text-ivory"
+                  ? "border-accent bg-accent font-semibold text-black"
+                  : "border-line bg-g1 text-muted hover:text-fg"
               )}
             >
               全部
@@ -258,10 +262,10 @@ export function ReferencePickerModal({
                 type="button"
                 onClick={() => handleCategoryChange(c)}
                 className={cn(
-                  "shrink-0 rounded-full border px-3 py-1 text-xs transition-colors",
+                  "shrink-0 border px-3 py-1 font-mono text-[11px] transition-colors",
                   category === c
-                    ? "border-amber/40 bg-amber/15 text-amber"
-                    : "border-white/[0.08] bg-white/[0.03] text-muted hover:text-ivory"
+                    ? "border-accent bg-accent font-semibold text-black"
+                    : "border-line bg-g1 text-muted hover:text-fg"
                 )}
               >
                 {label}
@@ -270,21 +274,23 @@ export function ReferencePickerModal({
           </div>
 
           {category !== "NONE" && (
-            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
-              <span className="shrink-0 text-[11px] text-subtle">快速标签</span>
+            <div className="no-scrollbar flex items-center gap-1 overflow-x-auto">
+              <span className="swiss-mono shrink-0 text-subtle">快速标签</span>
               <button
                 type="button"
                 onClick={() => setSelectedTag("")}
                 className={cn(
-                  "shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] transition-colors",
+                  "shrink-0 border px-2.5 py-0.5 font-mono text-[11px] transition-colors",
                   !selectedTag
-                    ? "border-ivory/30 bg-ivory/15 text-ivory"
-                    : "border-white/[0.08] bg-white/[0.02] text-muted hover:text-ivory"
+                    ? "border-fg bg-g2 text-fg"
+                    : "border-line bg-g1 text-muted hover:text-fg"
                 )}
               >
                 全部
               </button>
-              {(Object.hasOwn(QUICK_TAGS_BY_CATEGORY, category) ? QUICK_TAGS_BY_CATEGORY[category] : QUICK_TAGS_BY_CATEGORY.ALL).map((tag) => {
+              {(Object.hasOwn(QUICK_TAGS_BY_CATEGORY, category) ? QUICK_TAGS_BY_CATEGORY[category] : QUICK_TAGS_BY_CATEGORY.ALL)
+                .filter((tag) => showNsfw || !isNsfwTagName(tag))
+                .map((tag) => {
                 const active = selectedTag === tag;
                 return (
                   <button
@@ -292,10 +298,10 @@ export function ReferencePickerModal({
                     type="button"
                     onClick={() => setSelectedTag(active ? "" : tag)}
                     className={cn(
-                      "shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] transition-colors",
+                      "shrink-0 border px-2.5 py-0.5 font-mono text-[11px] transition-colors",
                       active
-                        ? "border-amber/40 bg-amber/15 text-amber"
-                        : "border-white/[0.08] bg-white/[0.02] text-muted hover:border-white/[0.16] hover:text-ivory"
+                        ? "border-accent bg-accent font-semibold text-black"
+                        : "border-line bg-g1 text-muted hover:border-subtle hover:text-fg"
                     )}
                   >
                     #{tag}
@@ -311,7 +317,7 @@ export function ReferencePickerModal({
             <div className="flex flex-col items-center justify-center gap-3 py-16 text-center text-muted">
               <Layers className="size-8 opacity-40" />
               <div className="space-y-1">
-                <p className="text-sm font-medium text-ivory">
+                <p className="text-sm font-medium text-fg">
                   「{slotLabel}」暂无对应参考库分类
                 </p>
                 <p className="max-w-md text-xs text-subtle">
@@ -342,9 +348,9 @@ export function ReferencePickerModal({
               </div>
             </div>
           ) : loading ? (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+            <div className="grid grid-cols-2 gap-0 border-t border-l border-line sm:grid-cols-3 md:grid-cols-4">
               {Array.from({ length: 8 }).map((_, i) => (
-                <Skeleton key={i} className="aspect-[3/4] rounded-xl" />
+                <Skeleton key={i} className="aspect-[3/4] border-r border-b border-line" />
               ))}
             </div>
           ) : items.length === 0 ? (
@@ -357,8 +363,8 @@ export function ReferencePickerModal({
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
-                {items.map((item) => (
+              <div className="grid grid-cols-2 gap-0 border-t border-l border-line sm:grid-cols-3 md:grid-cols-4">
+                {items.map((item, idx) => (
                   <button
                     key={item.id}
                     type="button"
@@ -366,30 +372,34 @@ export function ReferencePickerModal({
                       onSelect(item);
                       onOpenChange(false);
                     }}
-                    className="group relative flex flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-surface-2 text-left transition-all hover:border-amber/50 hover:shadow-[0_12px_30px_-10px_rgba(0,0,0,0.8)]"
+                    className={cn(
+                      "group relative flex flex-col overflow-hidden border-r border-b border-line text-left outline-none hover:z-10 hover:outline hover:outline-2 hover:outline-accent hover:-outline-offset-2",
+                      ["bg-g1", "bg-g2", "bg-g3", "bg-g4"][idx % 4]
+                    )}
                   >
-                    <div className="relative aspect-[3/4] w-full overflow-hidden bg-black/40">
+                    <div className="relative aspect-[3/4] w-full overflow-hidden bg-g2">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={item.coverMedia!.thumbUrl}
                         alt={item.title}
                         loading="lazy"
-                        className="size-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        className="size-full object-cover"
                       />
-                      <div className="absolute inset-x-0 top-0 flex items-center justify-between p-2">
-                        <Badge variant="muted" size="sm" className="bg-black/60 backdrop-blur">
+                      <div className="swiss-hatch pointer-events-none absolute inset-0" />
+                      <div className="absolute inset-x-0 top-0 flex items-center justify-between p-1.5">
+                        <Badge variant="solid" size="sm">
                           {meta(item.category).zh}
                         </Badge>
                       </div>
-                      <div className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100">
-                        <span className="inline-flex items-center gap-1 rounded-full bg-amber px-3 py-1 text-xs font-medium text-canvas">
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/55 opacity-0 transition-opacity group-hover:opacity-100">
+                        <span className="inline-flex items-center gap-1 bg-accent px-3 py-1 font-mono text-xs font-bold text-black">
                           <Check className="size-3.5" />
                           选用此图
                         </span>
                       </div>
                     </div>
-                    <div className="p-2.5">
-                      <div className="truncate text-xs font-medium text-ivory">
+                    <div className="border-t border-line p-2.5">
+                      <div className="truncate text-xs font-medium text-fg">
                         {item.title}
                       </div>
                       {(item.promptZh || item.promptEn) && (

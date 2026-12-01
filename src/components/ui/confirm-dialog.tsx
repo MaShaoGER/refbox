@@ -51,8 +51,8 @@ export function ConfirmDialog({
           <div
             className={
               danger
-                ? "flex size-10 shrink-0 items-center justify-center rounded-full border border-red-500/20 bg-red-500/10 text-red-300"
-                : "flex size-10 shrink-0 items-center justify-center rounded-full border border-amber/20 bg-amber/10 text-amber"
+                ? "flex size-10 shrink-0 items-center justify-center rounded-none border border-danger/60 bg-g2 text-danger"
+                : "flex size-10 shrink-0 items-center justify-center rounded-none border border-accent bg-g2 text-accent"
             }
           >
             <AlertTriangle className="size-[18px]" />

@@ -57,12 +57,13 @@ function LoginForm() {
   };
 
   return (
-    <div className="animate-slide-up mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-14">
-      <div className="mb-7 text-center">
-        <div className="mx-auto mb-4 flex size-11 items-center justify-center">
-          <BrandMark className="size-11 rounded-2xl" />
+    <div className="animate-fade-in mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-14">
+      <div className="mb-7">
+        <div className="mb-3 flex items-center gap-2.5">
+          <BrandMark className="size-3.5" />
+          <span className="swiss-mono">Section 05 / Sign In</span>
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight text-ivory">
+        <h1 className="text-3xl font-bold tracking-[-0.03em] text-fg">
           登录 {site?.siteName ?? "RefBox"}
         </h1>
         <p className="mt-1.5 text-sm text-muted">
@@ -101,9 +102,9 @@ function LoginForm() {
           </form>
 
           {allowRegister && (
-            <p className="mt-5 border-t border-white/[0.06] pt-4 text-center text-xs text-muted">
+            <p className="mt-5 border-t border-line pt-4 text-center text-xs text-muted">
               还没有账号？{" "}
-              <Link href="/register" className="font-medium text-amber hover:underline">
+              <Link href="/register" className="font-medium text-accent hover:underline">
                 {site?.registrationMode === "INVITE_ONLY" ? "使用邀请码注册" : "立即注册"}
               </Link>
             </p>

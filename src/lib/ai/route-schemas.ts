@@ -56,6 +56,11 @@ export const generateJobSchema = z.object({
   sourceMediaId: z.string().trim().nullable().optional(),
 });
 
+const targetPointSchema = z.object({
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
+});
+
 export const aiAssistSchema = z.object({
   action: z.enum(["enhance", "translate", "caption", "prepare"]),
   providerId: z.string().trim().optional(),
@@ -63,8 +68,43 @@ export const aiAssistSchema = z.object({
   prompt: z.string().max(10000).optional(),
   promptZh: z.string().max(10000).optional(),
   promptEn: z.string().max(10000).optional(),
-  category: z.enum(["POSE", "OUTFIT", "SUBJECT", "EXPRESSION", "HAIR", "SCENE", "FULL"]).optional(),
+  category: z.string().trim().max(40).optional(),
   mediaId: z.string().trim().optional(),
+  imageDataUrl: z.string().max(22_000_000).optional(),
+  extractMode: z.enum(["FULL", "PERSON", "OBJECT"]).optional(),
+  targetPoint: targetPointSchema.nullable().optional(),
+  targetHint: z.string().trim().max(300).optional(),
+  existingFields: z
+    .object({
+      title: z.string().max(200).optional(),
+      category: z.string().max(40).optional(),
+      promptZh: z.string().max(10000).optional(),
+      promptEn: z.string().max(10000).optional(),
+      negativePrompt: z.string().max(5000).optional(),
+      tags: z.array(z.string().max(40)).max(20).optional(),
+    })
+    .optional(),
+  contextFragments: z
+    .array(
+      z.object({
+        roleKey: z.string().max(40),
+        roleLabel: z.string().max(40),
+        detail: z.string().max(2000),
+        hasImage: z.boolean().optional(),
+      })
+    )
+    .max(12)
+    .optional(),
+});
+
+export const extractSubjectSchema = z.object({
+  mediaId: z.string().trim().optional(),
+  imageDataUrl: z.string().max(22_000_000).optional(),
+  extractMode: z.enum(["PERSON", "OBJECT"]),
+  targetPoint: targetPointSchema.nullable().optional(),
+  targetHint: z.string().trim().max(300).optional(),
+  providerId: z.string().trim().optional(),
+  modelId: z.string().trim().max(120).optional(),
 });
 
 export function handleAiRouteError(err: unknown): NextResponse {

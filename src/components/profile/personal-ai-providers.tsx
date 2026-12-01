@@ -50,7 +50,7 @@ export function PersonalAiProvidersSection() {
 
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<AiProviderDTO | null>(null);
-  const [activeTab, setActiveTab] = React.useState<AiProviderFilterTab>("ALL");
+ const [activeTab, setActiveTab] = React.useState<AiProviderFilterTab>("ALL");
   const [deleteTarget, setDeleteTarget] =
     React.useState<AiProviderDTO | null>(null);
   const [testingId, setTestingId] = React.useState<string | null>(null);
@@ -58,10 +58,10 @@ export function PersonalAiProvidersSection() {
   const load = React.useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api<AiProvidersResponse>("/api/ai/providers");
+ const res = await api<AiProvidersResponse>("/api/ai/providers");
       setPersonal(res.personal);
       setQuota(res.quota);
-      setGlobalCount(res.available.filter((a) => a.scope === "GLOBAL").length);
+ setGlobalCount(res.available.filter((a) => a.scope === "GLOBAL").length);
     } catch {
       // non-blocking
     } finally {
@@ -78,7 +78,7 @@ export function PersonalAiProvidersSection() {
     try {
       const res = await api<AiProviderTestResponse>(
         `/api/ai/providers/${encodeURIComponent(provider.id)}/test`,
-        { method: "POST" }
+ { method: "POST" }
       );
       if (res.provider) {
         setPersonal((prev) =>
@@ -91,7 +91,7 @@ export function PersonalAiProvidersSection() {
         toast.error(res.message);
       }
     } catch (err) {
-      toast.error(errorMessage(err, "测试连通性失败"));
+ toast.error(errorMessage(err, "测试连通性失败"));
     } finally {
       setTestingId(null);
     }
@@ -104,20 +104,20 @@ export function PersonalAiProvidersSection() {
   ) => {
     try {
       await api(`/api/ai/providers/${encodeURIComponent(provider.id)}`, {
-        method: "PATCH",
+ method: "PATCH",
         json: patch,
       });
       toast.success(msg);
       await load();
     } catch (err) {
-      toast.error(errorMessage(err, "更新失败"));
+ toast.error(errorMessage(err, "更新失败"));
     }
   };
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
     await api(`/api/ai/providers/${encodeURIComponent(deleteTarget.id)}`, {
-      method: "DELETE",
+ method: "DELETE",
     });
     toast.success(`已删除个人渠道「${deleteTarget.name}」`);
     setPersonal((prev) => prev.filter((p) => p.id !== deleteTarget.id));
@@ -131,95 +131,95 @@ export function PersonalAiProvidersSection() {
   const tabCounts = React.useMemo(
     () => ({
       ALL: personal.length,
-      IMAGE: personal.filter((p) => matchesProviderTab(p.capability, "IMAGE")).length,
-      CHAT: personal.filter((p) => matchesProviderTab(p.capability, "CHAT")).length,
+ IMAGE: personal.filter((p) => matchesProviderTab(p.capability, "IMAGE")).length,
+ CHAT: personal.filter((p) => matchesProviderTab(p.capability, "CHAT")).length,
     }),
     [personal]
   );
 
   return (
     <Card>
-      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+ <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <CardTitle className="flex items-center gap-2">
-            <Sparkles className="size-4 text-amber" />
+ <CardTitle className="flex items-center gap-2">
+ <Sparkles className="size-4 text-accent" />
             共享 AI 配额与个人渠道
           </CardTitle>
           <CardDescription>
             共享渠道的生图和 AI 辅助共用每日配额。个人渠道使用自己的密钥。
           </CardDescription>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button asChild variant="secondary" size="sm">
-            <Link href="/workbench">
+ <div className="flex flex-wrap items-center gap-2">
+ <Button asChild variant="secondary" size="sm">
+ <Link href="/workbench">
               <Wand2 />
               前往工作台
             </Link>
           </Button>
           <Button
-            variant="primary"
-            size="sm"
+ variant="primary"
+ size="sm"
             onClick={() => {
               setEditing(null);
               setDialogOpen(true);
             }}
           >
             <Plus />
-            {activeTab === "CHAT"
-              ? "添加对话渠道"
-              : activeTab === "IMAGE"
-                ? "添加生图渠道"
-                : "添加个人渠道"}
+ {activeTab === "CHAT"
+ ? "添加对话渠道"
+ : activeTab === "IMAGE"
+ ? "添加生图渠道"
+ : "添加个人渠道"}
           </Button>
         </div>
       </CardHeader>
 
-      <CardContent className="flex flex-col gap-4">
+ <CardContent className="flex flex-col gap-4">
         {/* Quota & Global channel status bar */}
         {quota && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] px-4 py-3 text-xs">
-            <div className="flex flex-wrap items-center gap-4">
+ <div className="flex flex-wrap items-center justify-between gap-3 rounded-none border border-line bg-g0 px-4 py-3 text-xs">
+ <div className="flex flex-wrap items-center gap-4">
               <div>
-                <span className="text-muted">今日全局配额：</span>
-                <span className="font-medium text-ivory tabular-nums">
+ <span className="text-muted">今日全局配额：</span>
+ <span className="font-medium text-fg tabular-nums">
                   {quota.usedToday} / {quota.dailyQuota} 次（剩余 {quota.remainingToday} 次）
                 </span>
               </div>
               <div>
-                <span className="text-muted">可用全局渠道：</span>
-                <span className="font-medium text-ivory tabular-nums">
+ <span className="text-muted">可用全局渠道：</span>
+ <span className="font-medium text-fg tabular-nums">
                   {globalCount} 个
                 </span>
               </div>
             </div>
-            <Badge variant="amber" size="sm">
+ <Badge variant="amber" size="sm">
               个人渠道免计配额
             </Badge>
           </div>
         )}
 
         {personal.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5">
+ <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
-                ["ALL", "全部渠道"],
-                ["IMAGE", "生图 API"],
-                ["CHAT", "对话 / 润色 API"],
+ ["ALL", "全部渠道"],
+ ["IMAGE", "生图 API"],
+ ["CHAT", "对话 / 润色 API"],
               ] as const
             ).map(([tab, label]) => (
               <button
                 key={tab}
-                type="button"
+ type="button"
                 onClick={() => setActiveTab(tab)}
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
+ "inline-flex items-center gap-1.5 rounded-none border px-2.5 py-1 text-xs font-medium transition-colors",
                   activeTab === tab
-                    ? "border-amber/50 bg-amber/15 text-amber"
-                    : "border-white/[0.08] bg-white/[0.03] text-muted hover:text-ivory"
+ ? "border-accent bg-accent font-semibold text-black"
+ : "border-line bg-g0 text-muted hover:text-fg"
                 )}
               >
                 <span>{label}</span>
-                <span className="font-mono text-[11px] opacity-80 tabular-nums">
+ <span className="font-mono text-[11px] opacity-80 tabular-nums">
                   {tabCounts[tab]}
                 </span>
               </button>
@@ -228,17 +228,17 @@ export function PersonalAiProvidersSection() {
         )}
 
         {loading ? (
-          <Skeleton className="h-24" />
+ <Skeleton className="h-24" />
         ) : personal.length === 0 ? (
-          <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-white/[0.1] bg-white/[0.015] px-4 py-8 text-center">
-            <p className="text-xs text-muted">
+ <div className="flex flex-col items-center gap-2 rounded-none border border-dashed border-line bg-white/[0.015] px-4 py-8 text-center">
+ <p className="text-xs text-muted">
               {globalCount > 0
-                ? "你尚未添加个人专属 API 渠道，当前默认可直接使用站点全局 AI 渠道。"
-                : "尚未配置任何个人渠道。添加自己的 Gemini 或 OpenAI API Key 后即可随时生图与反推提示词。"}
+ ? "你尚未添加个人专属 API 渠道，当前默认可直接使用站点全局 AI 渠道。"
+ : "尚未配置任何个人渠道。添加自己的 Gemini 或 OpenAI API Key 后即可随时生图与反推提示词。"}
             </p>
             <Button
-              size="sm"
-              variant="outline"
+ size="sm"
+ variant="outline"
               onClick={() => {
                 setEditing(null);
                 setDialogOpen(true);
@@ -249,72 +249,72 @@ export function PersonalAiProvidersSection() {
             </Button>
           </div>
         ) : visiblePersonal.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-white/[0.08] px-4 py-6 text-center text-xs text-muted">
+ <div className="rounded-none border border-dashed border-line px-4 py-6 text-center text-xs text-muted">
             当前分类下暂无个人渠道。
           </div>
         ) : (
-          <div className="flex flex-col gap-2.5">
+ <div className="flex flex-col gap-2.5">
             {visiblePersonal.map((p) => (
               <div
                 key={p.id}
-                className="flex flex-col gap-3 rounded-xl border border-white/[0.08] bg-white/[0.02] p-4 sm:flex-row sm:items-center sm:justify-between"
+ className="flex flex-col gap-3 rounded-none border border-line bg-g0 p-4 sm:flex-row sm:items-center sm:justify-between"
               >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-medium text-ivory">{p.name}</span>
+ <div className="min-w-0 flex-1">
+ <div className="flex flex-wrap items-center gap-2">
+ <span className="text-sm font-medium text-fg">{p.name}</span>
                     <Badge
-                      variant={p.providerType === "GEMINI" ? "amber" : "default"}
-                      size="sm"
+ variant={p.providerType === "GEMINI" ? "amber" : "default"}
+ size="sm"
                     >
-                      {p.providerType === "GEMINI" ? "Gemini" : "OpenAI 兼容"}
+ {p.providerType === "GEMINI" ? "Gemini" : "OpenAI 兼容"}
                     </Badge>
                     <Badge
                       variant={
-                        p.capability === "CHAT"
-                          ? "info"
-                          : p.capability === "IMAGE"
-                            ? "amber"
-                            : "default"
+ p.capability === "CHAT"
+ ? "info"
+ : p.capability === "IMAGE"
+ ? "amber"
+ : "default"
                       }
-                      size="sm"
+ size="sm"
                     >
-                      {AI_CAPABILITY_META[p.capability ?? "BOTH"].label}
+ {AI_CAPABILITY_META[p.capability ?? "BOTH"].label}
                     </Badge>
                     {p.isDefault && (
-                      <Badge variant="success" size="sm">
-                        <Star className="size-3" />
-                        {p.capability === "CHAT"
-                          ? "默认对话"
-                          : p.capability === "IMAGE"
-                            ? "默认生图"
-                            : "默认"}
+ <Badge variant="success" size="sm">
+ <Star className="size-3" />
+ {p.capability === "CHAT"
+ ? "默认对话"
+ : p.capability === "IMAGE"
+ ? "默认生图"
+ : "默认"}
                       </Badge>
                     )}
-                    {p.lastTestStatus === "OK" && (
-                      <Badge variant="success" size="sm">
-                        <CheckCircle2 className="size-3" />
+ {p.lastTestStatus === "OK" && (
+ <Badge variant="success" size="sm">
+ <CheckCircle2 className="size-3" />
                         连通
                       </Badge>
                     )}
-                    {p.lastTestStatus === "ERROR" && (
-                      <Badge variant="danger" size="sm">
-                        <XCircle className="size-3" />
+ {p.lastTestStatus === "ERROR" && (
+ <Badge variant="danger" size="sm">
+ <XCircle className="size-3" />
                         异常
                       </Badge>
                     )}
                   </div>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-muted">
+ <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-muted">
                     <span>{p.apiKeyMasked}</span>
                     {p.defaultModel && (
-                      <span className="inline-flex items-center gap-1 text-ivory/80">
-                        <Cpu className="size-3 text-amber" />
+ <span className="inline-flex items-center gap-1 text-fg">
+ <Cpu className="size-3 text-accent" />
                         {p.defaultModel}
                       </span>
                     )}
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+ <div className="flex flex-wrap items-center gap-2">
                   <Switch
                     checked={p.isEnabled}
                     disabled={p.isDefault}
@@ -322,14 +322,14 @@ export function PersonalAiProvidersSection() {
                       void handlePatch(
                         p,
                         { isEnabled: v },
-                        v ? "已启用" : "已停用"
+ v ? "已启用" : "已停用"
                       )
                     }
                   />
                   {!p.isDefault && (
                     <Button
-                      size="sm"
-                      variant="outline"
+ size="sm"
+ variant="outline"
                       onClick={() =>
                         void handlePatch(
                           p,
@@ -342,30 +342,30 @@ export function PersonalAiProvidersSection() {
                     </Button>
                   )}
                   <Button
-                    size="sm"
-                    variant="secondary"
+ size="sm"
+ variant="secondary"
                     loading={testingId === p.id}
                     onClick={() => void handleTest(p)}
                   >
-                    <PlugZap className="size-3.5" />
+ <PlugZap className="size-3.5" />
                     测试
                   </Button>
                   <Button
-                    size="sm"
-                    variant="ghost"
+ size="sm"
+ variant="ghost"
                     onClick={() => {
                       setEditing(p);
                       setDialogOpen(true);
                     }}
                   >
-                    <Pencil className="size-3.5" />
+ <Pencil className="size-3.5" />
                   </Button>
                   <Button
-                    size="sm"
-                    variant="danger"
+ size="sm"
+ variant="danger"
                     onClick={() => setDeleteTarget(p)}
                   >
-                    <Trash2 className="size-3.5" />
+ <Trash2 className="size-3.5" />
                   </Button>
                 </div>
               </div>
@@ -377,18 +377,18 @@ export function PersonalAiProvidersSection() {
       <AiProviderDialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}
-        scope="USER"
+ scope="USER"
         editing={editing}
-        defaultCapability={activeTab === "CHAT" ? "CHAT" : "IMAGE"}
+ defaultCapability={activeTab === "CHAT" ? "CHAT" : "IMAGE"}
         onSaved={() => void load()}
       />
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         onOpenChange={(o) => !o && setDeleteTarget(null)}
-        title="删除个人 AI 渠道"
-        description={`确定删除「${deleteTarget?.name ?? ""}」吗？`}
-        confirmLabel="确认删除"
+ title="删除个人 AI 渠道"
+ description={`确定删除「${deleteTarget?.name ?? ""}」吗？`}
+ confirmLabel="确认删除"
         onConfirm={handleDelete}
       />
     </Card>

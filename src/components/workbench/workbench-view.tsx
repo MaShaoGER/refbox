@@ -35,7 +35,6 @@ import {
 import { toast } from "sonner";
 import type {
   AiAssistAction,
-  AiAssistResponse,
   AiProvidersResponse,
   AvailableAiProviderOption,
   GenerateImageResponse,
@@ -54,12 +53,19 @@ import {
   REFERENCE_ROLE_PRESETS,
 } from "@/lib/ai/reference-presets";
 import { useAuth, FullScreenLoader } from "@/components/auth-provider";
+import { useNsfw } from "@/components/nsfw-provider";
 import { copyText, formatRelative } from "@/components/labels";
-import { LoginRequiredGate, PageHeader } from "@/components/studio";
+import { LoginRequiredGate, SectionHero } from "@/components/studio";
 import { openCreateReferenceWithDraft } from "@/components/gallery/events";
+import { streamAiAssist } from "@/components/ai/stream-assist-client";
+import {
+  INITIAL_STREAMING_ASSIST_STATE,
+  StreamingAssistPanel,
+  type StreamingAssistState,
+} from "@/components/ai/streaming-assist-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { ResizeHandle, usePersistedOptionalSize, usePersistedSize } from "@/components/ui/resizable-panel";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -69,7 +75,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { AnimatePresence, motion } from "motion/react";
 import { cn } from "@/lib/utils";
+import { DURATION, EASE_EXIT, EASE_INDUSTRIAL } from "@/lib/motion";
 import { BeforeAfterSlider } from "./before-after-slider";
 import { ReferencePickerModal } from "./reference-picker-modal";
 
@@ -146,6 +154,7 @@ function composeFinalPrompt(
 
 export function WorkbenchView() {
   const { user, loading: authLoading, isAdmin } = useAuth();
+  const { showNsfw } = useNsfw();
   const searchParams = useSearchParams();
   const loadPromptId = searchParams.get("loadPromptId");
   const requestedMode = searchParams.get("mode");
@@ -178,15 +187,34 @@ export function WorkbenchView() {
   const [assistBusy, setAssistBusy] = React.useState<AiAssistAction | null>(
     null
   );
+  const [assistState, setAssistState] = React.useState<StreamingAssistState>(
+    INITIAL_STREAMING_ASSIST_STATE
+  );
+  const [assistPrimaryLang, setAssistPrimaryLang] = React.useState<"en" | "zh">("en");
+  const assistAbortRef = React.useRef<AbortController | null>(null);
+  const lastAssistActionRef = React.useRef<AiAssistAction>("enhance");
+
+  React.useEffect(() => {
+    return () => {
+      assistAbortRef.current?.abort();
+    };
+  }, []);
 
   // Canvas & History
   const [jobs, setJobs] = React.useState<GenerationJobDTO[]>([]);
   const [activeJob, setActiveJob] = React.useState<GenerationJobDTO | null>(
     null
   );
-  const [viewMode, setViewMode] = React.useState<"single" | "compare">("compare");
+  const [viewMode, setViewMode] = React.useState<"single" | "compare">("single");
   const [compareIdx, setCompareIdx] = React.useState(0);
   const [copiedPrompt, setCopiedPrompt] = React.useState(false);
+  const leftWidth = usePersistedSize("refbox.wbLeftW", 320, 240, 480);
+  const rightWidth = usePersistedSize("refbox.wbRightW", 360, 280, 500);
+  const stageHeight = usePersistedSize("refbox.wbStageH", 520, 360, 780);
+  const presetHeight = usePersistedOptionalSize("refbox.wbPresetH", 72, 320);
+  const promptHeight = usePersistedOptionalSize("refbox.wbPromptH", 160, 560);
+  const presetBoxRef = React.useRef<HTMLDivElement | null>(null);
+  const promptBoxRef = React.useRef<HTMLDivElement | null>(null);
 
   const attachedImageFragments = React.useMemo(
     () =>
@@ -279,7 +307,7 @@ export function WorkbenchView() {
   React.useEffect(() => {
     if (!user) return;
     void loadProviders();
-    void loadJobs({ autoSelect: true });
+    void loadJobs();
   }, [user, loadProviders, loadJobs]);
 
   const selectedProvider = React.useMemo(
@@ -307,7 +335,9 @@ export function WorkbenchView() {
     if (loadedIdRef.current === loadKey) return;
     loadedIdRef.current = loadKey;
 
-    api<{ item: PromptItemDTO }>(`/api/prompts/${encodeURIComponent(loadPromptId)}`)
+    api<{ item: PromptItemDTO }>(
+      `/api/prompts/${encodeURIComponent(loadPromptId)}${showNsfw ? "?includeNsfw=1" : ""}`
+    )
       .then(({ item }) => {
         const combinedPrompt = item.promptEn || item.promptZh || "";
         if (item.coverMedia) {
@@ -467,40 +497,125 @@ export function WorkbenchView() {
       return;
     }
 
+    assistAbortRef.current?.abort();
+    const controller = new AbortController();
+    assistAbortRef.current = controller;
+    lastAssistActionRef.current = action;
+
+    const hasChinese = /[\u4e00-\u9fa5]/.test(sourceText);
+    const defaultLang: "en" | "zh" =
+      action === "translate" ? (hasChinese ? "en" : "zh") : "en";
+    setAssistPrimaryLang(defaultLang);
+
     setAssistBusy(action);
+    setAssistState({
+      status: "running",
+      action,
+      step: "正在连接 AI 助手…",
+      streamText: "",
+    });
     try {
-      const res = await api<AiAssistResponse>("/api/ai/assist", {
-        method: "POST",
-        json: {
+      await streamAiAssist(
+        {
           action,
           prompt: action === "caption" ? prompt.trim() || undefined : sourceText,
           mediaId: action === "caption" ? firstMedia : undefined,
+          contextFragments: fragments.map((f) => ({
+            roleKey: f.roleKey,
+            roleLabel: f.roleLabel,
+            detail: f.detail,
+            hasImage: Boolean(f.media),
+          })),
+          existingFields: {
+            promptZh: hasChinese && prompt.trim() ? prompt.trim() : undefined,
+            promptEn: !hasChinese && prompt.trim() ? prompt.trim() : undefined,
+            negativePrompt: negativePrompt.trim() || undefined,
+          },
         },
-      });
-      if (action === "translate") {
-        const hasChinese = /[\u4e00-\u9fa5]/.test(sourceText);
-        setPrompt(
-          hasChinese
-            ? res.promptEn || res.promptZh
-            : res.promptZh || res.promptEn
-        );
-        toast.success(`已完成互译 (${res.modelId})`);
-      } else {
-        setPrompt(res.promptEn || res.promptZh);
-        if (res.negativePrompt && !negativePrompt.trim()) {
-          setNegativePrompt(res.negativePrompt);
+        {
+          signal: controller.signal,
+          onEvent: (event) => {
+            if (event.type === "step") {
+              setAssistState((prev) => ({
+                ...prev,
+                step: event.step,
+                detail: event.detail,
+              }));
+            } else if (event.type === "insight") {
+              setAssistState((prev) => ({ ...prev, insight: event.insight }));
+            } else if (event.type === "delta") {
+              setAssistState((prev) => ({
+                ...prev,
+                streamText: prev.streamText + event.text,
+              }));
+            } else if (event.type === "clarify") {
+              setAssistState((prev) => ({
+                ...prev,
+                status: "clarify",
+                insight: event.insight ?? prev.insight,
+                clarification: {
+                  question: event.question,
+                  candidates: event.candidates,
+                },
+              }));
+            } else if (event.type === "result") {
+              const res = event.data;
+              setAssistState((prev) => ({
+                ...prev,
+                status: "ready",
+                insight: res.insight ?? prev.insight,
+                draft: {
+                  promptZh: res.promptZh,
+                  promptEn: res.promptEn,
+                  negativePrompt:
+                    action === "translate" ? undefined : res.negativePrompt,
+                  modelId: res.modelId,
+                  providerName: res.providerName,
+                },
+              }));
+            } else if (event.type === "error") {
+              setAssistState((prev) => ({
+                ...prev,
+                status: "error",
+                error: event.message,
+              }));
+            }
+          },
         }
-        toast.success(
-          action === "caption"
-            ? `已反推生成提示词 (${res.modelId})`
-            : `已润色并扩写提示词 (${res.modelId})`
-        );
-      }
+      );
     } catch (err) {
-      toast.error(errorMessage(err, "AI 辅助调用失败"));
+      if ((err as Error)?.name === "AbortError") {
+        setAssistState(INITIAL_STREAMING_ASSIST_STATE);
+        toast.message("已取消本次 AI 辅助");
+      } else {
+        setAssistState((prev) => ({
+          ...prev,
+          status: "error",
+          error: errorMessage(err, "AI 辅助调用失败"),
+        }));
+      }
     } finally {
-      setAssistBusy(null);
+      if (assistAbortRef.current === controller) {
+        setAssistBusy(null);
+      }
     }
+  };
+
+  const adoptWorkbenchAssist = () => {
+    const draft = assistState.draft;
+    if (!draft) return;
+    const chosen =
+      assistPrimaryLang === "zh"
+        ? draft.promptZh || draft.promptEn
+        : draft.promptEn || draft.promptZh;
+    if (chosen.trim()) {
+      setPrompt(chosen.trim());
+    }
+    if (draft.negativePrompt?.trim()) {
+      setNegativePrompt(draft.negativePrompt.trim());
+    }
+    setAssistState(INITIAL_STREAMING_ASSIST_STATE);
+    toast.success("已采用 AI 建议提示词");
   };
 
   const handleGenerate = async () => {
@@ -536,7 +651,14 @@ export function WorkbenchView() {
       setQuota(res.quota);
       setActiveJob(res.job);
       setJobs((prev) => [res.job, ...prev.filter((j) => j.id !== res.job.id)]);
-      setViewMode(res.job.references.length > 0 ? "compare" : "single");
+      const sourceIdx = res.job.references.findIndex((r) => r.roleKey === "source");
+      if (res.job.mode === "EDIT" && sourceIdx >= 0) {
+        setViewMode("compare");
+        setCompareIdx(sourceIdx);
+      } else {
+        setViewMode("single");
+        setCompareIdx(0);
+      }
       toast.success(
         `生图完成${res.job.durationMs ? ` (${(res.job.durationMs / 1000).toFixed(1)}s)` : ""}`
       );
@@ -662,60 +784,60 @@ export function WorkbenchView() {
         ? `融合生成（${attachedImageFragments.length} 张参考）`
         : "开始文生图";
 
+  const SLOT_LETTERS = "ABCDEFGHIJKL";
+  const SLOT_BG = ["bg-g1", "bg-g2", "bg-g3", "bg-g4", "bg-g5"] as const;
+  const progressPercent = generating ? Math.min(92, 18 + elapsedSec * 5) : activeJob?.status === "SUCCEEDED" ? 100 : 0;
+
   return (
-    <div className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-6 px-4 py-6 sm:px-6 lg:py-8">
-      <PageHeader
-        eyebrow="Posewear Studio"
-        title="AI 视觉生成工作台"
-        description="点击添加「人物、姿势、服装、表情、场景、光影」等提示词片段，点开即可细化描述或按需挂载参考图。"
+    <div className="flex w-full flex-1 flex-col bg-g0">
+      <SectionHero
+        number="02"
+        eyebrow="Workbench / 工作台"
+        title="组合参考，生成画面。"
         actions={
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Button asChild size="sm" variant="secondary">
-              <Link href="/workbench/materials"><ImageIcon /> 素材生成与入库</Link>
-            </Button>
-            <Button asChild size="sm" variant="secondary">
-              <Link href="/workbench/history"><History /> 生图历史</Link>
-            </Button>
+          <div className="flex flex-wrap items-center gap-3">
+            {quota && (
+              <div className="flex h-11 items-center gap-2.5 border border-line bg-g1 px-4">
+                <span className="swiss-mono">Quota</span>
+                <span
+                  className={cn(
+                    "font-mono text-xs font-bold tabular-nums",
+                    quota.remainingToday === 0 ? "text-danger" : "text-accent"
+                  )}
+                >
+                  {quota.usedToday} / {quota.dailyQuota}
+                </span>
+              </div>
+            )}
             <Button
               type="button"
-              size="sm"
               variant="secondary"
               disabled={generating || !canResetWorkbench}
               onClick={handleNewSession}
               title="清空当前提示词与参考图，并隐藏上一个生图结果"
             >
-              <Plus className="size-3.5" />
-              新建
+              清空
             </Button>
-            {quota && (
-              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/[0.08] bg-surface px-3.5 py-2 text-xs">
-                <span className="text-muted">今日全局配额</span>
-                <Badge
-                  variant={quota.remainingToday === 0 ? "danger" : "amber"}
-                  size="sm"
-                  className="tabular-nums"
-                >
-                  {quota.usedToday} / {quota.dailyQuota}
-                </Badge>
-                <Link
-                  href={isAdmin ? "/admin?tab=ai" : "/profile"}
-                  className="text-[11px] text-muted underline-offset-4 hover:text-ivory hover:underline"
-                >
-                  管理渠道
-                </Link>
-              </div>
-            )}
+            <Button
+              type="button"
+              variant="primary"
+              loading={generating}
+              disabled={providers.length === 0 || !finalPrompt.trim()}
+              onClick={() => void handleGenerate()}
+            >
+              {generating ? `生成中 ${elapsedSec}s` : "生成 ▸"}
+            </Button>
           </div>
         }
       />
 
       {/* Empty Provider Onboarding Banner */}
       {providersLoaded && providers.length === 0 && (
-        <Card className="flex flex-col items-start justify-between gap-4 border-amber/30 bg-amber/[0.06] p-5 sm:flex-row sm:items-center">
+        <div className="flex flex-col items-start justify-between gap-4 border-b border-line bg-g1 px-6 py-4 sm:flex-row sm:items-center">
           <div className="flex items-start gap-3">
-            <AlertCircle className="mt-0.5 size-5 shrink-0 text-amber" />
+            <AlertCircle className="mt-0.5 size-5 shrink-0 text-accent" />
             <div>
-              <h3 className="text-sm font-semibold text-ivory">
+              <h3 className="text-sm font-semibold text-fg">
                 尚未配置可用的 AI 生图渠道
               </h3>
               <p className="mt-1 text-xs text-muted">
@@ -733,35 +855,876 @@ export function WorkbenchView() {
               <Link href="/profile">配置个人专属渠道</Link>
             </Button>
           </div>
-        </Card>
+        </div>
       )}
 
-      {/* Main 2-column Unified Studio */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[460px_1fr] xl:grid-cols-[500px_1fr]">
-        {/* Left Control Column */}
-        <div className="flex flex-col gap-4">
-          {/* 1. Provider & Model Selector */}
-          <Card className="p-4">
-            <div className="mb-2.5 flex items-center justify-between">
-              <span className="text-xs font-medium text-ivory">
-                生图渠道与模型
-              </span>
-              <Link
-                href={isAdmin ? "/admin?tab=ai" : "/profile"}
-                className="inline-flex items-center gap-1 text-[11px] text-muted transition-colors hover:text-amber"
-              >
-                <Settings2 className="size-3" />
-                拉取 / 增删模型
-              </Link>
+      {/* Main 3-column Swiss Industrial Workbench (desktop resizable) */}
+      <div
+        className="grid flex-1 grid-cols-1 border-b border-line xl:grid-cols-[var(--wb-left-w,320px)_1fr_var(--wb-right-w,360px)]"
+        style={
+          {
+            "--wb-left-w": `${leftWidth.size}px`,
+            "--wb-right-w": `${rightWidth.size}px`,
+            "--wb-stage-h": `${stageHeight.size}px`,
+          } as React.CSSProperties
+        }
+      >
+        {/* Column 1: Slots / 参考槽 */}
+        <div className="relative flex flex-col border-b border-line bg-g0 xl:border-r xl:border-b-0">
+          <ResizeHandle
+            axis="x"
+            edge="right"
+            decorated
+            onDelta={leftWidth.adjustBy}
+            onReset={leftWidth.reset}
+            className="hidden xl:block"
+          />
+          <div className="flex h-11 items-center justify-between border-b border-line bg-g2 px-5">
+            <span className="swiss-mono">Slots / 参考槽</span>
+            <span className="font-mono text-[11px] tabular-nums text-muted">
+              {fragments.length} / {MAX_FRAGMENTS}
+            </span>
+          </div>
+
+          {/* Preset quick-add tag bar */}
+          <div
+            ref={presetBoxRef}
+            className="relative flex flex-col gap-2.5 border-b border-line bg-g1 p-3.5"
+            style={
+              presetHeight.size ? { minHeight: `${presetHeight.size}px` } : undefined
+            }
+          >
+            <ResizeHandle
+              axis="y"
+              edge="bottom"
+              onDelta={(d) =>
+                presetHeight.adjustBy(
+                  d,
+                  presetBoxRef.current?.getBoundingClientRect().height ?? 108
+                )
+              }
+              onReset={presetHeight.reset}
+              className="hidden xl:block"
+            />
+            <div className="flex flex-wrap gap-1">
+              {REFERENCE_ROLE_PRESETS.map((preset) => (
+                <button
+                  key={preset.key}
+                  type="button"
+                  disabled={fragments.length >= MAX_FRAGMENTS}
+                  onClick={() => addFragment(preset.key, preset.label)}
+                  className="inline-flex items-center gap-1 border border-line bg-g0 px-2 py-1 font-mono text-[11px] text-fg transition-colors hover:border-accent hover:text-accent disabled:opacity-40"
+                >
+                  <Plus className="size-3" />
+                  {preset.label}
+                </button>
+              ))}
             </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="flex items-center gap-1.5">
+              <div className="relative flex-1">
+                <Tag className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle" />
+                <Input
+                  value={customRoleInput}
+                  onChange={(e) => setCustomRoleInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleAddCustomRole();
+                    }
+                  }}
+                  placeholder="自定义片段标签…"
+                  maxLength={20}
+                  className="h-8 pl-8 text-xs"
+                />
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                className="h-8 px-2.5 text-xs"
+                disabled={fragments.length >= MAX_FRAGMENTS}
+                onClick={handleAddCustomRole}
+              >
+                添加
+              </Button>
+            </div>
+          </div>
+
+          {/* Slot list */}
+          {fragments.length === 0 ? (
+            <div className="grid grid-cols-[72px_1fr] border-b border-line bg-g1">
+              <div className="swiss-empty-hatch h-[88px] border-r border-line" />
+              <div className="flex flex-col justify-center px-4 py-3">
+                <span className="swiss-mono">A · 空槽</span>
+                <span className="mt-1 text-xs text-subtle">点击上方标签添加参考维度</span>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col">
+              <AnimatePresence initial={false}>
+                {fragments.map((frag, idx) => {
+                  const preset = getReferenceRolePreset(frag.roleKey);
+                  const isExpanded = expandedUid === frag.uid;
+                  const isEditingThis = editingRoleUid === frag.uid;
+                  const letter = SLOT_LETTERS[idx] ?? String(idx + 1);
+                  const bgClass = SLOT_BG[Math.min(idx, SLOT_BG.length - 1)];
+                  const summaryText =
+                    frag.detail.trim() ||
+                    (frag.media
+                      ? frag.mediaLabel || "已挂载参考图"
+                      : "+ 填写描述或添加参考");
+
+                  return (
+                    <motion.div
+                      key={frag.uid}
+                      initial={{ opacity: 0, y: -6 }}
+                      animate={{
+                        opacity: 1,
+                        y: 0,
+                        transition: { duration: DURATION.base, ease: EASE_INDUSTRIAL },
+                      }}
+                      exit={{
+                        opacity: 0,
+                        y: -4,
+                        transition: { duration: DURATION.fast, ease: EASE_EXIT },
+                      }}
+                      className={cn(
+                        "border-b border-line transition-[background-color,border-color,box-shadow] duration-150 ease-[var(--ease-press)]",
+                        isExpanded ? "bg-g2 shadow-[inset_0_0_0_1px_var(--accent)]" : bgClass
+                      )}
+                    >
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() =>
+                        setExpandedUid((prev) =>
+                          prev === frag.uid ? null : frag.uid
+                        )
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setExpandedUid((prev) =>
+                            prev === frag.uid ? null : frag.uid
+                          );
+                        }
+                      }}
+                      className="grid cursor-pointer grid-cols-[72px_1fr]"
+                    >
+                      <div className="relative h-[88px] border-r border-line bg-g0">
+                        {frag.media ? (
+                          <LoadingImage
+                            src={frag.media.thumbUrl}
+                            alt={frag.mediaLabel || frag.roleLabel}
+                            imageClassName="object-cover"
+                            compact
+                            retry={false}
+                          />
+                        ) : (
+                          <div className="swiss-empty-hatch size-full" />
+                        )}
+                      </div>
+
+                      <div className="flex min-w-0 flex-col justify-between px-4 py-2.5">
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            className={cn(
+                              "font-mono text-[11px] uppercase tracking-[0.08em]",
+                              isExpanded ? "text-accent" : "text-muted"
+                            )}
+                          >
+                            {letter} · {frag.roleLabel}
+                          </span>
+                          <div className="flex items-center gap-0.5">
+                            {isExpanded ? (
+                              <ChevronUp className="size-3.5 text-muted" />
+                            ) : (
+                              <ChevronDown className="size-3.5 text-muted" />
+                            )}
+                            <button
+                              type="button"
+                              title="移除片段"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setFragments((prev) =>
+                                  prev.filter((item) => item.uid !== frag.uid)
+                                );
+                                setExpandedUid((prev) =>
+                                  prev === frag.uid ? null : prev
+                                );
+                              }}
+                              className="p-0.5 text-muted hover:text-danger"
+                            >
+                              <X className="size-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="truncate text-[13px] font-semibold text-fg">
+                          {summaryText}
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          <span className="inline-block border border-line px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted">
+                            {frag.roleKey.toUpperCase()}-{String(idx + 1).padStart(2, "0")}
+                          </span>
+                          {frag.media && (
+                            <span className="inline-block border border-accent px-1.5 py-0.5 font-mono text-[10px] text-accent">
+                              IMG
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {isExpanded && (
+                      <div className="flex flex-col gap-2.5 border-t border-line bg-g1 p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          {isEditingThis ? (
+                            <input
+                              autoFocus
+                              value={editingRoleText}
+                              onChange={(e) =>
+                                setEditingRoleText(e.target.value)
+                              }
+                              onBlur={() => {
+                                const clean = editingRoleText.trim();
+                                if (clean) {
+                                  setFragments((prev) =>
+                                    prev.map((item) =>
+                                      item.uid === frag.uid
+                                        ? { ...item, roleLabel: clean }
+                                        : item
+                                    )
+                                  );
+                                }
+                                setEditingRoleUid(null);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  (e.target as HTMLInputElement).blur();
+                                } else if (e.key === "Escape") {
+                                  setEditingRoleUid(null);
+                                }
+                              }}
+                              className="w-36 border border-accent bg-g0 px-2 py-0.5 font-mono text-[11px] text-fg outline-none"
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              title="点击修改标签名称"
+                              onClick={() => {
+                                setEditingRoleUid(frag.uid);
+                                setEditingRoleText(frag.roleLabel);
+                              }}
+                              className="font-mono text-[11px] text-muted underline-offset-4 hover:text-accent hover:underline"
+                            >
+                              标签：{frag.roleLabel}（改名）
+                            </button>
+                          )}
+
+                          {frag.media ? (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => openFragmentImagePicker(frag)}
+                                className="inline-flex items-center gap-1 font-mono text-[11px] text-muted hover:text-accent"
+                              >
+                                <RefreshCw className="size-3" />
+                                换图
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setFragments((prev) =>
+                                    prev.map((item) =>
+                                      item.uid === frag.uid
+                                        ? {
+                                            ...item,
+                                            media: null,
+                                            mediaLabel: undefined,
+                                            promptId: null,
+                                          }
+                                        : item
+                                    )
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 font-mono text-[11px] text-muted hover:text-danger"
+                              >
+                                <X className="size-3" />
+                                移除
+                              </button>
+                            </div>
+                          ) : (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              className="h-7 px-2.5 text-[11px]"
+                              onClick={() => openFragmentImagePicker(frag)}
+                            >
+                              <ImageIcon className="size-3" />
+                              选图 / 上传
+                            </Button>
+                          )}
+                        </div>
+
+                        <Textarea
+                          rows={3}
+                          value={frag.detail}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setFragments((prev) =>
+                              prev.map((item) =>
+                                item.uid === frag.uid
+                                  ? { ...item, detail: val }
+                                  : item
+                              )
+                            );
+                          }}
+                          placeholder={
+                            preset?.placeholderZh ??
+                            "填写该维度的具体提示词片段（纯文字或配合参考图均可）…"
+                          }
+                          className="min-h-18 font-mono text-[12px]"
+                        />
+
+                        {frag.roleKey === "source" && (
+                          <div className="flex flex-wrap gap-1">
+                            {EDIT_QUICK_CHIPS.map((chip) => (
+                              <button
+                                key={chip}
+                                type="button"
+                                onClick={() =>
+                                  setFragments((prev) =>
+                                    prev.map((item) =>
+                                      item.uid === frag.uid
+                                        ? {
+                                            ...item,
+                                            detail: item.detail.trim()
+                                              ? `${item.detail.trim()}；${chip}`
+                                              : chip,
+                                          }
+                                        : item
+                                    )
+                                  )
+                                }
+                                className="border border-line bg-g0 px-2 py-0.5 font-mono text-[10.5px] text-muted hover:border-accent hover:text-fg"
+                              >
+                                + {chip}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    </motion.div>
+                  );
+                })}
+              </AnimatePresence>
+            </div>
+          )}
+
+          {fragments.length > 0 && (
+            <div className="mt-auto flex items-center justify-between border-t border-line bg-g0 px-5 py-2.5">
+              <span className="swiss-mono">{modeBadgeLabel}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setFragments([]);
+                  setExpandedUid(null);
+                }}
+                className="font-mono text-[11px] uppercase text-muted hover:text-danger"
+              >
+                清空槽位
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Column 2: Output Canvas / 输出画布 */}
+        <div className="flex min-w-0 flex-col border-b border-line bg-g1 xl:border-r xl:border-b-0">
+          {/* Output Top Header */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-6 pt-6 pb-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="swiss-mono">Output / 输出</span>
+              {activeJob && (
+                <span className="font-mono text-[11px] text-muted">
+                  {MODE_LABELS[activeJob.mode]} · {activeJob.modelId}
+                  {activeJob.durationMs != null ? ` · ${(activeJob.durationMs / 1000).toFixed(1)}s` : ""}
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-[11px] text-muted">
+                {activeJob?.aspectRatio || aspectRatio}
+              </span>
+              {activeJob?.outputMedia && activeJobRefs.length > 0 && (
+                <>
+                  {viewMode === "compare" && activeJobRefs.length > 1 && (
+                    <div className="flex items-center border border-line bg-g0">
+                      {activeJobRefs.map((ref, idx) => (
+                        <button
+                          key={`${ref.roleKey}-${idx}`}
+                          type="button"
+                          onClick={() => setCompareIdx(idx)}
+                          className={cn(
+                            "border-r border-line px-2 py-1 font-mono text-[11px] last:border-r-0",
+                            compareIdx === idx
+                              ? "bg-accent font-semibold text-black"
+                              : "text-muted hover:text-fg"
+                          )}
+                        >
+                          {ref.roleLabel}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex items-center border border-line bg-g0">
+                    <button
+                      type="button"
+                      onClick={() => setViewMode("single")}
+                      className={cn(
+                        "inline-flex items-center gap-1 border-r border-line px-2.5 py-1 font-mono text-[11px]",
+                        viewMode === "single"
+                          ? "bg-g2 text-fg"
+                          : "text-muted hover:text-fg"
+                      )}
+                    >
+                      <ImageIcon className="size-3" />
+                      单图
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode("compare")}
+                      className={cn(
+                        "inline-flex items-center gap-1 px-2.5 py-1 font-mono text-[11px]",
+                        viewMode === "compare"
+                          ? "bg-accent font-semibold text-black"
+                          : "text-muted hover:text-fg"
+                      )}
+                    >
+                      <Columns2 className="size-3" />
+                      对比
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Checkerboard Stage with 4 corner brackets */}
+          <div className="px-6 pb-6">
+            <div className="swiss-checker relative flex min-h-[360px] w-full items-center justify-center border border-line p-4 sm:p-6 xl:h-[var(--wb-stage-h,520px)]">
+              <ResizeHandle
+                axis="y"
+                edge="bottom"
+                decorated
+                onDelta={stageHeight.adjustBy}
+                onReset={stageHeight.reset}
+                className="hidden xl:block"
+              />
+              <span aria-hidden="true" className="pointer-events-none absolute -top-px -left-px z-10 size-[14px] border-t-2 border-l-2 border-accent" />
+              <span aria-hidden="true" className="pointer-events-none absolute -top-px -right-px z-10 size-[14px] border-t-2 border-r-2 border-accent" />
+              <span aria-hidden="true" className="pointer-events-none absolute -bottom-px -left-px z-10 size-[14px] border-b-2 border-l-2 border-accent" />
+              <span aria-hidden="true" className="pointer-events-none absolute -bottom-px -right-px z-10 size-[14px] border-b-2 border-r-2 border-accent" />
+
+              {generating ? (
+                <div className="flex flex-col items-center gap-3 text-center">
+                  <div className="flex size-14 items-center justify-center border border-accent bg-g0 text-accent">
+                    <Loader2 className="size-6 animate-spin" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-fg">
+                      正在调用 {modelId || "AI 模型"} 生成图像…
+                    </p>
+                    <p className="mt-1 font-mono text-xs text-muted tabular-nums">
+                      ELAPSED {elapsedSec}S
+                    </p>
+                  </div>
+                </div>
+              ) : activeJob?.status === "FAILED" ? (
+                <div className="flex max-w-md flex-col items-center gap-3 border border-danger bg-g0 p-6 text-center">
+                  <AlertCircle className="size-7 text-danger" />
+                  <div className="text-sm font-semibold text-danger">
+                    本次生成失败
+                  </div>
+                  <p className="text-xs leading-relaxed text-muted">
+                    {activeJob.errorMessage || "上游接口返回异常"}
+                  </p>
+                </div>
+              ) : activeJob?.outputMedia ? (
+                <div className="relative flex h-[min(58dvh,520px)] w-full items-center justify-center xl:h-full">
+                  {viewMode === "compare" && activeBeforeRef ? (
+                    <BeforeAfterSlider
+                      beforeUrl={activeBeforeRef.media.url}
+                      afterUrl={activeJob.outputMedia.url}
+                      beforeLabel={
+                        activeBeforeRef.roleKey === "source"
+                          ? "原图"
+                          : `${activeBeforeRef.roleLabel}参考`
+                      }
+                      afterLabel={
+                        activeBeforeRef.roleKey === "source"
+                          ? "改后"
+                          : "After · 生成成图"
+                      }
+                    />
+                  ) : (
+                    <>
+                      <LoadingImage
+                        key={activeJob.outputMedia.url}
+                        src={activeJob.outputMedia.url}
+                        alt="生成结果"
+                      />
+                      <a
+                        href={activeJob.outputMedia.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="absolute bottom-2 right-2 inline-flex size-8 items-center justify-center border border-line bg-g0 text-fg hover:border-accent hover:text-accent"
+                        title="在新标签页查看原图"
+                      >
+                        <Maximize2 className="size-3.5" />
+                      </a>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-col items-center gap-3 px-6 py-12 text-center">
+                  <div className="flex size-14 items-center justify-center border border-line bg-g1 text-accent">
+                    <Layers className="size-6" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-semibold text-fg">
+                      {jobs.length > 0 ? "全新画布 · 准备就绪" : "准备就绪 · 等待首次生成"}
+                    </h3>
+                    <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-muted">
+                      在右侧输入提示词或从左侧添加参考槽，点击「生成 ▸」开始创作。
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Canvas Bottom Action Bar */}
+          {activeJob?.outputMedia && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-g0 px-6 py-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="accent"
+                  onClick={() => handleContinueEdit(activeJob)}
+                >
+                  <Wand2 className="size-3.5" />
+                  继续 AI 改图
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => handleSaveToLibrary(activeJob)}
+                >
+                  <BookmarkPlus className="size-3.5" />
+                  收录至参考库
+                </Button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {activeJob.prompt && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={async () => {
+                      const ok = await copyText(activeJob.prompt);
+                      if (ok) {
+                        setCopiedPrompt(true);
+                        toast.success("已复制提示词");
+                        setTimeout(() => setCopiedPrompt(false), 1500);
+                      }
+                    }}
+                  >
+                    {copiedPrompt ? (
+                      <Check className="size-3.5 text-accent" />
+                    ) : (
+                      <Copy className="size-3.5" />
+                    )}
+                    复制提示词
+                  </Button>
+                )}
+                <Button asChild size="sm" variant="ghost">
+                  <a
+                    href={activeJob.outputMedia.url}
+                    download={`refbox-${activeJob.id.slice(0, 8)}.png`}
+                  >
+                    <Download className="size-3.5" />
+                    下载
+                  </a>
+                </Button>
+                <Button asChild size="sm" variant="ghost">
+                  <a
+                    href={activeJob.outputMedia.url}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <ExternalLink className="size-3.5" />
+                    原图
+                  </a>
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* Generation History Strip */}
+          <div className="mt-auto border-t border-line bg-g0 p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <History className="size-3.5 text-accent" />
+                <span className="swiss-mono text-fg">生图历史回溯 ({jobs.length})</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <Link href="/workbench/history" className="swiss-mono hover:text-accent">
+                  全部历史 →
+                </Link>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => void loadJobs()}
+                >
+                  <RotateCcw className="size-3" />
+                  刷新
+                </Button>
+              </div>
+            </div>
+
+            {jobs.length === 0 ? (
+              <p className="py-4 text-center font-mono text-[11px] text-subtle">
+                暂无历史生成记录
+              </p>
+            ) : (
+              <div className="no-scrollbar flex gap-0 overflow-x-auto border border-line">
+                {jobs.map((job, idx) => {
+                  const selected = activeJob?.id === job.id;
+                  return (
+                    <div
+                      key={job.id}
+                      className={cn(
+                        "group relative flex w-32 shrink-0 flex-col border-r border-line last:border-r-0",
+                        selected ? "bg-g2 shadow-[inset_0_0_0_1px_var(--accent)]" : SLOT_BG[idx % 5]
+                      )}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveJob(job);
+                          const sourceIdx = job.references.findIndex(
+                            (r) => r.roleKey === "source"
+                          );
+                          if (job.mode === "EDIT" && sourceIdx >= 0) {
+                            setViewMode("compare");
+                            setCompareIdx(sourceIdx);
+                          } else {
+                            setViewMode("single");
+                            setCompareIdx(0);
+                          }
+                        }}
+                        className="relative aspect-[3/4] w-full overflow-hidden bg-g0 text-left"
+                      >
+                        {job.outputMedia ? (
+                          <LoadingImage
+                            src={job.outputMedia.thumbUrl}
+                            alt={job.prompt || "生成记录"}
+                            loading="lazy"
+                            imageClassName="object-cover"
+                            compact retry={false}
+                          />
+                        ) : (
+                          <div className="flex size-full flex-col items-center justify-center gap-1 p-2 text-center font-mono text-[11px] text-danger">
+                            <AlertCircle className="size-4" />
+                            <span>
+                              {job.status === "FAILED" ? "FAILED" : job.status}
+                            </span>
+                          </div>
+                        )}
+                        <span className="absolute top-0 left-0 border-r border-b border-line bg-g0 px-1.5 py-0.5 font-mono text-[10px] text-fg">
+                          {MODE_LABELS[job.mode]}
+                        </span>
+                      </button>
+
+                      <div className="flex items-center justify-between gap-1 border-t border-line px-2 py-1.5">
+                        <span className="truncate font-mono text-[10px] text-muted">
+                          {formatRelative(job.createdAt)}
+                        </span>
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            title="恢复本次参数到控制台"
+                            onClick={() => handleReloadJobParams(job)}
+                            className="p-0.5 text-muted hover:text-fg"
+                          >
+                            <RotateCcw className="size-3" />
+                          </button>
+                          <button
+                            type="button"
+                            title="删除记录"
+                            onClick={() => void handleDeleteJob(job.id)}
+                            className="p-0.5 text-muted hover:text-danger"
+                          >
+                            <Trash2 className="size-3" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Column 3: Prompt + Parameters + Status */}
+        <div className="relative flex flex-col bg-g0">
+          <ResizeHandle
+            axis="x"
+            edge="left"
+            decorated
+            onDelta={(delta) => rightWidth.adjustBy(-delta)}
+            onReset={rightWidth.reset}
+            className="hidden xl:block"
+          />
+          <div className="flex h-11 items-center justify-between border-b border-line bg-g0 px-5">
+            <span className="swiss-mono">Prompt / 提示词</span>
+            <div className="flex items-center gap-1">
+              {attachedImageFragments.length > 0 && (
+                <button
+                  type="button"
+                  disabled={Boolean(assistBusy) || generating}
+                  onClick={() => void handleAssist("caption")}
+                  className="px-1.5 py-0.5 font-mono text-[11px] text-accent hover:bg-g2 disabled:opacity-40"
+                >
+                  反推
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={Boolean(assistBusy) || generating}
+                onClick={() => void handleAssist("enhance")}
+                className="px-1.5 py-0.5 font-mono text-[11px] text-muted hover:bg-g2 hover:text-fg disabled:opacity-40"
+              >
+                润色
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(assistBusy) || generating}
+                onClick={() => void handleAssist("translate")}
+                className="px-1.5 py-0.5 font-mono text-[11px] text-muted hover:bg-g2 hover:text-fg disabled:opacity-40"
+              >
+                EN | 中
+              </button>
+            </div>
+          </div>
+
+          <div
+            ref={promptBoxRef}
+            className="relative flex flex-col gap-3 p-4"
+            style={
+              promptHeight.size ? { minHeight: `${promptHeight.size}px` } : undefined
+            }
+          >
+            <ResizeHandle
+              axis="y"
+              edge="bottom"
+              onDelta={(d) =>
+                promptHeight.adjustBy(
+                  d,
+                  promptBoxRef.current?.getBoundingClientRect().height ?? 200
+                )
+              }
+              onReset={promptHeight.reset}
+              className="hidden xl:block"
+            />
+            <Textarea
+              rows={5}
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              placeholder={
+                hasSourceFragment
+                  ? "填写整体补充与画面要求（基准原图片段可在左侧细化）…"
+                  : activeFragmentPromptCount > 0
+                    ? "可选：补充整体构图、画风、氛围等全局描述…"
+                    : "必填：输入画面描述（支持中英文），或点击左侧添加片段…"
+              }
+              className="min-h-28 flex-1 font-mono text-[12.5px]"
+              required={activeFragmentPromptCount === 0}
+            />
+
+            <StreamingAssistPanel
+              state={assistState}
+              mode="single"
+              primaryLang={assistPrimaryLang}
+              onChangePrimaryLang={setAssistPrimaryLang}
+              onChangeDraft={(patch) =>
+                setAssistState((prev) =>
+                  prev.draft
+                    ? { ...prev, draft: { ...prev.draft, ...patch } }
+                    : prev
+                )
+              }
+              onCancel={() => assistAbortRef.current?.abort()}
+              onRegenerate={() => void handleAssist(lastAssistActionRef.current)}
+              onDiscard={() => setAssistState(INITIAL_STREAMING_ASSIST_STATE)}
+              onAdopt={adoptWorkbenchAssist}
+            />
+
+            <button
+              type="button"
+              onClick={() => setShowNegative((v) => !v)}
+              className="flex items-center justify-between text-left font-mono text-[11px] uppercase text-muted hover:text-fg"
+            >
+              <span className="flex items-center gap-1.5">
+                <SlidersHorizontal className="size-3" />
+                Negative Prompt
+              </span>
+              {showNegative ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+            </button>
+            {showNegative && (
+              <Textarea
+                rows={2}
+                value={negativePrompt}
+                onChange={(e) => setNegativePrompt(e.target.value)}
+                placeholder="lowres, bad anatomy, extra fingers, watermark..."
+                className="min-h-14 font-mono text-[12px]"
+              />
+            )}
+          </div>
+
+          {/* PARAMETERS */}
+          <div className="flex h-11 items-center justify-between border-y border-line bg-g2 px-5">
+            <span className="swiss-mono">Parameters</span>
+            <Link
+              href={isAdmin ? "/admin?tab=ai" : "/profile"}
+              className="inline-flex items-center gap-1 font-mono text-[11px] text-muted hover:text-accent"
+            >
+              <Settings2 className="size-3" />
+              模型管理
+            </Link>
+          </div>
+
+          <div className="flex flex-col">
+            <div className="flex min-h-[44px] items-center justify-between gap-3 border-b border-line bg-g1 px-5 py-2">
+              <span className="text-xs text-muted">渠道</span>
               <Select
                 value={providerId}
                 onValueChange={setProviderId}
                 disabled={providers.length === 0}
               >
-                <SelectTrigger className="h-9 text-xs">
-                  <SelectValue placeholder="暂无可用渠道" />
+                <SelectTrigger className="h-8 w-48 border-line bg-g0 font-mono text-xs">
+                  <SelectValue placeholder="暂无渠道" />
                 </SelectTrigger>
                 <SelectContent>
                   {providers.map((p) => (
@@ -771,13 +1734,16 @@ export function WorkbenchView() {
                   ))}
                 </SelectContent>
               </Select>
+            </div>
 
+            <div className="flex min-h-[44px] items-center justify-between gap-3 border-b border-line bg-g2 px-5 py-2">
+              <span className="text-xs text-muted">模型</span>
               <Select
                 value={modelId}
                 onValueChange={setModelId}
                 disabled={!selectedProvider}
               >
-                <SelectTrigger className="h-9 font-mono text-xs">
+                <SelectTrigger className="h-8 w-48 border-line bg-g0 font-mono text-xs">
                   <SelectValue placeholder="选择模型" />
                 </SelectTrigger>
                 <SelectContent>
@@ -789,434 +1755,20 @@ export function WorkbenchView() {
                 </SelectContent>
               </Select>
             </div>
-          </Card>
 
-          {/* 2. Modular Prompt Fragments & Optional Reference Images */}
-          <Card className="flex flex-col gap-3 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-ivory">
-                  提示词片段与参考（{fragments.length}/{MAX_FRAGMENTS}）
-                </span>
-                <Badge variant="amber" size="sm">
-                  {modeBadgeLabel}
-                </Badge>
-              </div>
-              {fragments.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFragments([]);
-                    setExpandedUid(null);
-                  }}
-                  className="rounded px-1.5 py-0.5 text-[11px] text-muted transition-colors hover:text-red-300"
-                >
-                  清空全部
-                </button>
-              )}
-            </div>
-
-            {/* Preset quick-add tag pills */}
-            <div className="flex flex-wrap gap-1.5">
-              {REFERENCE_ROLE_PRESETS.map((preset) => (
-                <button
-                  key={preset.key}
-                  type="button"
-                  disabled={fragments.length >= MAX_FRAGMENTS}
-                  onClick={() => addFragment(preset.key, preset.label)}
-                  className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] bg-white/[0.03] px-2.5 py-1 text-[11.5px] font-medium text-ivory/90 transition-all hover:border-amber/45 hover:bg-amber/10 hover:text-amber active:scale-95 disabled:opacity-40"
-                >
-                  <Plus className="size-3" />
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Custom role tag input */}
-            <div className="flex items-center gap-2">
-              <div className="relative flex-1">
-                <Tag className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted" />
-                <Input
-                  value={customRoleInput}
-                  onChange={(e) => setCustomRoleInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      handleAddCustomRole();
-                    }
-                  }}
-                  placeholder="自定义标签，如：配饰、道具、双人-人物B…"
-                  maxLength={20}
-                  className="h-8 pl-8 text-xs"
-                />
-              </div>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                className="h-8 px-3 text-xs"
-                disabled={fragments.length >= MAX_FRAGMENTS}
-                onClick={handleAddCustomRole}
-              >
-                <Plus className="size-3.5" />
-                添加片段
-              </Button>
-            </div>
-
-            {/* Fragment Cards (Click to expand & edit details / optional image) */}
-            {fragments.length === 0 ? (
-              <p className="rounded-xl border border-dashed border-white/[0.08] bg-white/[0.015] px-3 py-3 text-center text-[11.5px] text-muted">
-                点击上方标签（或输入自定义标签）即可先添加片段，再点开列表项细化提示词或可选上传参考图。
-              </p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {fragments.map((frag) => {
-                  const preset = getReferenceRolePreset(frag.roleKey);
-                  const isExpanded = expandedUid === frag.uid;
-                  const isEditingThis = editingRoleUid === frag.uid;
-                  const summaryText =
-                    frag.detail.trim() ||
-                    (frag.media
-                      ? frag.mediaLabel || "已挂载参考图（点击可补充描述）"
-                      : "点击展开填写该维度提示词或添加参考图…");
-
-                  return (
-                    <div
-                      key={frag.uid}
-                      className={cn(
-                        "rounded-xl border bg-surface-2/80 transition-colors",
-                        isExpanded
-                          ? "border-amber/40 bg-surface-2"
-                          : "border-white/[0.1] hover:border-white/[0.18]"
-                      )}
-                    >
-                      {/* Collapsed / Header Row */}
-                      <div
-                        role="button"
-                        tabIndex={0}
-                        onClick={() =>
-                          setExpandedUid((prev) =>
-                            prev === frag.uid ? null : frag.uid
-                          )
-                        }
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            setExpandedUid((prev) =>
-                              prev === frag.uid ? null : frag.uid
-                            );
-                          }
-                        }}
-                        className="flex cursor-pointer items-center gap-2.5 px-3 py-2"
-                      >
-                        {frag.media ? (
-                          <LoadingImage
-                            src={frag.media.thumbUrl}
-                            alt={frag.mediaLabel || frag.roleLabel}
-                            className="size-8 shrink-0 rounded-md border border-white/10"
-                            imageClassName="object-cover" compact retry={false}
-                          />
-                        ) : (
-                          <span className="inline-flex h-8 shrink-0 items-center justify-center rounded-md border border-dashed border-white/15 bg-white/[0.02] px-1.5 text-[10px] text-muted">
-                            无图
-                          </span>
-                        )}
-
-                        <span
-                          className={cn(
-                            "inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[10.5px] font-medium",
-                            preset?.badgeClass ??
-                              "border-white/15 bg-white/[0.06] text-ivory"
-                          )}
-                        >
-                          {frag.roleLabel}
-                        </span>
-
-                        <span
-                          className={cn(
-                            "min-w-0 flex-1 truncate text-xs",
-                            frag.detail.trim() || frag.media
-                              ? "text-ivory/85"
-                              : "text-muted"
-                          )}
-                        >
-                          {summaryText}
-                        </span>
-
-                        <div className="flex shrink-0 items-center gap-1">
-                          {isExpanded ? (
-                            <ChevronUp className="size-3.5 text-muted" />
-                          ) : (
-                            <ChevronDown className="size-3.5 text-muted" />
-                          )}
-                          <button
-                            type="button"
-                            title="移除片段"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setFragments((prev) =>
-                                prev.filter((item) => item.uid !== frag.uid)
-                              );
-                              setExpandedUid((prev) =>
-                                prev === frag.uid ? null : prev
-                              );
-                            }}
-                            className="rounded p-1 text-muted transition-colors hover:bg-red-500/15 hover:text-red-300"
-                          >
-                            <X className="size-3.5" />
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Expanded Editor Body */}
-                      {isExpanded && (
-                        <div className="flex flex-col gap-2.5 border-t border-white/[0.06] px-3 py-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            {isEditingThis ? (
-                              <input
-                                autoFocus
-                                value={editingRoleText}
-                                onChange={(e) =>
-                                  setEditingRoleText(e.target.value)
-                                }
-                                onBlur={() => {
-                                  const clean = editingRoleText.trim();
-                                  if (clean) {
-                                    setFragments((prev) =>
-                                      prev.map((item) =>
-                                        item.uid === frag.uid
-                                          ? { ...item, roleLabel: clean }
-                                          : item
-                                      )
-                                    );
-                                  }
-                                  setEditingRoleUid(null);
-                                }}
-                                onKeyDown={(e) => {
-                                  if (e.key === "Enter") {
-                                    (e.target as HTMLInputElement).blur();
-                                  } else if (e.key === "Escape") {
-                                    setEditingRoleUid(null);
-                                  }
-                                }}
-                                className="w-36 rounded border border-amber/50 bg-black/40 px-2 py-0.5 text-[11px] text-ivory outline-none"
-                              />
-                            ) : (
-                              <button
-                                type="button"
-                                title="点击修改标签名称"
-                                onClick={() => {
-                                  setEditingRoleUid(frag.uid);
-                                  setEditingRoleText(frag.roleLabel);
-                                }}
-                                className="text-[11px] text-muted underline-offset-4 hover:text-amber hover:underline"
-                              >
-                                标签：{frag.roleLabel}（点击改名）
-                              </button>
-                            )}
-
-                            {frag.media ? (
-                              <div className="flex items-center gap-2">
-                                <LoadingImage
-                                  src={frag.media.thumbUrl}
-                                  alt={frag.mediaLabel || frag.roleLabel}
-                                  className="size-12 shrink-0 rounded-lg border border-white/10"
-                                  imageClassName="object-cover" compact retry={false}
-                                />
-                                <div className="flex flex-col gap-0.5">
-                                  <span className="max-w-32 truncate text-[11px] text-ivory/85">
-                                    {frag.mediaLabel || "参考图"}
-                                  </span>
-                                  <div className="flex items-center gap-2">
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        openFragmentImagePicker(frag)
-                                      }
-                                      className="inline-flex items-center gap-0.5 text-[10.5px] text-muted hover:text-amber"
-                                    >
-                                      <RefreshCw className="size-2.5" />
-                                      换图
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setFragments((prev) =>
-                                          prev.map((item) =>
-                                            item.uid === frag.uid
-                                              ? {
-                                                  ...item,
-                                                  media: null,
-                                                  mediaLabel: undefined,
-                                                  promptId: null,
-                                                }
-                                              : item
-                                          )
-                                        )
-                                      }
-                                      className="inline-flex items-center gap-0.5 text-[10.5px] text-muted hover:text-red-300"
-                                    >
-                                      <X className="size-2.5" />
-                                      移除图
-                                    </button>
-                                  </div>
-                                </div>
-                              </div>
-                            ) : (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                className="h-7 px-2.5 text-[11px]"
-                                onClick={() => openFragmentImagePicker(frag)}
-                              >
-                                <ImageIcon className="size-3" />
-                                选图 / 上传参考图（可选）
-                              </Button>
-                            )}
-                          </div>
-
-                          <Textarea
-                            rows={3}
-                            value={frag.detail}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setFragments((prev) =>
-                                prev.map((item) =>
-                                  item.uid === frag.uid
-                                    ? { ...item, detail: val }
-                                    : item
-                                )
-                              );
-                            }}
-                            placeholder={
-                              preset?.placeholderZh ??
-                              "填写该维度的具体提示词片段（纯文字或配合参考图均可）…"
-                            }
-                            className="min-h-18 font-mono text-[12px]"
-                          />
-
-                          {frag.roleKey === "source" && (
-                            <div className="flex flex-wrap gap-1">
-                              {EDIT_QUICK_CHIPS.map((chip) => (
-                                <button
-                                  key={chip}
-                                  type="button"
-                                  onClick={() =>
-                                    setFragments((prev) =>
-                                      prev.map((item) =>
-                                        item.uid === frag.uid
-                                          ? {
-                                              ...item,
-                                              detail: item.detail.trim()
-                                                ? `${item.detail.trim()}；${chip}`
-                                                : chip,
-                                            }
-                                          : item
-                                      )
-                                    )
-                                  }
-                                  className="rounded-full border border-white/[0.08] bg-white/[0.025] px-2 py-0.5 text-[10.5px] text-muted transition-colors hover:border-amber/40 hover:text-ivory"
-                                >
-                                  + {chip}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </Card>
-
-          {/* 3. Overall Scene Prompt & Generation Controls */}
-          <Card className="flex flex-col gap-3.5 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-semibold text-ivory">
-                  画面提示词
-                </span>
-                {activeFragmentPromptCount === 0 && (
-                  <span className="text-xs font-semibold text-red-400">*</span>
-                )}
-                <Badge variant="muted" size="sm" className="text-[10px]">
-                  {activeFragmentPromptCount > 0 ? "整体补充 · 可选" : "必选"}
-                </Badge>
-              </div>
-              <div className="flex flex-wrap items-center gap-1">
-                {attachedImageFragments.length > 0 && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="h-7 px-2 text-[11px] text-amber"
-                    loading={assistBusy === "caption"}
-                    disabled={Boolean(assistBusy) || generating}
-                    onClick={() => void handleAssist("caption")}
-                  >
-                    <Sparkles className="size-3" />
-                    反推参考图
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 px-2 text-[11px]"
-                  loading={assistBusy === "enhance"}
-                  disabled={Boolean(assistBusy) || generating}
-                  onClick={() => void handleAssist("enhance")}
-                >
-                  <Wand2 className="size-3" />
-                  AI 润色
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 px-2 text-[11px]"
-                  loading={assistBusy === "translate"}
-                  disabled={Boolean(assistBusy) || generating}
-                  onClick={() => void handleAssist("translate")}
-                >
-                  <Languages className="size-3" />
-                  互译
-                </Button>
-              </div>
-            </div>
-
-            <Textarea
-              rows={5}
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              placeholder={
-                hasSourceFragment
-                  ? "填写整体补充与画面要求（基准原图片段的具体修改要求可在上方片段中填写）…"
-                  : activeFragmentPromptCount > 0
-                    ? "可选：补充整体构图、画风、氛围等全局描述；上方已填写的片段会自动合并…"
-                    : "必填：输入画面描述（支持中英文），或点击上方标签按片段组合提示词…"
-              }
-              className="font-mono text-[13px]"
-              required={activeFragmentPromptCount === 0}
-            />
-
-            {/* Aspect Ratio Pills */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs text-muted">画面比例</span>
-              <div className="flex flex-wrap gap-1.5">
+            <div className="flex min-h-[44px] items-center justify-between gap-2 border-b border-line bg-g3 px-5 py-2">
+              <span className="text-xs text-muted">比例</span>
+              <div className="flex flex-wrap justify-end gap-1">
                 {ASPECT_OPTIONS.map((r) => (
                   <button
                     key={r}
                     type="button"
                     onClick={() => setAspectRatio(r)}
                     className={cn(
-                      "rounded-lg border px-2.5 py-1 font-mono text-xs transition-colors",
+                      "border px-2 py-0.5 font-mono text-[11px] transition-colors",
                       aspectRatio === r
-                        ? "border-amber/50 bg-amber/15 text-amber"
-                        : "border-white/[0.08] bg-white/[0.03] text-muted hover:text-ivory"
+                        ? "border-accent bg-accent font-semibold text-black"
+                        : "border-line bg-g0 text-muted hover:text-fg"
                     )}
                   >
                     {r}
@@ -1225,43 +1777,46 @@ export function WorkbenchView() {
               </div>
             </div>
 
-            {/* Collapsible Negative Prompt */}
-            <div>
-              <button
-                type="button"
-                onClick={() => setShowNegative((v) => !v)}
-                className="flex items-center gap-1.5 text-xs text-muted transition-colors hover:text-ivory"
-              >
-                <SlidersHorizontal className="size-3.5" />
-                负面提示词 Negative Prompt
-                {showNegative ? (
-                  <ChevronUp className="size-3.5" />
-                ) : (
-                  <ChevronDown className="size-3.5" />
-                )}
-              </button>
-              {showNegative && (
-                <Textarea
-                  rows={2}
-                  value={negativePrompt}
-                  onChange={(e) => setNegativePrompt(e.target.value)}
-                  placeholder="lowres, bad anatomy, extra fingers, deformed hands, watermark..."
-                  className="mt-2 min-h-14 font-mono text-[12px]"
-                />
-              )}
+            <div className="flex min-h-[44px] items-center justify-between gap-3 border-b border-line bg-g4 px-5 py-2">
+              <span className="text-xs text-muted">模式</span>
+              <span className="font-mono text-xs text-fg">{modeBadgeLabel}</span>
             </div>
+          </div>
 
-            {activeFragmentPromptCount > 0 && (
-              <p className="text-[11px] text-amber/85">
-                生图时将自动合并 {activeFragmentPromptCount} 个片段提示词与当前补充描述
-              </p>
-            )}
+          {/* STATUS */}
+          <div className="mt-5 flex h-11 items-center justify-between border-y border-line bg-g2 px-5">
+            <span className="swiss-mono">Status</span>
+            <span className="font-mono text-[11px] tabular-nums text-accent">
+              {generating ? `${progressPercent}%` : activeJob?.status ?? "READY"}
+            </span>
+          </div>
 
+          <div className="px-5 pt-4">
+            <div className="h-1 w-full overflow-hidden bg-line">
+              <div
+                className="h-full w-full origin-left bg-accent transition-transform duration-300 ease-[var(--ease-out-expo)]"
+                style={{
+                  transform: `scaleX(${Math.max(0, Math.min(100, progressPercent)) / 100})`,
+                }}
+              />
+            </div>
+            <p className="mt-3 font-mono text-[11px] uppercase text-muted">
+              {generating
+                ? `生成中 · 已耗时 ${elapsedSec}S`
+                : activeFragmentPromptCount > 0
+                  ? `已就绪 · 将自动合并 ${activeFragmentPromptCount} 个片段`
+                  : finalPrompt.trim()
+                    ? "已就绪 · 点击生成"
+                    : "请输入画面描述或添加参考片段"}
+            </p>
+          </div>
+
+          <div className="mt-auto p-5">
             <Button
               type="button"
-              variant="accent"
+              variant="primary"
               size="lg"
-              className="mt-1 w-full font-semibold"
+              className="w-full"
               loading={generating}
               disabled={providers.length === 0 || !finalPrompt.trim()}
               onClick={() => void handleGenerate()}
@@ -1269,354 +1824,7 @@ export function WorkbenchView() {
               {!generating && <Sparkles />}
               {generateButtonLabel}
             </Button>
-            {providers.length > 0 && !finalPrompt.trim() && (
-              <p className="text-center text-[11px] text-muted">
-                请至少在一个提示词片段或「画面提示词」中填写描述后再生成。
-              </p>
-            )}
-          </Card>
-        </div>
-
-        {/* Right Preview Canvas + History Strip */}
-        <div className="flex min-w-0 flex-col gap-5">
-          <Card className="flex min-h-[520px] flex-col overflow-hidden">
-            {/* Canvas Top Toolbar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-4 py-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-semibold text-ivory">
-                  生成画布
-                </span>
-                {activeJob && (
-                  <>
-                    <Badge variant="amber" size="sm">
-                      {MODE_LABELS[activeJob.mode]}
-                    </Badge>
-                    <Badge variant="muted" size="sm" className="font-mono">
-                      {activeJob.modelId}
-                    </Badge>
-                    {activeJob.durationMs != null && (
-                      <span className="inline-flex items-center gap-1 text-[11px] text-muted tabular-nums">
-                        <Clock className="size-3" />
-                        {(activeJob.durationMs / 1000).toFixed(1)}s
-                      </span>
-                    )}
-                  </>
-                )}
-              </div>
-
-              {activeJob && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {activeJob.outputMedia && activeJobRefs.length > 0 && (
-                    <>
-                      {viewMode === "compare" && activeJobRefs.length > 1 && (
-                        <div className="no-scrollbar mr-1 flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-white/[0.08] bg-white/[0.03] p-0.5">
-                          {activeJobRefs.map((ref, idx) => (
-                            <button
-                              key={`${ref.roleKey}-${idx}`}
-                              type="button"
-                              onClick={() => setCompareIdx(idx)}
-                              className={cn(
-                                "shrink-0 rounded-md px-2 py-1 text-[11px] transition-colors",
-                                compareIdx === idx
-                                  ? "bg-amber/20 text-amber"
-                                  : "text-muted hover:text-ivory"
-                              )}
-                            >
-                              {ref.roleLabel}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-
-                      <div className="flex items-center rounded-lg border border-white/[0.08] bg-white/[0.03] p-0.5">
-                        <button
-                          type="button"
-                          onClick={() => setViewMode("single")}
-                          className={cn(
-                            "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs transition-colors",
-                            viewMode === "single"
-                              ? "bg-white/[0.1] text-ivory"
-                              : "text-muted hover:text-ivory"
-                          )}
-                        >
-                          <ImageIcon className="size-3.5" />
-                          单图
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setViewMode("compare")}
-                          className={cn(
-                            "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs transition-colors",
-                            viewMode === "compare"
-                              ? "bg-amber/20 text-amber"
-                              : "text-muted hover:text-ivory"
-                          )}
-                        >
-                          <Columns2 className="size-3.5" />
-                          对比滑块
-                        </button>
-                      </div>
-                    </>
-                  )}
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="h-7 px-2 text-xs text-muted hover:text-ivory"
-                    disabled={generating}
-                    onClick={handleNewSession}
-                    title="清空当前提示词与参考图，隐藏当前结果"
-                  >
-                    <Plus className="size-3.5" />
-                    新建
-                  </Button>
-                </div>
-              )}
-            </div>
-
-            {/* Canvas Viewport */}
-            <div className="relative flex flex-1 items-center justify-center bg-[#060608] p-4 sm:p-6">
-              {generating ? (
-                <div className="flex flex-col items-center gap-3 text-center">
-                  <div className="flex size-14 items-center justify-center rounded-2xl border border-amber/30 bg-amber/10 text-amber">
-                    <Loader2 className="size-6 animate-spin" />
-                  </div>
-                  <div>
-                    <p className="text-sm font-medium text-ivory">
-                      正在调用 {modelId || "AI 模型"} 生成图像…
-                    </p>
-                    <p className="mt-1 text-xs text-muted tabular-nums">
-                      已耗时 {elapsedSec} 秒，请稍候
-                    </p>
-                  </div>
-                </div>
-              ) : activeJob?.status === "FAILED" ? (
-                <div className="flex max-w-md flex-col items-center gap-3 rounded-2xl border border-red-400/20 bg-red-400/[0.05] p-6 text-center">
-                  <AlertCircle className="size-7 text-red-300" />
-                  <div className="text-sm font-medium text-red-200">
-                    本次生成失败
-                  </div>
-                  <p className="text-xs leading-relaxed text-red-200/80">
-                    {activeJob.errorMessage || "上游接口返回异常"}
-                  </p>
-                </div>
-              ) : activeJob?.outputMedia ? (
-                <div className="relative flex h-[min(62dvh,560px)] w-full items-center justify-center">
-                  {viewMode === "compare" && activeBeforeRef ? (
-                    <BeforeAfterSlider
-                      beforeUrl={activeBeforeRef.media.url}
-                      afterUrl={activeJob.outputMedia.url}
-                      beforeLabel={`${activeBeforeRef.roleLabel}参考`}
-                      afterLabel="After · 生成成图"
-                    />
-                  ) : (
-                    <>
-                      <LoadingImage
-                        key={activeJob.outputMedia.url}
-                        src={activeJob.outputMedia.url}
-                        alt="生成结果"
-                        className="rounded-xl"
-                      />
-                      <a
-                        href={activeJob.outputMedia.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="absolute bottom-3 right-3 inline-flex size-8 items-center justify-center rounded-full border border-white/10 bg-black/65 text-ivory/80 backdrop-blur transition-colors hover:bg-black/85 hover:text-white"
-                        title="在新标签页查看原图"
-                      >
-                        <Maximize2 className="size-3.5" />
-                      </a>
-                    </>
-                  )}
-                </div>
-              ) : (
-                <div className="flex flex-col items-center gap-3 px-6 py-12 text-center">
-                  <div className="flex size-14 items-center justify-center rounded-2xl border border-white/[0.08] bg-white/[0.03] text-amber/80">
-                    <Layers className="size-6" />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-medium text-ivory">
-                      {jobs.length > 0 ? "全新画布 · 准备就绪" : "准备就绪 · 等待首次生成"}
-                    </h3>
-                    <p className="mt-1 max-w-sm text-xs leading-relaxed text-muted">
-                      输入画面提示词或点击左侧标签添加「人物 / 姿势 / 服装 / 表情 / 场景 / 光影 / 自定义」提示词片段，点开即可细化描述或按需挂载参考图。
-                    </p>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Canvas Bottom Action Bar */}
-            {activeJob?.outputMedia && (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] bg-surface/80 px-4 py-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="accent"
-                    onClick={() => handleContinueEdit(activeJob)}
-                  >
-                    <Wand2 className="size-3.5" />
-                    继续 AI 改图
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="primary"
-                    onClick={() => handleSaveToLibrary(activeJob)}
-                  >
-                    <BookmarkPlus className="size-3.5" />
-                    收录至参考库
-                  </Button>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {activeJob.prompt && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      onClick={async () => {
-                        const ok = await copyText(activeJob.prompt);
-                        if (ok) {
-                          setCopiedPrompt(true);
-                          toast.success("已复制提示词");
-                          setTimeout(() => setCopiedPrompt(false), 1500);
-                        }
-                      }}
-                    >
-                      {copiedPrompt ? (
-                        <Check className="size-3.5 text-emerald-300" />
-                      ) : (
-                        <Copy className="size-3.5" />
-                      )}
-                      复制提示词
-                    </Button>
-                  )}
-                  <Button asChild size="sm" variant="ghost">
-                    <a
-                      href={activeJob.outputMedia.url}
-                      download={`refbox-${activeJob.id.slice(0, 8)}.png`}
-                    >
-                      <Download className="size-3.5" />
-                      下载
-                    </a>
-                  </Button>
-                  <Button asChild size="sm" variant="ghost">
-                    <a
-                      href={activeJob.outputMedia.url}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      <ExternalLink className="size-3.5" />
-                      原图
-                    </a>
-                  </Button>
-                </div>
-              </div>
-            )}
-          </Card>
-
-          {/* Generation History Strip */}
-          <Card className="p-4">
-            <div className="mb-3 flex items-center justify-between">
-              <div className="flex items-center gap-2 text-sm font-semibold text-ivory">
-                <History className="size-4 text-amber" />
-                生图历史回溯
-                <span className="text-xs font-normal text-muted tabular-nums">
-                  ({jobs.length})
-                </span>
-              </div>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-7 text-xs"
-                onClick={() => void loadJobs()}
-              >
-                <RotateCcw className="size-3" />
-                刷新
-              </Button>
-            </div>
-
-            {jobs.length === 0 ? (
-              <p className="py-6 text-center text-xs text-muted">
-                暂无历史生成记录，完成首次生成后可在此随时对比回溯或复用参数。
-              </p>
-            ) : (
-              <div className="no-scrollbar flex gap-3 overflow-x-auto pb-1">
-                {jobs.map((job) => {
-                  const selected = activeJob?.id === job.id;
-                  return (
-                    <div
-                      key={job.id}
-                      className={cn(
-                        "group relative flex w-36 shrink-0 flex-col overflow-hidden rounded-xl border bg-surface-2 transition-all",
-                        selected
-                          ? "border-amber/60 ring-1 ring-amber/30"
-                          : "border-white/[0.08] hover:border-white/[0.18]"
-                      )}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setActiveJob(job)}
-                        className="relative aspect-[3/4] w-full overflow-hidden bg-black/40 text-left"
-                      >
-                        {job.outputMedia ? (
-                          <LoadingImage
-                            src={job.outputMedia.thumbUrl}
-                            alt={job.prompt || "生成记录"}
-                            loading="lazy"
-                            imageClassName="object-cover"
-                            compact retry={false}
-                          />
-                        ) : (
-                          <div className="flex size-full flex-col items-center justify-center gap-1 p-2 text-center text-[11px] text-red-300">
-                            <AlertCircle className="size-4" />
-                            <span>
-                              {job.status === "FAILED" ? "生成失败" : job.status}
-                            </span>
-                          </div>
-                        )}
-                        <div className="absolute left-1.5 top-1.5">
-                          <Badge
-                            variant="muted"
-                            size="sm"
-                            className="bg-black/65 text-[10px] backdrop-blur"
-                          >
-                            {MODE_LABELS[job.mode]}
-                          </Badge>
-                        </div>
-                      </button>
-
-                      <div className="flex items-center justify-between gap-1 border-t border-white/[0.06] px-2 py-1.5">
-                        <span className="truncate text-[10.5px] text-muted">
-                          {formatRelative(job.createdAt)}
-                        </span>
-                        <div className="flex items-center gap-0.5">
-                          <button
-                            type="button"
-                            title="恢复本次参数到控制台"
-                            onClick={() => handleReloadJobParams(job)}
-                            className="rounded p-1 text-muted hover:bg-white/[0.08] hover:text-ivory"
-                          >
-                            <RotateCcw className="size-3" />
-                          </button>
-                          <button
-                            type="button"
-                            title="删除记录"
-                            onClick={() => void handleDeleteJob(job.id)}
-                            className="rounded p-1 text-muted hover:bg-red-500/15 hover:text-red-300"
-                          >
-                            <Trash2 className="size-3" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </Card>
+          </div>
         </div>
       </div>
 

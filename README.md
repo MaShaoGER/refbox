@@ -88,6 +88,13 @@ pnpm build
 | `REFBOX_PORT` | `3000` | 宿主机回环端口；修改后同步更新隧道和 Nginx |
 | `REFBOX_AI_ALLOWED_ORIGINS` | 空 | 追加允许的 HTTPS Origin，逗号分隔，如 `https://ai.example.net`。默认允许 OpenAI 和 Google 官方地址 |
 | `REFBOX_AI_DAILY_LIMIT` | `100` | 全站共享 AI 每日发起次数上限，使用正整数 |
+| `REFBOX_PIXABAY_API_KEY` | 空 | 管理后台 Pixabay 照片搜索使用的服务端密钥 |
+
+### Pixabay 搜索
+
+登录 [Pixabay API 文档](https://pixabay.com/api/docs/) 查看自己的 Key。在 **管理后台 → 外部素材采集 → Pixabay** 保存或更换 Key，RefBox 将加密保存并立即使用。已有的 `REFBOX_PIXABAY_API_KEY` 环境变量可作为默认值，面板保存的 Key 优先。
+
+管理员在 **外部素材采集 → Pixabay** 搜索照片、查看缩略图并跳转原页。搜索结果在服务端缓存 24 小时。
 
 ### 升级与备份
 

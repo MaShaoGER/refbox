@@ -18,14 +18,20 @@ import {
   getDefaultQuickTagsConfig,
   QUICK_TAGS_CONFIG_EVENT,
 } from "@/lib/quick-tags-client";
+import { cn } from "@/lib/utils";
 import { useAuth, FullScreenLoader } from "@/components/auth-provider";
-import { LoginRequiredGate } from "@/components/studio";
+import { useNsfw } from "@/components/nsfw-provider";
+import { filterNsfwTags, filterQuickTagsForNsfw, isNsfwTagName } from "@/lib/nsfw";
+import { useCategoryCatalog } from "@/components/category-catalog";
+import { LoginRequiredGate, SectionHero } from "@/components/studio";
 import { Button } from "@/components/ui/button";
+import { ResizeHandle, usePersistedOptionalSize, usePersistedSize } from "@/components/ui/resizable-panel";
 import {
   FilterBar,
   GALLERY_PAGE_SIZE_OPTIONS,
   type CategoryFilter,
   type GalleryFilters,
+  type SortFilter,
 } from "./filter-bar";
 import { TagMatrixPanel } from "./tag-matrix-panel";
 import {
@@ -45,9 +51,20 @@ import {
 const DEFAULT_PAGE_SIZE = 24;
 const PAGE_SIZE_STORAGE_KEY = "refbox.galleryPageSize";
 const DENSITY_STORAGE_KEY = "refbox.galleryDensity";
+const MAX_QUICK_SIDEBAR_TAGS = 8;
+
+const STEP_BG = ["bg-g1", "bg-g2", "bg-g3", "bg-g4", "bg-g5"] as const;
+
+const SORT_OPTIONS: Array<{ value: SortFilter; label: string; indicator: string }> = [
+  { value: "latest", label: "最新", indicator: "↓" },
+  { value: "popular", label: "最常用", indicator: "TOP" },
+  { value: "featured", label: "精选", indicator: "★" },
+];
 
 export function ExploreGallery() {
   const { user, site, initialized, loading: authLoading } = useAuth();
+  const { showNsfw } = useNsfw();
+  const { categories, meta } = useCategoryCatalog();
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -62,6 +79,10 @@ export function ExploreGallery() {
   const [page, setPage] = React.useState(1);
   const [pageSize, setPageSize] = React.useState<number>(DEFAULT_PAGE_SIZE);
   const [density, setDensity] = React.useState<GalleryDensity>("standard");
+  const [tagMatrixOpen, setTagMatrixOpen] = React.useState(false);
+  const sidebarWidth = usePersistedSize("refbox.exploreSidebarW", 240, 180, 380);
+  const quickTagsHeight = usePersistedOptionalSize("refbox.exploreQuickTagsH", 160, 640);
+  const quickTagsBoxRef = React.useRef<HTMLDivElement | null>(null);
   const [quickTagsConfig, setQuickTagsConfig] = React.useState<QuickTagConfigMap>(() =>
     getDefaultQuickTagsConfig()
   );
@@ -125,8 +146,16 @@ export function ExploreGallery() {
   const [loading, setLoading] = React.useState(true);
   const [detailItem, setDetailItem] = React.useState<PromptItemDTO | null>(null);
   const [reloadKey, setReloadKey] = React.useState(0);
-  const countScope = JSON.stringify([user?.id, filters.category, filters.q, filters.visibility, filters.tags, reloadKey]);
+  const countScope = JSON.stringify([user?.id, showNsfw, filters.category, filters.q, filters.visibility, filters.tags, reloadKey]);
   const matchingTagCounts = result?.scope === countScope ? data?.tagCounts ?? null : null;
+
+  React.useEffect(() => {
+    if (showNsfw) return;
+    setFilters((prev) => {
+      const nextTags = prev.tags.filter((t) => !isNsfwTagName(t));
+      return nextTags.length === prev.tags.length ? prev : { ...prev, tags: nextTags };
+    });
+  }, [showNsfw]);
 
   // Sync `?mine=1` from navbar dropdown
   React.useEffect(() => {
@@ -187,6 +216,7 @@ export function ExploreGallery() {
       for (const tag of filters.tags) params.append("selectedTag", tag);
       params.set("includeTagCounts", "1");
     }
+    if (showNsfw) params.set("includeNsfw", "1");
     params.set("sort", filters.sort);
     params.set("page", String(page));
     params.set("pageSize", String(pageSize));
@@ -205,13 +235,16 @@ export function ExploreGallery() {
     return () => {
       active = false;
     };
-  }, [authLoading, initialized, guestBlocked, filters, page, pageSize, countScope]);
+  }, [authLoading, initialized, guestBlocked, showNsfw, filters, page, pageSize, countScope]);
 
-  // Fetch visible tags scoped by category & auth state
+  // Fetch visible tags scoped by category, auth state, and NSFW setting
   React.useEffect(() => {
     if (authLoading || initialized === false || guestBlocked) return;
     let active = true;
-    const qs = filters.category !== "ALL" ? `?category=${encodeURIComponent(filters.category)}` : "";
+    const tagParams = new URLSearchParams();
+    if (filters.category !== "ALL") tagParams.set("category", filters.category);
+    if (showNsfw) tagParams.set("includeNsfw", "1");
+    const qs = tagParams.toString() ? `?${tagParams.toString()}` : "";
     api<TagsListResponse>(`/api/tags${qs}`)
       .then((res) => {
         if (active) setTags(res.items);
@@ -222,7 +255,7 @@ export function ExploreGallery() {
     return () => {
       active = false;
     };
-  }, [authLoading, initialized, guestBlocked, filters.category, user?.id, reloadKey]);
+  }, [authLoading, initialized, guestBlocked, showNsfw, filters.category, user?.id, reloadKey]);
 
   const updateFilters = React.useCallback(
     (patch: Partial<GalleryFilters>) => {
@@ -286,6 +319,134 @@ export function ExploreGallery() {
     });
   }, [data?.items, filters.tags, result?.scope, countScope]);
 
+  const primaryCategories = React.useMemo(() => {
+    const keys = categories.map(({ key }) => key);
+    const counts = data?.categoryCounts;
+    if (counts) {
+      for (const k of Object.keys(counts)) {
+        if (k !== "ALL" && !keys.includes(k) && counts[k] > 0) {
+          keys.push(k);
+        }
+      }
+    }
+    if (filters.category !== "ALL" && !keys.includes(filters.category)) {
+      keys.push(filters.category);
+    }
+    return keys.map((key) => ({ value: key, ...meta(key) }));
+  }, [categories, meta, data?.categoryCounts, filters.category]);
+
+  const visibleTags = React.useMemo(
+    () => (showNsfw ? tags : filterNsfwTags(tags)),
+    [tags, showNsfw]
+  );
+
+  const visibleQuickTagsConfig = React.useMemo(
+    () => (showNsfw ? quickTagsConfig : filterQuickTagsForNsfw(quickTagsConfig)),
+    [quickTagsConfig, showNsfw]
+  );
+
+  const sidebarTags = React.useMemo(() => {
+    const selectedSet = new Set(filters.tags.map((t) => t.toLowerCase()));
+    const quickList =
+      visibleQuickTagsConfig[filters.category] ?? visibleQuickTagsConfig.ALL ?? [];
+
+    const getCount = (t: TagDTO) =>
+      matchingTagCounts
+        ? (matchingTagCounts[t.name.toLowerCase()] ?? 0)
+        : (t.promptCount ?? 0);
+
+    const byLower = new Map<string, TagDTO>();
+    for (const t of visibleTags) {
+      const lower = t.name.toLowerCase();
+      if (!byLower.has(lower)) byLower.set(lower, t);
+    }
+
+    const picked: Array<{ tag: TagDTO; active: boolean; pinned: boolean; count: number }> = [];
+    const seen = new Set<string>();
+
+    // 1. Always keep currently selected tags visible
+    const selectedVisible: TagDTO[] = [];
+    for (const t of visibleTags) {
+      const lower = t.name.toLowerCase();
+      if (selectedSet.has(lower) && !seen.has(lower)) {
+        seen.add(lower);
+        selectedVisible.push(t);
+      }
+    }
+    for (const t of selectedVisible) {
+      picked.push({
+        tag: t,
+        active: true,
+        pinned: true,
+        count: getCount(t),
+      });
+    }
+
+    const limit = Math.max(MAX_QUICK_SIDEBAR_TAGS, selectedVisible.length);
+
+    // 2. Configured quick tags (preferring tags with count > 0)
+    const quickHits: TagDTO[] = [];
+    for (const name of quickList) {
+      const lower = name.toLowerCase();
+      if (seen.has(lower)) continue;
+      const hit = byLower.get(lower);
+      if (hit) {
+        quickHits.push(hit);
+      }
+    }
+    const nonZeroQuick = quickHits.filter((t) => getCount(t) > 0);
+    const zeroQuick = quickHits.filter((t) => getCount(t) <= 0);
+    for (const t of [...nonZeroQuick, ...zeroQuick]) {
+      if (picked.length >= limit) break;
+      const lower = t.name.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      picked.push({
+        tag: t,
+        active: false,
+        pinned: true,
+        count: getCount(t),
+      });
+    }
+
+    // 3. Fill remaining slots up to MAX_QUICK_SIDEBAR_TAGS with top visible tags
+    if (picked.length < limit) {
+      const remaining = visibleTags
+        .filter((t) => !seen.has(t.name.toLowerCase()))
+        .sort((a, b) => {
+          const diff = getCount(b) - getCount(a);
+          if (diff !== 0) return diff;
+          return a.name.localeCompare(b.name, "zh-CN");
+        });
+      for (const t of remaining) {
+        if (picked.length >= limit) break;
+        const lower = t.name.toLowerCase();
+        seen.add(lower);
+        picked.push({
+          tag: t,
+          active: false,
+          pinned: false,
+          count: getCount(t),
+        });
+      }
+    }
+
+    return picked;
+  }, [visibleTags, filters.tags, filters.category, visibleQuickTagsConfig, matchingTagCounts]);
+
+  const heroStats = React.useMemo(() => {
+    const counts = data?.categoryCounts;
+    const totalCount = counts?.ALL ?? data?.total ?? 0;
+    const topCategories = primaryCategories.slice(0, 3).map((cat) => ({
+      label: cat.zh,
+      value: (counts?.[cat.value] ?? 0).toLocaleString("en-US"),
+    }));
+    return [
+      { label: "条目", value: totalCount.toLocaleString("en-US") },
+      ...topCategories,
+    ];
+  }, [data?.categoryCounts, data?.total, primaryCategories]);
+
   if (authLoading || initialized === null) return <FullScreenLoader label="准备画廊…" />;
 
   if (guestBlocked) {
@@ -305,48 +466,173 @@ export function ExploreGallery() {
     filters.tags.length > 0;
 
   return (
-    <div className="w-full flex-1 pb-16 pt-4 sm:pt-6">
+    <div className="flex w-full flex-1 flex-col bg-g0">
+      <SectionHero
+        number="01"
+        eyebrow="Reference Library / 参考库"
+        title={
+          <>
+            结构化参考，
+            <br />
+            一键复用。
+          </>
+        }
+        stats={heroStats}
+      />
+
       {/* Guest banner */}
       {!user && (
-        <div className="mx-auto mb-5 max-w-[1600px] px-4 sm:px-6">
-          <div className="animate-slide-up flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-surface/80 px-4 py-3 text-xs sm:px-5">
-            <div className="flex items-center gap-2.5 text-ivory/85">
-              <span className="inline-flex size-6 items-center justify-center rounded-full bg-amber/15 text-amber">
-                <Lock className="size-3.5" />
-              </span>
-              <span>公开参考免登录浏览 · 登录后可使用私有库与上传管理</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button asChild variant="secondary" size="sm" className="h-7 text-xs">
-                <Link href="/login">立即登录</Link>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-g1 px-6 py-2.5 text-xs">
+          <div className="flex items-center gap-2.5 text-fg">
+            <span className="inline-flex size-6 items-center justify-center border border-line bg-g2 text-accent">
+              <Lock className="size-3.5" />
+            </span>
+            <span>公开参考免登录浏览 · 登录后可使用私有库与上传管理</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button asChild variant="secondary" size="sm" className="h-8 text-xs">
+              <Link href="/login">立即登录</Link>
+            </Button>
+            {site?.registrationMode !== "ADMIN_ONLY" && (
+              <Button asChild variant="primary" size="sm" className="h-8 text-xs">
+                <Link href="/register">注册账号</Link>
               </Button>
-              {site?.registrationMode !== "ADMIN_ONLY" && (
-                <Button asChild variant="ghost" size="sm" className="h-7 text-xs">
-                  <Link href="/register">注册账号</Link>
-                </Button>
-              )}
-            </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* Left side-docked TagMatrix + Right Gallery */}
-      <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:gap-6">
-        <div className="px-4 sm:px-6 lg:px-0">
-          <TagMatrixPanel
-            category={filters.category}
-            selectedTags={filters.tags}
-            counts={data?.categoryCounts ?? null}
-            tags={tags}
-            matchingTagCounts={matchingTagCounts}
-            quickTagsConfig={quickTagsConfig}
-            onSelectCategory={handleSelectCategory}
-            onToggleTag={handleToggleTag}
-            onClearTags={handleClearTags}
+      {/* Resizable left sidebar + fluid gallery */}
+      <div
+        className="grid flex-1 grid-cols-1 lg:grid-cols-[var(--explore-sidebar-w,240px)_1fr]"
+        style={
+          {
+            "--explore-sidebar-w": `${sidebarWidth.size}px`,
+          } as React.CSSProperties
+        }
+      >
+        <aside className="relative border-b border-line bg-g0 py-6 lg:border-b-0 lg:border-r">
+          <ResizeHandle
+            axis="x"
+            edge="right"
+            decorated
+            onDelta={sidebarWidth.adjustBy}
+            onReset={sidebarWidth.reset}
+            className="hidden lg:block"
           />
-        </div>
+          <div
+            ref={quickTagsBoxRef}
+            className="relative"
+            style={
+              quickTagsHeight.size
+                ? { minHeight: `${quickTagsHeight.size}px` }
+                : undefined
+            }
+          >
+            <div className="flex items-center justify-between px-6 pb-2.5">
+              <span className="swiss-mono">快速推荐</span>
+              {filters.tags.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={handleClearTags}
+                  className="font-mono text-[10px] uppercase tracking-[0.06em] text-accent hover:underline"
+                >
+                  已选 {filters.tags.length} · 清除
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setTagMatrixOpen((v) => !v)}
+                  title="展开完整标签矩阵"
+                  className="font-mono text-[10px] tabular-nums text-subtle transition-colors hover:text-accent"
+                >
+                  全部 {visibleTags.length}
+                </button>
+              )}
+            </div>
+            <div className="border-t border-line">
+              {sidebarTags.length === 0 ? (
+                <div className="border-b border-line bg-g1 px-6 py-4 text-xs text-muted">
+                  暂无推荐标签
+                </div>
+              ) : (
+                sidebarTags.map(({ tag, active, pinned, count }, idx) => {
+                  const bgClass = STEP_BG[idx % STEP_BG.length];
+                  return (
+                    <button
+                      key={tag.id}
+                      type="button"
+                      onClick={() => handleToggleTag(tag.name)}
+                      className={cn(
+                        "flex h-[36px] w-full items-center justify-between border-b border-line px-6 text-left text-[13px] transition-colors",
+                        active
+                          ? "bg-g1 font-medium text-fg shadow-[inset_0_0_0_1px_var(--accent)]"
+                          : cn(bgClass, "text-muted hover:text-fg")
+                      )}
+                    >
+                      <span className="flex items-center gap-2.5 truncate">
+                        <span
+                          className={cn(
+                            "inline-block size-2 shrink-0",
+                            active
+                              ? "bg-accent"
+                              : pinned
+                                ? "bg-subtle"
+                                : "border border-line bg-transparent"
+                          )}
+                        />
+                        <span className="truncate">{tag.name}</span>
+                      </span>
+                      <span className="font-mono text-[11px] tabular-nums text-muted">
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+            <ResizeHandle
+              axis="y"
+              edge="bottom"
+              onDelta={(d) =>
+                quickTagsHeight.adjustBy(
+                  d,
+                  quickTagsBoxRef.current?.getBoundingClientRect().height ?? 320
+                )
+              }
+              onReset={quickTagsHeight.reset}
+              className="hidden lg:block"
+            />
+          </div>
 
-        <div className="flex min-w-0 flex-1 flex-col gap-6 px-4 sm:px-6 lg:pl-0 lg:pr-6">
+          <div className="swiss-mono px-6 pt-7 pb-2.5">Sort</div>
+          <div className="flex flex-col border-t border-line">
+            {SORT_OPTIONS.map((opt, idx) => {
+              const active = filters.sort === opt.value;
+              const bgClass = STEP_BG[Math.min(idx, STEP_BG.length - 1)];
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => updateFilters({ sort: opt.value })}
+                  className={cn(
+                    "flex h-[36px] w-full items-center justify-between border-b border-line px-6 text-left text-[13px] transition-colors",
+                    active
+                      ? "bg-g1 font-medium text-fg shadow-[inset_0_0_0_1px_var(--accent)]"
+                      : cn(bgClass, "text-muted hover:text-fg")
+                  )}
+                >
+                  <span>{opt.label}</span>
+                  <span className={cn("font-mono text-[11px]", active ? "text-accent" : "text-subtle")}>
+                    {opt.indicator}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </aside>
+
+        <div className="flex min-w-0 flex-col bg-g0">
           <FilterBar
             filters={filters}
             onChange={updateFilters}
@@ -357,17 +643,33 @@ export function ExploreGallery() {
             onPageSizeChange={handlePageSizeChange}
             density={density}
             onDensityChange={handleDensityChange}
+            tagMatrixOpen={tagMatrixOpen}
+            onToggleTagMatrix={() => setTagMatrixOpen((v) => !v)}
           />
+
+          {tagMatrixOpen && (
+            <TagMatrixPanel
+              category={filters.category}
+              selectedTags={filters.tags}
+              counts={data?.categoryCounts ?? null}
+              tags={visibleTags}
+              matchingTagCounts={matchingTagCounts}
+              quickTagsConfig={visibleQuickTagsConfig}
+              onSelectCategory={handleSelectCategory}
+              onToggleTag={handleToggleTag}
+              onClearTags={handleClearTags}
+            />
+          )}
 
           {/* Gallery Grid */}
           {loading && items.length === 0 ? (
             <MasonrySkeleton density={density} />
           ) : items.length === 0 ? (
-            <div className="animate-slide-up flex flex-col items-center justify-center rounded-3xl border border-dashed border-white/[0.08] bg-surface/40 px-6 py-20 text-center">
-              <div className="animate-float-soft mb-4 flex size-12 items-center justify-center rounded-2xl border border-white/[0.08] bg-white/[0.04] text-amber">
+            <div className="animate-fade-in flex flex-1 flex-col items-center justify-center border-b border-line bg-g1 px-6 py-24 text-center">
+              <div className="mb-4 flex size-12 items-center justify-center border border-line bg-g2 text-accent">
                 <Sparkles className="size-5" />
               </div>
-              <h3 className="text-base font-medium text-ivory">
+              <h3 className="text-base font-semibold text-fg">
                 {hasFilters ? "没有符合筛选条件的参考" : "参考库暂时为空"}
               </h3>
               <p className="mt-1.5 max-w-sm text-sm text-muted">
@@ -401,6 +703,7 @@ export function ExploreGallery() {
               <MasonryGrid
                 items={items}
                 density={density}
+                pageOffset={(page - 1) * pageSize}
                 onOpen={(item) => setDetailItem(item)}
                 onCopy={handleCopy}
               />
@@ -409,34 +712,36 @@ export function ExploreGallery() {
 
           {/* Pagination */}
           {totalPages > 1 && (
-            <div className="flex items-center justify-center gap-3 pt-4">
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={page <= 1 || loading}
-                onClick={() => {
-                  setPage((p) => Math.max(1, p - 1));
-                  window.scrollTo({ top: 0, behavior: "smooth" });
-                }}
-              >
-                <ChevronLeft />
-                上一页
-              </Button>
-              <span className="text-xs tabular-nums text-muted">
-                第 {page} / {totalPages} 页 · 共 {data?.total ?? 0} 条
+            <div className="flex items-center justify-between border-t border-line bg-g0 px-6 py-4">
+              <span className="swiss-mono tabular-nums">
+                Page {page} / {totalPages} · {data?.total ?? 0} Items
               </span>
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={page >= totalPages || loading}
-                onClick={() => {
-                  setPage((p) => Math.min(totalPages, p + 1));
-                  window.scrollTo({ top: 0, behavior: "smooth" });
-                }}
-              >
-                下一页
-                <ChevronRight />
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={page <= 1 || loading}
+                  onClick={() => {
+                    setPage((p) => Math.max(1, p - 1));
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
+                >
+                  <ChevronLeft />
+                  上一页
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={page >= totalPages || loading}
+                  onClick={() => {
+                    setPage((p) => Math.min(totalPages, p + 1));
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
+                >
+                  下一页
+                  <ChevronRight />
+                </Button>
+              </div>
             </div>
           )}
         </div>

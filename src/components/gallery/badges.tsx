@@ -21,9 +21,9 @@ export function CategoryPill({
   const meta = findMeta(category);
   return (
     <Badge variant={variant} size="sm" className={cn("gap-1.5", className)}>
-      <span className={cn("size-1.5 rounded-full", meta.dot)} style={{ backgroundColor: meta.color }} />
+      <span className="size-1.5 shrink-0" style={{ backgroundColor: meta.color }} />
       {meta.zh}
-      {showEn && meta.en && <span className="text-ivory/50">{meta.en}</span>}
+      {showEn && meta.en && <span className="text-muted">{meta.en}</span>}
     </Badge>
   );
 }
@@ -49,7 +49,7 @@ export function VisibilityBadge({
   const v =
     variant ?? (visibility === "PRIVATE" ? "danger" : visibility === "AUTH_ONLY" ? "info" : "success");
   return (
-    <Badge variant={v} size="sm" className={cn("backdrop-blur-md", className)}>
+    <Badge variant={v} size="sm" className={className}>
       <VisibilityIcon visibility={visibility} />
       {VISIBILITY_META[visibility].label}
     </Badge>
@@ -58,9 +58,17 @@ export function VisibilityBadge({
 
 export function FeaturedBadge({ className }: { className?: string }) {
   return (
-    <Badge variant="amber" size="sm" className={cn("bg-black/55 backdrop-blur-md", className)}>
-      <Star className="fill-amber" />
+    <Badge variant="accent" size="sm" className={cn("bg-g0", className)}>
+      <Star className="fill-accent" />
       精选
+    </Badge>
+  );
+}
+
+export function NsfwBadge({ className }: { className?: string }) {
+  return (
+    <Badge variant="danger" size="sm" className={cn("bg-g0", className)}>
+      NSFW
     </Badge>
   );
 }

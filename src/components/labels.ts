@@ -9,7 +9,7 @@ export const CATEGORY_META: Record<
   string,
   { zh: string; en?: string; dot: string }
 > = {
-  POSE: { zh: "姿势", en: "Pose", dot: "bg-amber" },
+  POSE: { zh: "姿势", en: "Pose", dot: "bg-accent" },
   OUTFIT: { zh: "服装", en: "Outfit", dot: "bg-rose-300" },
   SUBJECT: { zh: "人物", en: "Subject", dot: "bg-sky-300" },
   EXPRESSION: { zh: "表情", en: "Expression", dot: "bg-orange-300" },

@@ -5,6 +5,7 @@ import {
   integer,
   primaryKey,
   index,
+  uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
 export const users = sqliteTable("users", {
@@ -128,15 +129,19 @@ export const prompts = sqliteTable(
     }),
     extraMediaIds: text("extra_media_ids").notNull().default("[]"),
     sourceType: text("source_type", {
-      enum: ["MANUAL", "WEBDAV_IMPORT", "GENERATED", "API"],
+      enum: ["MANUAL", "WEBDAV_IMPORT", "EXTERNAL_IMPORT", "GENERATED", "API"],
     })
       .notNull()
       .default("MANUAL"),
     sourceMeta: text("source_meta"),
+    externalSourceKey: text("external_source_key"),
     authorId: text("author_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     isFeatured: integer("is_featured", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    isNsfw: integer("is_nsfw", { mode: "boolean" })
       .notNull()
       .default(false),
     copyCount: integer("copy_count").notNull().default(0),
@@ -150,8 +155,16 @@ export const prompts = sqliteTable(
     index("idx_prompts_visibility").on(table.visibility),
     index("idx_prompts_author").on(table.authorId),
     index("idx_prompts_created_at").on(table.createdAt),
+    index("idx_prompts_is_nsfw").on(table.isNsfw),
+    uniqueIndex("idx_prompts_external_source_key").on(table.externalSourceKey),
   ]
 );
+
+export const pixabaySearchCache = sqliteTable("pixabay_search_cache", {
+  queryKey: text("query_key").primaryKey(),
+  responseJson: text("response_json").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+}, (table) => [index("idx_pixabay_search_expiry").on(table.expiresAt)]);
 
 export const promptCategories = sqliteTable("prompt_categories", {
   key: text("key").primaryKey(),

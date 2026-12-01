@@ -2,101 +2,118 @@
 
 import * as React from "react";
 import type { PromptItemDTO } from "@/types/api";
+import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
-import { itemRatio, ReferenceCard } from "./reference-card";
+import { ResizeHandle, usePersistedColumnWeights } from "@/components/ui/resizable-panel";
+import { ReferenceCard } from "./reference-card";
 import type { CopyLang } from "./use-copy-prompt";
 
 export const GALLERY_DENSITIES = {
-  compact: "紧凑",
-  standard: "标准",
-  large: "大图",
+  compact: "5 列",
+  standard: "4 列",
+  large: "3 列",
 } as const;
 export type GalleryDensity = keyof typeof GALLERY_DENSITIES;
 
-function getColumnCount(width: number, density: GalleryDensity) {
-  const columns = width >= 1280 ? 5 : width >= 920 ? 4 : width >= 620 ? 3 : 2;
-  if (density === "large") return columns - 1;
-  if (density === "compact" && width >= 350) return columns + 1;
-  return columns;
+const COL_BG = ["bg-g1", "bg-g2", "bg-g3", "bg-g4", "bg-g5"] as const;
+
+function gridColsClass(density: GalleryDensity) {
+  if (density === "large") return "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3";
+  if (density === "compact") return "grid-cols-2 sm:grid-cols-3 lg:grid-cols-5";
+  return "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4";
 }
 
-function useColumnCount(density: GalleryDensity) {
-  const ref = React.useRef<HTMLDivElement>(null);
-  const [cols, setCols] = React.useState(() => getColumnCount(1024, density));
-  React.useLayoutEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    const update = (width: number) => setCols(getColumnCount(width, density));
-    update(node.clientWidth);
-    const observer = new ResizeObserver(([entry]) => update(entry.contentRect.width));
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [density]);
-  return { ref, cols };
+function getColumnSpan(density: GalleryDensity) {
+  if (density === "large") return 3;
+  if (density === "compact") return 5;
+  return 4;
 }
 
-/**
- * Posewear-style masonry: items are placed left-to-right into the currently
- * shortest column (by aspect ratio), keeping visual order stable as pages load.
- */
 export function MasonryGrid({
   items,
   density,
+  pageOffset = 0,
   onOpen,
   onCopy,
 }: {
   items: PromptItemDTO[];
   density: GalleryDensity;
+  pageOffset?: number;
   onOpen: (item: PromptItemDTO) => void;
   onCopy: (item: PromptItemDTO, lang: CopyLang) => Promise<boolean>;
 }) {
-  const { ref, cols } = useColumnCount(density);
-
-  const columns = React.useMemo(() => {
-    const buckets: Array<Array<{ item: PromptItemDTO; index: number }>> = Array.from(
-      { length: cols },
-      () => []
-    );
-    const heights = new Array<number>(cols).fill(0);
-    items.forEach((item, index) => {
-      const ratio = Math.min(Math.max(itemRatio(item), 0.45), 2.2);
-      let target = 0;
-      for (let i = 1; i < cols; i++) if (heights[i] < heights[target] - 0.01) target = i;
-      buckets[target].push({ item, index });
-      heights[target] += 1 / ratio + 0.12; // + caption
-    });
-    return buckets;
-  }, [items, cols]);
+  const colSpan = getColumnSpan(density);
+  const gridRef = React.useRef<HTMLDivElement>(null);
+  const defaultWeights = React.useMemo(
+    () => Array.from({ length: colSpan }, () => 1),
+    [colSpan]
+  );
+  const cols = usePersistedColumnWeights(
+    `refbox.galleryCols.${density}`,
+    defaultWeights,
+    0.45
+  );
 
   return (
-    <div ref={ref} className="flex items-start gap-3 sm:gap-4">
-      {columns.map((col, i) => (
-        <div key={i} className="flex min-w-0 flex-1 flex-col gap-4 sm:gap-5">
-          {col.map(({ item, index }) => (
-            <ReferenceCard key={item.id} item={item} index={index} onOpen={onOpen} onCopy={onCopy} />
-          ))}
-        </div>
+    <div
+      ref={gridRef}
+      className={cn(
+        "relative grid gap-0 lg:[grid-template-columns:var(--mg-cols)]",
+        gridColsClass(density)
+      )}
+      style={{ "--mg-cols": cols.templateColumns } as React.CSSProperties}
+    >
+      {cols.dividerPercents.map((pct, i) => (
+        <ResizeHandle
+          key={`col-${i}`}
+          axis="x"
+          edge="column"
+          style={{ left: `${pct}%` }}
+          onDelta={(d) => cols.adjustDivider(i, d, gridRef.current?.clientWidth ?? 0)}
+          onReset={cols.reset}
+          className="hidden lg:block"
+        />
+      ))}
+      {items.map((item, index) => (
+        <ReferenceCard
+          key={item.id}
+          item={item}
+          index={index}
+          displayNumber={pageOffset + index + 1}
+          colIndex={index % colSpan}
+          staggerDelayMs={
+            pageOffset === 0 && index < 12
+              ? Math.min(index * 18, 180)
+              : undefined
+          }
+          onOpen={onOpen}
+          onCopy={onCopy}
+        />
       ))}
     </div>
   );
 }
 
-const SKELETON_RATIOS = [0.75, 1, 0.66, 1.33, 0.8, 0.7, 1.1, 0.9, 0.75, 1.25];
-
-export function MasonrySkeleton({ count = 10, density = "standard" }: { count?: number; density?: GalleryDensity }) {
-  const { ref, cols } = useColumnCount(density);
-  const columns: number[][] = Array.from({ length: cols }, () => []);
-  for (let i = 0; i < count; i++) columns[i % cols].push(SKELETON_RATIOS[i % SKELETON_RATIOS.length]);
+export function MasonrySkeleton({
+  count = 8,
+  density = "standard",
+}: {
+  count?: number;
+  density?: GalleryDensity;
+}) {
+  const colSpan = getColumnSpan(density);
   return (
-    <div ref={ref} className="flex items-start gap-3 sm:gap-4">
-      {columns.map((col, i) => (
-        <div key={i} className="flex min-w-0 flex-1 flex-col gap-4 sm:gap-5">
-          {col.map((r, j) => (
-            <div key={j}>
-              <Skeleton className="w-full rounded-xl" style={{ aspectRatio: String(r) }} />
-              <Skeleton className="mt-2.5 h-3 w-2/3" />
+    <div className={cn("grid gap-0", gridColsClass(density))}>
+      {Array.from({ length: count }).map((_, i) => (
+        <div key={i} className="border-r border-b border-line">
+          <Skeleton className="aspect-[3/4] w-full" />
+          <div className={cn("border-t border-line px-4 py-3.5", COL_BG[i % colSpan])}>
+            <Skeleton className="h-4 w-2/3" />
+            <div className="mt-2.5 flex gap-1.5">
+              <Skeleton className="h-5 w-12" />
+              <Skeleton className="h-5 w-12" />
             </div>
-          ))}
+          </div>
         </div>
       ))}
     </div>

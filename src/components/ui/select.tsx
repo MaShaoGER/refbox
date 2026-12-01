@@ -16,14 +16,14 @@ export const SelectTrigger = React.forwardRef<
   <SelectPrimitive.Trigger
     ref={ref}
     className={cn(
-      "group flex h-10 w-full items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 text-sm text-ivory outline-none transition-colors hover:border-white/[0.14] focus:border-amber/50 focus:ring-2 focus:ring-amber/15 disabled:cursor-not-allowed disabled:opacity-50 data-[placeholder]:text-subtle [&>span]:truncate",
+      "group flex h-10 w-full items-center justify-between gap-2 rounded-none border border-line bg-g1 px-3 text-sm text-fg outline-none transition-colors hover:border-subtle focus:border-accent disabled:cursor-not-allowed disabled:opacity-45 data-[placeholder]:text-subtle [&>span]:truncate",
       className
     )}
     {...props}
   >
     {children}
     <SelectPrimitive.Icon asChild>
-      <ChevronDown className="size-4 shrink-0 text-muted transition-transform duration-200 group-data-[state=open]:rotate-180" />
+      <ChevronDown className="size-4 shrink-0 text-muted transition-transform duration-180 ease-[var(--ease-out-expo)] group-data-[state=open]:rotate-180" />
     </SelectPrimitive.Icon>
   </SelectPrimitive.Trigger>
 ));
@@ -38,7 +38,7 @@ export const SelectContent = React.forwardRef<
       ref={ref}
       position={position}
       className={cn(
-        "relative z-[60] max-h-72 min-w-[8rem] overflow-hidden rounded-xl border border-white/[0.08] bg-surface-2 p-1 text-ivory shadow-[0_20px_60px_-10px_rgba(0,0,0,0.8)] data-[state=open]:animate-popover-in data-[state=closed]:animate-fade-out",
+        "relative z-[60] max-h-72 min-w-[8rem] origin-[var(--radix-select-content-transform-origin)] overflow-hidden rounded-none border border-line bg-g2 p-1 text-fg data-[state=open]:data-[side=bottom]:animate-popover-in-bottom data-[state=open]:data-[side=top]:animate-popover-in-top data-[state=open]:data-[side=left]:animate-popover-in-left data-[state=open]:data-[side=right]:animate-popover-in-right data-[state=closed]:animate-popover-out",
         position === "popper" &&
           "w-full min-w-[var(--radix-select-trigger-width)] data-[side=bottom]:translate-y-1 data-[side=top]:-translate-y-1",
         className
@@ -58,14 +58,14 @@ export const SelectItem = React.forwardRef<
   <SelectPrimitive.Item
     ref={ref}
     className={cn(
-      "relative flex w-full cursor-pointer select-none items-center rounded-md py-2 pl-8 pr-3 text-sm text-ivory/85 outline-none transition-colors data-[highlighted]:bg-white/[0.07] data-[highlighted]:text-ivory data-[disabled]:pointer-events-none data-[disabled]:opacity-45",
+      "relative flex w-full cursor-pointer select-none items-center rounded-none py-2 pl-8 pr-3 text-sm text-fg outline-none transition-colors data-[highlighted]:bg-g3 data-[highlighted]:text-fg data-[disabled]:pointer-events-none data-[disabled]:opacity-40",
       className
     )}
     {...props}
   >
     <span className="absolute left-2.5 flex size-4 items-center justify-center">
       <SelectPrimitive.ItemIndicator>
-        <Check className="size-3.5 text-amber" />
+        <Check className="size-3.5 text-accent" />
       </SelectPrimitive.ItemIndicator>
     </span>
     <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
@@ -79,7 +79,7 @@ export const SelectSeparator = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <SelectPrimitive.Separator
     ref={ref}
-    className={cn("-mx-1 my-1 h-px bg-white/[0.06]", className)}
+    className={cn("-mx-1 my-1 h-px bg-line", className)}
     {...props}
   />
 ));

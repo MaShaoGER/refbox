@@ -33,8 +33,10 @@ import {
   readOriginalMediaBytes,
 } from "@/lib/storage/service";
 import type {
+  AiAssistAction,
   AiAssistRequest,
   AiAssistResponse,
+  AiAssistStreamEvent,
   AiProviderCapability,
   AiProviderDTO,
   AiProviderScope,
@@ -43,6 +45,8 @@ import type {
   AiProvidersResponse,
   AvailableAiProviderOption,
   CreateAiProviderRequest,
+  ExtractSubjectRequest,
+  ExtractSubjectResponse,
   GenerateImageRequest,
   GenerateImageResponse,
   GenerationJobDTO,
@@ -59,14 +63,17 @@ import type {
 } from "@/types/api";
 import { DEFAULT_DAILY_AI_QUOTA } from "@/types/api";
 import { getReferenceRolePreset } from "./reference-presets";
+import { extractPartialInsightFromStream } from "./prompt-builder";
 import {
   assistWithGemini,
+  assistWithGeminiStream,
   generateWithGemini,
   normalizeGeminiRootUrl,
   testGeminiConnection,
 } from "./gemini-driver";
 import {
   assistWithOpenAi,
+  assistWithOpenAiStream,
   generateWithOpenAi,
   isLikelyImageOnlyModel,
   normalizeOpenAiBaseUrl,
@@ -1401,6 +1408,67 @@ function providerSupportsAssist(p: DecryptedAiProvider): boolean {
   return p.models.some((m) => !isLikelyImageOnlyModel(m));
 }
 
+async function resolveAssistImageInput(
+  user: SafeUser,
+  mediaId?: string,
+  imageDataUrl?: string
+): Promise<{ buffer: Buffer; mimeType: string } | undefined> {
+  const cleanMediaId = mediaId?.trim();
+  const cleanDataUrl = imageDataUrl?.trim();
+  if (cleanMediaId) {
+    const loaded = await loadReferenceMediaForAi(user, cleanMediaId, "source", "参考图");
+    return { buffer: loaded.buffer, mimeType: loaded.mimeType };
+  }
+  if (cleanDataUrl) {
+    const match = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/i.exec(
+      cleanDataUrl
+    );
+    if (!match) {
+      throw new AiServiceError(
+        "参考图片数据格式无效，请重新选择图片",
+        400,
+        "INVALID_IMAGE_DATA"
+      );
+    }
+    const mimeType =
+      match[1].toLowerCase() === "image/jpg"
+        ? "image/jpeg"
+        : match[1].toLowerCase();
+    const buffer = Buffer.from(match[2], "base64");
+    if (buffer.length === 0 || buffer.length > 15 * 1024 * 1024) {
+      throw new AiServiceError(
+        "参考图片不能为空且不能超过 15 MB",
+        400,
+        "INVALID_IMAGE_SIZE"
+      );
+    }
+    return { buffer, mimeType };
+  }
+  return undefined;
+}
+
+function formatAssistResponse(
+  action: AiAssistAction,
+  res: DriverAssistResult,
+  providerName: string
+): AiAssistResponse {
+  return {
+    title: res.title,
+    category:
+      action === "prepare" ? resolveCategory(res.category ?? "FULL") : res.category,
+    promptZh: res.promptZh,
+    promptEn: res.promptEn,
+    negativePrompt: res.negativePrompt,
+    tags: res.tags,
+    insight: res.insight,
+    needsClarification: res.needsClarification,
+    clarificationQuestion: res.clarificationQuestion,
+    clarificationCandidates: res.clarificationCandidates,
+    providerName,
+    modelId: res.modelId,
+  };
+}
+
 export async function runAiAssist(params: {
   user: SafeUser;
   input: AiAssistRequest;
@@ -1414,64 +1482,268 @@ export async function runAiAssist(params: {
     (provider.providerType === "GEMINI" ? "gemini-2.5-flash" : "gpt-4o-mini");
   checkProviderModel(provider, modelId);
 
-  let image: { buffer: Buffer; mimeType: string } | undefined;
-  const hasText = [input.prompt, input.promptZh, input.promptEn].some((value) => Boolean(value?.trim()));
-  const mediaId = input.mediaId?.trim();
-  if (input.action === "caption" && !mediaId) {
+  const hasText = [input.prompt, input.promptZh, input.promptEn].some((value) =>
+    Boolean(value?.trim())
+  );
+  const image =
+    input.action === "caption" || input.action === "prepare"
+      ? await resolveAssistImageInput(user, input.mediaId, input.imageDataUrl)
+      : undefined;
+
+  if (input.action === "caption" && !image) {
     throw new AiServiceError("请先上传或选择图片后再执行反推", 400, "MEDIA_REQUIRED");
   }
-  if ((input.action === "caption" || input.action === "prepare") && mediaId) {
-    const loaded = await loadReferenceMediaForAi(user, mediaId, "source", "参考图");
-    image = { buffer: loaded.buffer, mimeType: loaded.mimeType };
-  }
   if (input.action !== "caption" && !hasText && !image) {
-    const message = input.action === "prepare"
-      ? "请填写画面描述或选择一张参考图"
-      : input.action === "translate"
-        ? "请输入需要互译的中文或英文提示词"
-        : "请先输入简短灵感或提示词再进行 AI 润色";
+    const message =
+      input.action === "prepare"
+        ? "请填写画面描述或选择一张参考图"
+        : input.action === "translate"
+          ? "请输入需要互译的中文或英文提示词"
+          : "请先输入简短灵感或提示词再进行 AI 润色";
     throw new AiServiceError(message, 400, "PROMPT_REQUIRED");
   }
 
   if (provider.scope === "GLOBAL") {
-    getSqlite().transaction(() => reserveAiUsage(user.id, generateId(), Date.now())).immediate();
+    getSqlite()
+      .transaction(() => reserveAiUsage(user.id, generateId(), Date.now()))
+      .immediate();
   }
   let res: DriverAssistResult;
   try {
+    const driverInput = {
+      action: input.action,
+      modelId,
+      prompt: input.prompt,
+      promptZh: input.promptZh,
+      promptEn: input.promptEn,
+      category: input.category,
+      image,
+      extractMode: input.extractMode,
+      targetPoint: input.targetPoint,
+      targetHint: input.targetHint,
+      existingFields: input.existingFields,
+      contextFragments: input.contextFragments,
+    };
     res =
       provider.providerType === "GEMINI"
-        ? await assistWithGemini(provider, {
-            action: input.action,
-            modelId,
-            prompt: input.prompt,
-            promptZh: input.promptZh,
-            promptEn: input.promptEn,
-            category: input.category,
-            image,
-          })
-        : await assistWithOpenAi(provider, {
-            action: input.action,
-            modelId,
-            prompt: input.prompt,
-            promptZh: input.promptZh,
-            promptEn: input.promptEn,
-            category: input.category,
-            image,
-          });
+        ? await assistWithGemini(provider, driverInput)
+        : await assistWithOpenAi(provider, driverInput);
   } catch (err) {
     throw new AiServiceError(formatAiError(err), 502, "AI_ASSIST_FAILED");
   }
 
-  return {
-    title: res.title,
-    category: input.action === "prepare" ? resolveCategory(res.category ?? "FULL") : res.category,
-    promptZh: res.promptZh,
-    promptEn: res.promptEn,
-    negativePrompt: res.negativePrompt,
-    tags: res.tags,
-    providerName: provider.name,
-    modelId: res.modelId,
+  return formatAssistResponse(input.action, res, provider.name);
+}
+
+export async function runAiAssistStream(params: {
+  user: SafeUser;
+  input: AiAssistRequest;
+  signal?: AbortSignal;
+  onEvent: (event: AiAssistStreamEvent) => void;
+}): Promise<void> {
+  const { user, input, signal, onEvent } = params;
+  const provider = resolveProviderForUser(user.id, "CHAT", input.providerId);
+  const modelId =
+    input.modelId?.trim() ||
+    provider.defaultModel ||
+    provider.models[0] ||
+    (provider.providerType === "GEMINI" ? "gemini-2.5-flash" : "gpt-4o-mini");
+  checkProviderModel(provider, modelId);
+
+  const hasText = [input.prompt, input.promptZh, input.promptEn].some((value) =>
+    Boolean(value?.trim())
+  );
+  const needsImage = input.action === "caption" || input.action === "prepare";
+  if (needsImage && (input.mediaId?.trim() || input.imageDataUrl?.trim())) {
+    onEvent({ type: "step", step: "正在加载并校验参考图…" });
+  }
+  const image = needsImage
+    ? await resolveAssistImageInput(user, input.mediaId, input.imageDataUrl)
+    : undefined;
+
+  if (input.action === "caption" && !image) {
+    throw new AiServiceError("请先上传或选择图片后再执行反推", 400, "MEDIA_REQUIRED");
+  }
+  if (input.action !== "caption" && !hasText && !image) {
+    const message =
+      input.action === "prepare"
+        ? "请填写画面描述或选择一张参考图"
+        : input.action === "translate"
+          ? "请输入需要互译的中文或英文提示词"
+          : "请先输入简短灵感或提示词再进行 AI 润色";
+    throw new AiServiceError(message, 400, "PROMPT_REQUIRED");
+  }
+
+  if (provider.scope === "GLOBAL") {
+    getSqlite()
+      .transaction(() => reserveAiUsage(user.id, generateId(), Date.now()))
+      .immediate();
+  }
+
+  onEvent({
+    type: "step",
+    step: image
+      ? input.extractMode === "PERSON"
+        ? "正在分析参考图中的目标人物…"
+        : input.extractMode === "OBJECT"
+          ? "正在分析参考图中的目标物体…"
+          : "正在分析参考图内容…"
+      : input.action === "translate"
+        ? "正在进行双语专业术语对齐…"
+        : "正在结合上下文润色画面提示词…",
+    detail: `${provider.name} · ${modelId}`,
+  });
+
+  let accumulated = "";
+  let emittedInsight: string | undefined;
+  let emittedDraftStep = false;
+
+  const onDelta = (chunk: string) => {
+    accumulated += chunk;
+    if (!emittedDraftStep) {
+      emittedDraftStep = true;
+      onEvent({ type: "step", step: "正在流式生成建议稿…" });
+    }
+    onEvent({ type: "delta", text: chunk });
+    if (!emittedInsight) {
+      const partial = extractPartialInsightFromStream(accumulated);
+      if (partial) {
+        emittedInsight = partial;
+        onEvent({ type: "insight", insight: partial });
+      }
+    }
   };
+
+  let res: DriverAssistResult;
+  try {
+    const driverInput = {
+      action: input.action,
+      modelId,
+      prompt: input.prompt,
+      promptZh: input.promptZh,
+      promptEn: input.promptEn,
+      category: input.category,
+      image,
+      extractMode: input.extractMode,
+      targetPoint: input.targetPoint,
+      targetHint: input.targetHint,
+      existingFields: input.existingFields,
+      contextFragments: input.contextFragments,
+      signal,
+      onDelta,
+    };
+    res =
+      provider.providerType === "GEMINI"
+        ? await assistWithGeminiStream(provider, driverInput)
+        : await assistWithOpenAiStream(provider, driverInput);
+  } catch (err) {
+    if (signal?.aborted) {
+      return;
+    }
+    throw new AiServiceError(formatAiError(err), 502, "AI_ASSIST_FAILED");
+  }
+
+  if (signal?.aborted) return;
+
+  if (!emittedInsight && res.insight) {
+    onEvent({ type: "insight", insight: res.insight });
+  }
+
+  if (res.needsClarification) {
+    onEvent({
+      type: "clarify",
+      question:
+        res.clarificationQuestion ||
+        "图中存在多个可能目标，请点选目标位置或补充文字描述后重试",
+      candidates: res.clarificationCandidates ?? [],
+      insight: res.insight,
+    });
+    return;
+  }
+
+  onEvent({
+    type: "result",
+    data: formatAssistResponse(input.action, res, provider.name),
+  });
+}
+
+export async function runSubjectExtract(params: {
+  user: SafeUser;
+  input: ExtractSubjectRequest;
+}): Promise<ExtractSubjectResponse> {
+  const { user, input } = params;
+  const image = await resolveAssistImageInput(
+    user,
+    input.mediaId,
+    input.imageDataUrl
+  );
+  if (!image) {
+    throw new AiServiceError("请先上传或选择参考图后再提取主体", 400, "MEDIA_REQUIRED");
+  }
+
+  const provider = resolveProviderForUser(user.id, "IMAGE", input.providerId);
+  const modelId =
+    input.modelId?.trim() ||
+    provider.defaultModel ||
+    provider.models[0] ||
+    (provider.providerType === "GEMINI" ? "gemini-2.5-flash-image" : "gpt-image-1");
+  checkProviderModel(provider, modelId);
+
+  if (provider.scope === "GLOBAL") {
+    getSqlite()
+      .transaction(() => reserveAiUsage(user.id, generateId(), Date.now()))
+      .immediate();
+  }
+
+  const targetNoun =
+    input.extractMode === "PERSON" ? "target person" : "target object";
+  const locationParts: string[] = [];
+  if (input.targetPoint) {
+    locationParts.push(
+      `located around x=${Math.round(input.targetPoint.x * 100)}%, y=${Math.round(input.targetPoint.y * 100)}% of the frame`
+    );
+  }
+  if (input.targetHint?.trim()) {
+    locationParts.push(`described as "${input.targetHint.trim()}"`);
+  }
+  const locationText =
+    locationParts.length > 0 ? ` (${locationParts.join(", ")})` : "";
+
+  const extractPrompt = [
+    `Isolate and extract ONLY the ${targetNoun}${locationText} from the source reference image.`,
+    "Place the extracted subject cleanly centered on a pure solid flat #FFFFFF white studio background.",
+    "Strictly remove all background scenery, shadows, floor textures, and any other people or unrelated objects.",
+    "Preserve the exact pose, anatomy, proportions, facial features, hairstyle, clothing details, textures, and colors of the extracted subject without restyling.",
+  ].join(" ");
+
+  try {
+    const genInput = {
+      modelId,
+      mode: "EDIT" as const,
+      prompt: extractPrompt,
+      references: [
+        {
+          slot: "source",
+          roleLabel: "原图",
+          buffer: image.buffer,
+          mimeType: image.mimeType,
+        },
+      ],
+    };
+    const out =
+      provider.providerType === "GEMINI"
+        ? await generateWithGemini(provider, genInput)
+        : await generateWithOpenAi(provider, genInput);
+    const mimeType = out.mimeType || "image/png";
+    return {
+      imageDataUrl: `data:${mimeType};base64,${out.imageBuffer.toString("base64")}`,
+      mimeType,
+      modelId,
+      providerName: provider.name,
+    };
+  } catch (err) {
+    throw new AiServiceError(formatAiError(err), 502, "AI_SUBJECT_EXTRACT_FAILED");
+  }
 }
 
 /**

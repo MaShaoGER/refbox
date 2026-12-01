@@ -19,7 +19,7 @@ export interface WorkbenchSlotValue {
 export function WorkbenchSlotCard({
   title,
   subtitle,
-  accentClass = "text-amber",
+  accentClass = "text-accent",
   value,
   onClear,
   onOpenPicker,
@@ -80,25 +80,25 @@ export function WorkbenchSlotCard({
         void handleFile(e.dataTransfer.files?.[0]);
       }}
       className={cn(
-        "flex flex-col overflow-hidden rounded-2xl border bg-surface/80 transition-colors",
+        "flex flex-col overflow-hidden rounded-none border bg-g1 transition-[border-color,background-color] duration-150 ease-[var(--ease-press)]",
         dragging
-          ? "border-amber bg-amber/[0.06]"
+          ? "border-accent bg-g2"
           : value
-            ? "border-amber/35"
-            : "border-white/[0.08]"
+            ? "border-accent"
+            : "border-line"
       )}
     >
-      <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-2">
+      <div className="flex items-center justify-between gap-2 border-b border-line bg-g0 px-3 py-2">
         <div className="min-w-0">
-          <div className={cn("text-xs font-semibold", accentClass)}>{title}</div>
-          <div className="truncate text-[10.5px] text-muted">{subtitle}</div>
+          <div className={cn("font-mono text-[11px] uppercase tracking-[0.06em] font-semibold", accentClass)}>{title}</div>
+          <div className="truncate text-[11px] text-muted">{subtitle}</div>
         </div>
         {value && (
           <button
             type="button"
             onClick={onClear}
             title={`清空${title}`}
-            className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-white/[0.08] hover:text-ivory"
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded-none text-muted transition-colors hover:bg-g2 hover:text-fg"
           >
             <X className="size-3.5" />
           </button>
@@ -107,12 +107,13 @@ export function WorkbenchSlotCard({
 
       <div
         className={cn(
-          "relative flex w-full items-center justify-center overflow-hidden bg-black/30",
-          compact ? "aspect-[4/3]" : "aspect-[3/4]"
+          "relative flex w-full items-center justify-center overflow-hidden bg-g0",
+          compact ? "aspect-[4/3]" : "aspect-[3/4]",
+          !value && "swiss-empty-hatch"
         )}
       >
         {value ? (
-          <>
+          <div key={value.media.id} className="animate-fade-in absolute inset-0">
             <LoadingImage
               src={value.media.thumbUrl}
               alt={value.label}
@@ -120,22 +121,22 @@ export function WorkbenchSlotCard({
               className="absolute inset-0"
               compact
             />
-            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent px-2.5 pb-2 pt-6">
-              <div className="truncate text-[11px] font-medium text-ivory">
+            <div className="absolute inset-x-0 bottom-0 border-t border-line bg-g0 px-2.5 py-1.5">
+              <div className="truncate text-[11px] font-medium text-fg">
                 {value.label}
               </div>
             </div>
-          </>
+          </div>
         ) : (
           <div className="flex flex-col items-center gap-1.5 px-3 py-4 text-center">
-            <div className="flex size-9 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.03] text-muted">
+            <div className="flex size-9 items-center justify-center border border-line bg-g1 text-muted">
               {uploading ? (
-                <Loader2 className="size-4 animate-spin text-amber" />
+                <Loader2 className="size-4 animate-spin text-accent" />
               ) : (
                 <ImagePlus className="size-4" />
               )}
             </div>
-            <span className="text-[11px] text-muted">
+            <span className="font-mono text-[11px] text-muted">
               {uploading ? "正在上传…" : "拖拽图片到此处"}
             </span>
           </div>
@@ -153,26 +154,26 @@ export function WorkbenchSlotCard({
         />
       </div>
 
-      <div className="grid grid-cols-2 gap-1.5 border-t border-white/[0.06] p-2">
+      <div className="grid grid-cols-2 gap-0 border-t border-line">
         <Button
           type="button"
           size="sm"
           variant="secondary"
-          className="h-7 px-2 text-[11px]"
+          className="h-8 border-0 border-r border-line text-xs"
           onClick={onOpenPicker}
         >
-          <Library className="size-3" />
+          <Library className="size-3.5" />
           参考库
         </Button>
         <Button
           type="button"
           size="sm"
-          variant="outline"
-          className="h-7 px-2 text-[11px]"
-          disabled={uploading}
+          variant="ghost"
+          className="h-8 text-xs"
+          loading={uploading}
           onClick={() => fileRef.current?.click()}
         >
-          <Upload className="size-3" />
+          {!uploading && <Upload className="size-3.5" />}
           上传
         </Button>
       </div>

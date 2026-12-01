@@ -83,7 +83,7 @@ export function BeforeAfterSlider({
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
       className={cn(
-        "relative flex h-full w-full select-none items-center justify-center overflow-hidden rounded-xl bg-[#060608] touch-none cursor-ew-resize outline-none focus-visible:ring-2 focus-visible:ring-amber/50",
+        "swiss-checker relative flex h-full w-full select-none items-center justify-center overflow-hidden rounded-none touch-none cursor-ew-resize outline-none focus-visible:outline-1 focus-visible:outline-accent",
         className
       )}
     >
@@ -109,22 +109,22 @@ export function BeforeAfterSlider({
       </div>
 
       {/* Labels */}
-      <span className="pointer-events-none absolute left-3 top-3 rounded-full border border-white/15 bg-black/70 px-2.5 py-1 text-[11px] font-medium text-ivory/90 backdrop-blur-md">
+      <span className="pointer-events-none absolute left-3 top-3 border border-line bg-g0 px-2.5 py-1 font-mono text-[11px] uppercase text-fg">
         {beforeLabel}
       </span>
-      <span className="pointer-events-none absolute right-3 top-3 rounded-full border border-amber/35 bg-black/75 px-2.5 py-1 text-[11px] font-medium text-amber backdrop-blur-md">
+      <span className="pointer-events-none absolute right-3 top-3 border border-accent bg-g0 px-2.5 py-1 font-mono text-[11px] uppercase text-accent">
         {afterLabel}
       </span>
 
       {/* Divider line & handle */}
       <div
-        className="pointer-events-none absolute inset-y-0 w-0.5 bg-amber shadow-[0_0_16px_rgba(229,169,82,0.85)]"
+        className="pointer-events-none absolute inset-y-0 w-0.5 bg-accent"
         style={{ left: `${percent}%` }}
       >
         <div
           className={cn(
-            "absolute left-1/2 top-1/2 flex size-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-amber/70 bg-canvas/90 text-amber shadow-[0_4px_20px_rgba(0,0,0,0.85)] backdrop-blur-md transition-transform",
-            dragging && "scale-110"
+            "absolute left-1/2 top-1/2 flex size-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center border border-accent bg-g0 text-accent",
+            dragging && "bg-accent text-black"
           )}
         >
           <MoveHorizontal className="size-4" />

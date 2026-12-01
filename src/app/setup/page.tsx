@@ -81,15 +81,13 @@ export default function SetupPage() {
   };
 
   return (
-    <div className="animate-slide-up mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center px-4 py-10 sm:py-14">
-      <div className="mb-8 text-center">
-        <div className="mx-auto mb-4 flex size-12 items-center justify-center">
-          <BrandMark className="size-12 rounded-2xl" />
+    <div className="animate-fade-in mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center px-4 py-10 sm:py-14">
+      <div className="mb-8">
+        <div className="mb-3 flex items-center gap-2.5">
+          <BrandMark className="size-3.5" />
+          <span className="swiss-mono">First-Run Studio Setup</span>
         </div>
-        <p className="text-[11px] font-medium tracking-[0.24em] text-amber uppercase">
-          First-Run Studio Setup
-        </p>
-        <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ivory sm:text-3xl">
+        <h1 className="text-3xl font-bold tracking-[-0.03em] text-fg sm:text-4xl">
           初始化你的视觉参考库
         </h1>
         <p className="mt-2 text-sm text-muted">
@@ -125,8 +123,8 @@ export default function SetupPage() {
             </div>
 
             <Field label="注册模式">
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                {REGISTRATION_MODES.map((m) => {
+              <div className="grid grid-cols-1 gap-0 border border-line sm:grid-cols-3">
+                {REGISTRATION_MODES.map((m, idx) => {
                   const active = registrationMode === m;
                   const meta = REGISTRATION_META[m];
                   return (
@@ -135,16 +133,16 @@ export default function SetupPage() {
                       type="button"
                       onClick={() => setRegistrationMode(m)}
                       className={cn(
-                        "flex flex-col gap-1 rounded-xl border p-3 text-left transition-all",
+                        "flex flex-col gap-1 border-b border-line p-3.5 text-left transition-colors last:border-b-0 sm:border-b-0 sm:border-r sm:last:border-r-0",
                         active
-                          ? "border-amber/50 bg-amber/10"
-                          : "border-white/[0.08] bg-white/[0.02] hover:border-white/[0.15]"
+                          ? "bg-g2 shadow-[inset_0_0_0_1px_var(--accent)]"
+                          : idx === 0 ? "bg-g1 hover:bg-g2" : idx === 1 ? "bg-g2 hover:bg-g3" : "bg-g3 hover:bg-g4"
                       )}
                     >
                       <div className="flex items-center justify-between">
-                        <span className="text-[13px] font-medium text-ivory">{meta.label}</span>
+                        <span className="text-[13px] font-semibold text-fg">{meta.label}</span>
                         {active && (
-                          <span className="animate-pop inline-flex size-4 items-center justify-center rounded-full bg-amber text-canvas">
+                          <span className="inline-flex size-4 items-center justify-center bg-accent text-black">
                             <Check className="size-3" />
                           </span>
                         )}
@@ -156,11 +154,11 @@ export default function SetupPage() {
               </div>
             </Field>
 
-            <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-white/[0.02] px-4 py-3.5">
+            <div className="flex items-center justify-between gap-4 border border-line bg-g0 px-4 py-3.5">
               <div className="flex items-start gap-3">
-                <Sparkles className="mt-0.5 size-4 shrink-0 text-amber" />
+                <Sparkles className="mt-0.5 size-4 shrink-0 text-accent" />
                 <div>
-                  <div className="text-sm font-medium text-ivory">导入 Posewear 风格示例合集</div>
+                  <div className="text-sm font-medium text-fg">导入 Posewear 风格示例合集</div>
                   <p className="text-xs text-muted">
                     内置 12 张离线精绘参考图与中英双语提示词，覆盖姿势/服装/人物/场景/完整提示词
                   </p>

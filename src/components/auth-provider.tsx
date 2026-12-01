@@ -118,11 +118,10 @@ export function useAuth() {
 export function FullScreenLoader({ label = "加载中…" }: { label?: string }) {
   return (
     <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 text-muted">
-      <div className="relative size-10">
-        <div className="absolute inset-0 rounded-full border border-white/[0.08]" />
-        <div className="absolute inset-0 animate-spin rounded-full border border-transparent border-t-amber" />
+      <div className="relative size-10 border border-line bg-g1">
+        <div className="absolute inset-0 animate-spin border-2 border-transparent border-t-accent" />
       </div>
-      <span className="text-xs tracking-[0.2em] uppercase">{label}</span>
+      <span className="swiss-mono">{label}</span>
     </div>
   );
 }

@@ -19,6 +19,7 @@ import {
   verifyMediaForPrompt,
 } from "@/lib/prompts-service";
 import { getPublicSiteSettings } from "@/lib/settings";
+import { buildNsfwExcludeWhere } from "@/lib/nsfw-query";
 import {
   VISIBILITIES,
   type Visibility,
@@ -40,6 +41,7 @@ const createPromptSchema = z.object({
   extraMediaIds: z.array(z.string().trim()).max(12).optional().default([]),
   tags: z.array(z.string().trim()).max(20).optional().default([]),
   isFeatured: z.boolean().optional(),
+  isNsfw: z.boolean().optional(),
   sourceType: z.enum(["MANUAL", "GENERATED"]).optional(),
   generationJobId: z.string().trim().max(80).nullable().optional(),
   deduplicateGeneration: z.boolean().optional(),
@@ -66,6 +68,10 @@ export async function GET(request: Request) {
     const baseConditions: SQL[] = [];
     const visWhere = buildPromptVisibilityWhere(user, site);
     if (visWhere) baseConditions.push(visWhere);
+    const includeNsfw = url.searchParams.get("includeNsfw") === "1";
+    if (!includeNsfw) {
+      baseConditions.push(buildNsfwExcludeWhere());
+    }
 
     if (mineParam === "true" || mineParam === "1") {
       if (!user) {
@@ -265,6 +271,7 @@ export async function POST(request: Request) {
             : null,
           authorId: auth.user.id,
           isFeatured,
+          isNsfw: Boolean(data.isNsfw),
           copyCount: 0,
           createdAt: now,
           updatedAt: now,

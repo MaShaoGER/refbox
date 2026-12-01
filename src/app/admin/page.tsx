@@ -4,6 +4,7 @@ import * as React from "react";
 import { useSearchParams } from "next/navigation";
 import {
   Compass,
+  FolderSearch,
   HardDrive,
   LayoutDashboard,
   ListTree,
@@ -14,22 +15,25 @@ import {
   Users,
 } from "lucide-react";
 import { useAuth, FullScreenLoader } from "@/components/auth-provider";
-import { ForbiddenGate, LoginRequiredGate, PageHeader } from "@/components/studio";
+import { ForbiddenGate, LoginRequiredGate, SectionHero } from "@/components/studio";
 import { OverviewPanel } from "@/components/admin/overview-panel";
 import { CategoriesPanel } from "@/components/admin/categories-panel";
 import { TagsPanel } from "@/components/admin/tags-panel";
 import { SettingsPanel } from "@/components/admin/settings-panel";
 import { StoragePanel } from "@/components/admin/storage-panel";
+import { ExternalArtworksPanel } from "@/components/admin/external-artworks-panel";
 import { AiProvidersPanel } from "@/components/admin/ai-providers-panel";
 import { UsersPanel } from "@/components/admin/users-panel";
 import { InvitesPanel } from "@/components/admin/invites-panel";
 import { RoadmapPanel } from "@/components/admin/roadmap-panel";
 import { cn } from "@/lib/utils";
+import { ResizeHandle, usePersistedSize } from "@/components/ui/resizable-panel";
 
 type AdminTab =
   | "overview"
   | "ai"
   | "storage"
+  | "external-artworks"
   | "categories"
   | "tags"
   | "settings"
@@ -46,6 +50,7 @@ const NAV_ITEMS: Array<{
   { id: "overview", label: "概览", sub: "Overview", icon: LayoutDashboard },
   { id: "ai", label: "AI 渠道", sub: "Gemini / OAI", icon: Sparkles },
   { id: "storage", label: "存储源", sub: "S3 / DAV", icon: HardDrive },
+  { id: "external-artworks", label: "外部素材采集", sub: "图库", icon: FolderSearch },
   { id: "categories", label: "分类管理", sub: "Categories", icon: ListTree },
   { id: "tags", label: "标签管理", sub: "Quick Tags", icon: Tags },
   { id: "settings", label: "站点设置", sub: "Settings", icon: Sliders },
@@ -65,6 +70,7 @@ function AdminConsoleInner() {
       ? initialTabParam
       : "overview"
   );
+  const sidebarWidth = usePersistedSize("refbox.adminSidebarW", 240, 190, 360);
 
   React.useEffect(() => {
     if (initialTabParam && VALID_TABS.has(initialTabParam)) {
@@ -86,21 +92,22 @@ function AdminConsoleInner() {
     return <ForbiddenGate description="当前账号为普通用户，无法访问站点管理后台。" />;
   }
 
+  const STEP_BG = ["bg-g1", "bg-g2", "bg-g3", "bg-g4", "bg-g5"] as const;
+
   return (
-    <div className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-      <PageHeader
-        eyebrow="Admin Console"
-        title="管理后台"
-        description={`${site?.siteName ?? "RefBox"} 站点配置、AI 生图渠道、存储源与成员权限控制。`}
-        className="mb-8"
+    <div className="flex w-full flex-1 flex-col bg-g0">
+      <SectionHero
+        number="05"
+        eyebrow="Admin Console / 管理后台"
+        title="系统配置与权限管理。"
       />
 
       {/* Mobile horizontal scroll tabs */}
       <nav
         aria-label="管理后台导航"
-        className="no-scrollbar mb-6 flex gap-1.5 overflow-x-auto pb-1 lg:hidden"
+        className="no-scrollbar flex overflow-x-auto border-b border-line bg-g0 lg:hidden"
       >
-        {NAV_ITEMS.map((item) => {
+        {NAV_ITEMS.map((item, idx) => {
           const Icon = item.icon;
           const active = tab === item.id;
           return (
@@ -109,27 +116,40 @@ function AdminConsoleInner() {
               type="button"
               onClick={() => setTab(item.id)}
               className={cn(
-                "inline-flex shrink-0 items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-medium transition-all duration-150 active:scale-[0.98]",
+                "inline-flex h-11 shrink-0 items-center gap-2 border-r border-line px-4 text-xs font-medium transition-colors",
                 active
-                  ? "border-amber/40 bg-amber/10 text-ivory"
-                  : "border-white/[0.08] bg-white/[0.02] text-muted hover:text-ivory"
+                  ? "bg-accent font-semibold text-black"
+                  : cn(STEP_BG[idx % 5], "text-muted hover:text-fg")
               )}
             >
-              <Icon className={cn("size-3.5", active && "text-amber")} />
+              <Icon className="size-3.5" />
               {item.label}
             </button>
           );
         })}
       </nav>
 
-      <div className="flex flex-col gap-8 lg:flex-row">
-        {/* Desktop left sidebar */}
-        <aside className="hidden w-56 shrink-0 lg:block">
-          <nav
-            aria-label="管理后台侧栏"
-            className="sticky top-24 flex flex-col gap-1 rounded-2xl border border-white/[0.08] bg-surface p-2"
-          >
-            {NAV_ITEMS.map((item) => {
+      <div
+        className="grid flex-1 grid-cols-1 lg:grid-cols-[var(--admin-sidebar-w,240px)_1fr]"
+        style={
+          {
+            "--admin-sidebar-w": `${sidebarWidth.size}px`,
+          } as React.CSSProperties
+        }
+      >
+        {/* Desktop resizable left sidebar */}
+        <aside className="relative hidden border-r border-line bg-g0 py-6 lg:block">
+          <ResizeHandle
+            axis="x"
+            edge="right"
+            decorated
+            onDelta={sidebarWidth.adjustBy}
+            onReset={sidebarWidth.reset}
+            className="hidden lg:block"
+          />
+          <div className="swiss-mono px-6 pb-2.5">Console</div>
+          <nav aria-label="管理后台侧栏" className="flex flex-col border-t border-line">
+            {NAV_ITEMS.map((item, idx) => {
               const Icon = item.icon;
               const active = tab === item.id;
               return (
@@ -138,17 +158,17 @@ function AdminConsoleInner() {
                   type="button"
                   onClick={() => setTab(item.id)}
                   className={cn(
-                    "flex items-center justify-between rounded-xl px-3 py-2.5 text-left transition-all duration-150 active:scale-[0.98]",
+                    "flex h-[42px] items-center justify-between border-b border-line px-6 text-left transition-colors",
                     active
-                      ? "bg-white/[0.08] text-ivory shadow-[0_1px_0_rgba(255,255,255,0.06)_inset]"
-                      : "text-muted hover:bg-white/[0.04] hover:text-ivory"
+                      ? "bg-g1 text-fg shadow-[inset_0_0_0_1px_var(--accent)]"
+                      : cn(STEP_BG[idx % 5], "text-muted hover:text-fg")
                   )}
                 >
-                  <span className="flex items-center gap-2.5 text-[13.5px] font-medium">
-                    <Icon className={cn("size-4", active ? "text-amber" : "text-muted")} />
+                  <span className="flex items-center gap-2.5 text-[13px] font-medium">
+                    <Icon className={cn("size-4", active ? "text-accent" : "text-muted")} />
                     {item.label}
                   </span>
-                  <span className="text-[10.5px] text-subtle">{item.sub}</span>
+                  <span className="font-mono text-[10px] uppercase text-subtle">{item.sub}</span>
                 </button>
               );
             })}
@@ -156,10 +176,11 @@ function AdminConsoleInner() {
         </aside>
 
         {/* Active panel */}
-        <section key={tab} className="min-w-0 flex-1 animate-slide-up">
+        <section key={tab} className="min-w-0 flex-1 animate-tab-in p-6 sm:p-8">
           {tab === "overview" && <OverviewPanel />}
           {tab === "ai" && <AiProvidersPanel />}
           {tab === "storage" && <StoragePanel />}
+          {tab === "external-artworks" && <ExternalArtworksPanel />}
           {tab === "categories" && <CategoriesPanel />}
           {tab === "tags" && <TagsPanel />}
           {tab === "settings" && <SettingsPanel />}

@@ -273,9 +273,7 @@ export function TagMatrixPanel({
 
     const el = nodeElsRef.current.get(node.name);
     if (el) {
-      el.classList.remove("animate-[tag-target-lock_1.05s_ease-out]");
-      void el.offsetWidth;
-      el.classList.add("animate-[tag-target-lock_1.05s_ease-out]");
+      el.focus({ preventScroll: true });
     }
   }, []);
 
@@ -356,9 +354,9 @@ export function TagMatrixPanel({
         const line = document.createElement("span");
         line.style.position = "absolute";
         line.style.pointerEvents = "none";
-        line.style.background = "#38bdf8";
+        line.style.background = "var(--accent, #FF4D00)";
         line.style.opacity = opacity.toFixed(3);
-        line.style.transition = "background-color 0.14s ease, opacity 0.14s ease, height 0.14s ease, width 0.14s ease";
+        line.style.transition = "opacity 0.14s ease, height 0.14s ease, width 0.14s ease";
 
         if (c.dir === "top") {
           beacon.style.top = "0px";
@@ -412,13 +410,13 @@ export function TagMatrixPanel({
 
         beacon.addEventListener("mouseenter", () => {
           line.style.opacity = "1";
-          line.style.background = "#e8be6a";
+          line.style.background = "var(--accent, #FF4D00)";
           if (c.horiz) line.style.height = "3px";
           else line.style.width = "3px";
         });
         beacon.addEventListener("mouseleave", () => {
           line.style.opacity = opacity.toFixed(3);
-          line.style.background = "#38bdf8";
+          line.style.background = "var(--accent, #FF4D00)";
           if (c.horiz) line.style.height = "2px";
           else line.style.width = "2px";
         });
@@ -691,36 +689,26 @@ export function TagMatrixPanel({
   return (
     <aside
       aria-label="标签选择系统"
-      className="relative flex w-full shrink-0 flex-col overflow-hidden border border-[#2d384b] bg-[#0c0f14] select-none rounded-none lg:sticky lg:top-20 lg:w-[384px] lg:border-l-0"
+      className="relative flex w-full shrink-0 flex-col overflow-hidden border-b border-line bg-g0 select-none rounded-none"
     >
-      {/* L-shaped sharp tech corner brackets */}
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute top-0 left-0 z-20 h-2 w-2 border-t border-l border-[#e8be6a]"
-      />
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute right-0 bottom-0 z-20 h-2 w-2 border-r border-b border-[#38bdf8]"
-      />
-
-      <div inert={isResizing} className={cn("shrink-0", isResizing && "blur-[4px]")}>
+      <div inert={isResizing} className="shrink-0">
         {/* Row 1: Fixed ALL + Horizontal Scrollable Primary Categories (40px) */}
-        <div className="flex h-[40px] shrink-0 items-stretch border-b border-[#2d384b] bg-[#0c0f14]">
+        <div className="flex h-[40px] shrink-0 items-stretch border-b border-line bg-g0">
           <button
             type="button"
             onClick={() => handleCategoryClick("ALL")}
             className={cn(
-              "relative flex w-[84px] shrink-0 items-center justify-center gap-1 border-r border-[#2d384b] px-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors rounded-none",
+              "relative flex w-[84px] shrink-0 items-center justify-center gap-1 border-r border-line px-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors rounded-none",
               category === "ALL"
-                ? "bg-[#e8be6a]/[0.14] text-[#e8be6a] after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-[#e8be6a]"
-                : "bg-[#121721] text-[#8c98ab] hover:bg-[#171e2b] hover:text-[#eef2f7]"
+                ? "bg-g2 text-accent after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-accent"
+                : "bg-g1 text-muted hover:bg-g2 hover:text-fg"
             )}
           >
             <span>全部</span>
             <span
               className={cn(
                 "font-mono text-[10px] tabular-nums",
-                category === "ALL" ? "text-[#e8be6a]" : "text-[#566173]"
+                category === "ALL" ? "text-accent" : "text-subtle"
               )}
             >
               {counts?.ALL ?? "·"}
@@ -758,23 +746,23 @@ export function TagMatrixPanel({
                     handleCategoryClick(c.value);
                   }}
                   className={cn(
-                    "relative flex shrink-0 items-center gap-1.5 border-r border-[#1f2735] px-2.5 text-xs whitespace-nowrap transition-colors rounded-none",
+                    "relative flex shrink-0 items-center gap-1.5 border-r border-line px-2.5 text-xs whitespace-nowrap transition-colors rounded-none",
                     active
-                      ? "bg-[#121721] text-[#e8be6a] after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-[#e8be6a]"
-                      : "bg-transparent text-[#8c98ab] hover:bg-[#121721] hover:text-[#eef2f7]"
+                      ? "bg-g2 text-accent after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-accent"
+                      : "bg-transparent text-muted hover:bg-g1 hover:text-fg"
                   )}
                 >
-                  <span className={cn("size-1.5 shrink-0 rounded-none", c.dot)} style={{ backgroundColor: c.color }} />
+                  <span className="size-1.5 shrink-0 rounded-none" style={{ backgroundColor: c.color }} />
                   <span>
                     {c.zh}
                     {c.en && (
-                      <span className="ml-1 text-[10px] text-[#566173]">{c.en}</span>
+                      <span className="ml-1 text-[10px] text-subtle">{c.en}</span>
                     )}
                   </span>
                   <span
                     className={cn(
                       "font-mono text-[10px] tabular-nums",
-                      active ? "text-[#e8be6a]" : "text-[#566173]"
+                      active ? "text-accent" : "text-subtle"
                     )}
                   >
                     {count ?? "·"}
@@ -796,10 +784,10 @@ export function TagMatrixPanel({
             disabled={selectedTags.length === 0}
             onClick={onClearTags}
             className={cn(
-              "flex h-full w-[84px] shrink-0 flex-col items-center justify-center gap-1 border-r border-[#2d384b] px-1.5 font-mono text-[11px] leading-tight transition-colors rounded-none",
+              "flex h-full w-[84px] shrink-0 flex-col items-center justify-center gap-1 border-r border-line px-1.5 font-mono text-[11px] leading-tight transition-colors rounded-none",
               selectedTags.length > 0
-                ? "bg-[#121721] text-[#38bdf8] hover:bg-[#fb7185]/15 hover:text-[#fb7185]"
-                : "cursor-default bg-[#0c0f14] text-[#566173]"
+                ? "bg-g1 text-accent hover:bg-danger hover:text-black"
+                : "cursor-default bg-g0 text-subtle"
             )}
           >
             <span>✕</span>
@@ -810,18 +798,19 @@ export function TagMatrixPanel({
             ref={viewportRef}
             tabIndex={0}
             aria-label="次级标签二维面板"
-            className="relative h-full flex-1 cursor-grab overflow-hidden bg-[#07080b] touch-none outline-none"
+            className="relative h-full flex-1 cursor-grab overflow-hidden bg-g0 touch-none outline-none"
           >
             <div
               ref={canvasRef}
               style={{ width: layout.canvasW, height: layout.canvasH }}
               className="absolute top-0 left-0 z-[2] origin-top-left will-change-transform"
             >
-              {layout.nodes.map((node) => {
+              {layout.nodes.map((node, idx) => {
                 const selected = selectedSet.has(node.name.toLowerCase());
                 const count = selectedTags.length === 0
                   ? node.count
                   : matchingTagCounts ? matchingTagCounts[node.tagId] ?? 0 : null;
+                const stepBg = ["bg-g1", "bg-g2", "bg-g3", "bg-g4", "bg-g5"][idx % 5];
                 return (
                   <button
                     key={node.name}
@@ -842,25 +831,26 @@ export function TagMatrixPanel({
                     }}
                     style={{ left: node.x, top: node.y }}
                     className={cn(
-                      "absolute flex h-[39px] w-[105px] -translate-x-1/2 -translate-y-1/2 items-center justify-between gap-1.5 border px-[9px] text-xs transition-[border-color,background-color,box-shadow,color] duration-100 rounded-none",
+                      "absolute flex h-[39px] w-[105px] -translate-x-1/2 -translate-y-1/2 items-center justify-between gap-1.5 border px-[9px] text-xs transition-colors duration-100 rounded-none",
                       selected
-                        ? "z-[5] border-[#38bdf8] bg-[#38bdf8]/[0.18] text-white shadow-[inset_0_0_0_1px_rgba(56,189,248,0.45),0_0_12px_rgba(56,189,248,0.22)]"
-                        : node.isQuick
-                          ? "border-[#1f2735] bg-[#141a26] text-[#eef2f7] hover:z-[4] hover:border-[#e8be6a] hover:bg-[#171e2b]"
-                          : "border-[#1f2735] bg-[#121721] text-[#eef2f7] hover:z-[4] hover:border-[#e8be6a] hover:bg-[#171e2b]"
+                        ? "z-[5] border-accent bg-accent font-semibold text-black"
+                        : cn(
+                            "border-line text-fg hover:z-[4] hover:border-accent hover:bg-g2",
+                            node.isQuick ? "bg-g2" : stepBg
+                          )
                     )}
                   >
-                    {node.isQuick && (
+                    {node.isQuick && !selected && (
                       <span
                         aria-hidden="true"
-                        className="pointer-events-none absolute top-0 left-0 h-1 w-1 bg-[#e8be6a]"
+                        className="pointer-events-none absolute top-0 left-0 h-1 w-1 bg-accent"
                       />
                     )}
                     <span className="truncate font-medium">{node.name}</span>
                     <span
                       className={cn(
                         "shrink-0 font-mono text-[10px] tabular-nums",
-                        selected ? "text-[#38bdf8]" : "text-[#566173]"
+                        selected ? "text-black" : "text-muted"
                       )}
                     >
                       {count ?? "…"}
@@ -871,7 +861,7 @@ export function TagMatrixPanel({
             </div>
 
             {layout.nodes.length === 0 && (
-              <div className="pointer-events-none absolute inset-0 z-[3] flex items-center justify-center font-mono text-[11px] text-[#566173]">
+              <div className="pointer-events-none absolute inset-0 z-[3] flex items-center justify-center font-mono text-[11px] text-subtle">
                 当前分类暂无可用标签
               </div>
             )}
@@ -895,7 +885,7 @@ export function TagMatrixPanel({
         aria-valuetext={`显示 ${visibleRows} 行标签`}
         tabIndex={0}
         title="上下拖动调整标签面板高度"
-        className="group relative z-20 flex h-6 shrink-0 cursor-ns-resize touch-none items-center justify-center border-t border-[#2d384b] bg-[#0c0f14] outline-none focus-visible:bg-[#171e2b]"
+        className="group relative z-20 flex h-5 shrink-0 cursor-ns-resize touch-none items-center justify-center border-t border-line bg-g1 outline-none focus-visible:bg-g2"
         onPointerDown={startResize}
         onPointerMove={moveResize}
         onPointerUp={(event) => finishResize(event, true)}
@@ -916,8 +906,8 @@ export function TagMatrixPanel({
         <span
           aria-hidden="true"
           className={cn(
-            "pointer-events-none h-[3px] w-9 rounded-full bg-[#566173] group-hover:bg-[#e8be6a] group-focus-visible:bg-[#e8be6a]",
-            isResizing && "bg-[#e8be6a]"
+            "pointer-events-none h-[2px] w-10 rounded-none bg-subtle group-hover:bg-accent group-focus-visible:bg-accent",
+            isResizing && "bg-accent"
           )}
         />
       </div>

@@ -8,7 +8,7 @@ import { encryptSecret } from "@/lib/crypto";
 
 export type RefBoxDb = BetterSQLite3Database<typeof schema>;
 
-const CURRENT_SCHEMA_VERSION = 5;
+const CURRENT_SCHEMA_VERSION = 8;
 
 interface DbContainer {
   dbPath: string;
@@ -114,6 +114,7 @@ CREATE TABLE IF NOT EXISTS prompts (
   source_meta TEXT,
   author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   is_featured INTEGER NOT NULL DEFAULT 0,
+  is_nsfw INTEGER NOT NULL DEFAULT 0,
   copy_count INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
@@ -324,6 +325,37 @@ function ensureSchemaMigrations(sqlite: Database.Database): void {
         CREATE INDEX IF NOT EXISTS idx_jobs_owner_group_created
           ON generation_jobs(user_id, coalesce(group_id, id), created_at);
         PRAGMA user_version = 5;
+      `);
+    }
+    if (Number(sqlite.pragma("user_version", { simple: true })) < 6) {
+      const promptColumns = sqlite.prepare("PRAGMA table_info(prompts)").all() as Array<{ name: string }>;
+      if (!promptColumns.some(({ name }) => name === "external_source_key")) {
+        sqlite.exec("ALTER TABLE prompts ADD COLUMN external_source_key TEXT");
+      }
+      sqlite.exec(`
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_prompts_external_source_key ON prompts(external_source_key);
+        PRAGMA user_version = 6;
+      `);
+    }
+    if (Number(sqlite.pragma("user_version", { simple: true })) < 7) {
+      sqlite.exec(`
+        CREATE TABLE IF NOT EXISTS pixabay_search_cache (
+          query_key TEXT PRIMARY KEY NOT NULL,
+          response_json TEXT NOT NULL,
+          expires_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_pixabay_search_expiry ON pixabay_search_cache(expires_at);
+        PRAGMA user_version = 7;
+      `);
+    }
+    if (Number(sqlite.pragma("user_version", { simple: true })) < 8) {
+      const promptColumns = sqlite.prepare("PRAGMA table_info(prompts)").all() as Array<{ name: string }>;
+      if (!promptColumns.some(({ name }) => name === "is_nsfw")) {
+        sqlite.exec("ALTER TABLE prompts ADD COLUMN is_nsfw INTEGER NOT NULL DEFAULT 0");
+      }
+      sqlite.exec(`
+        CREATE INDEX IF NOT EXISTS idx_prompts_is_nsfw ON prompts(is_nsfw);
+        PRAGMA user_version = 8;
       `);
     }
   }).immediate();

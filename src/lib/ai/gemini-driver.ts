@@ -2,9 +2,9 @@ import { fetchAiResponse, parseAiProviderUrl } from "./outbound";
 import {
   buildAssistPrompts,
   buildGenerationPrompt,
-  extractJsonFromText,
-  sanitizeCategory,
-  sanitizeTags,
+  consumeSseDataStream,
+  createLinkedTimeoutSignal,
+  parseAssistResultPayload,
 } from "./prompt-builder";
 import {
   DEFAULT_GEMINI_BASE_URL,
@@ -353,24 +353,100 @@ export async function assistWithGemini(
     .join("\n")
     .trim();
 
-  const parsed = extractJsonFromText(rawText);
+  return parseAssistResultPayload(rawText, input, modelId);
+}
 
-  return {
-    title: typeof parsed.title === "string" ? parsed.title.trim().slice(0, 100) : undefined,
-    category: sanitizeCategory(parsed.category),
-    promptZh:
-      typeof parsed.promptZh === "string"
-        ? parsed.promptZh.trim()
-        : input.promptZh ?? "",
-    promptEn:
-      typeof parsed.promptEn === "string"
-        ? parsed.promptEn.trim()
-        : input.promptEn ?? "",
-    negativePrompt:
-      typeof parsed.negativePrompt === "string"
-        ? parsed.negativePrompt.trim()
-        : undefined,
-    tags: sanitizeTags(parsed.tags),
-    modelId,
-  };
+export async function assistWithGeminiStream(
+  provider: DecryptedAiProvider,
+  input: DriverAssistInput & {
+    signal?: AbortSignal;
+    onDelta: (chunk: string) => void;
+  }
+): Promise<DriverAssistResult> {
+  const root = normalizeGeminiRootUrl(provider.baseUrl);
+  const modelId = resolveGeminiAssistModel(provider, input.modelId);
+  const { system, user } = buildAssistPrompts(input);
+
+  const parts: Array<Record<string, unknown>> = [];
+  if (input.image) {
+    parts.push({
+      inlineData: {
+        mimeType: input.image.mimeType,
+        data: input.image.buffer.toString("base64"),
+      },
+    });
+  }
+  parts.push({ text: user });
+
+  const sendStream = async (useJsonMime: boolean, signal: AbortSignal) =>
+    fetchAiResponse(
+      `${root}/v1beta/models/${encodeURIComponent(modelId)}:streamGenerateContent?alt=sse`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": provider.apiKey,
+        },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents: [{ role: "user", parts }],
+          generationConfig: {
+            temperature: 0.4,
+            ...(useJsonMime ? { responseMimeType: "application/json" } : {}),
+          },
+        }),
+        signal,
+      }
+    );
+
+  const { signal, cleanup } = createLinkedTimeoutSignal(input.signal, 90_000);
+  try {
+    let res = await sendStream(true, signal);
+    if (!res.ok && res.status === 400) {
+      res = await sendStream(false, signal);
+    }
+    if (!res.ok) {
+      const msg = await readErrorMessage(res);
+      throw new Error(`Gemini AI 助手调用失败 (${res.status}): ${msg}`);
+    }
+
+    const contentType = res.headers.get("content-type")?.toLowerCase() ?? "";
+    if (!res.body || contentType.includes("application/json")) {
+      const data = (await res.json()) as {
+        candidates?: Array<{
+          content?: { parts?: Array<{ text?: string }> };
+        }>;
+      };
+      const rawText = (data.candidates?.[0]?.content?.parts ?? [])
+        .map((p) => p.text || "")
+        .join("\n")
+        .trim();
+      if (rawText) input.onDelta(rawText);
+      return parseAssistResultPayload(rawText, input, modelId);
+    }
+
+    let rawText = "";
+    await consumeSseDataStream(res.body, (payload) => {
+      try {
+        const chunk = JSON.parse(payload) as {
+          candidates?: Array<{
+            content?: { parts?: Array<{ text?: string }> };
+          }>;
+        };
+        const text = (chunk.candidates?.[0]?.content?.parts ?? [])
+          .map((p) => p.text || "")
+          .join("");
+        if (text) {
+          rawText += text;
+          input.onDelta(text);
+        }
+      } catch {
+        // ignore partial non-JSON SSE keepalives
+      }
+    });
+
+    return parseAssistResultPayload(rawText, input, modelId);
+  } finally {
+    cleanup();
+  }
 }

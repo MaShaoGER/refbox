@@ -6,6 +6,7 @@ export type UserStatus = "ACTIVE" | "DISABLED";
 export type PromptSourceType =
   | "MANUAL"
   | "WEBDAV_IMPORT"
+  | "EXTERNAL_IMPORT"
   | "GENERATED"
   | "API";
 export type PromptSortOption = "latest" | "popular" | "featured" | "oldest";
@@ -89,6 +90,46 @@ export interface PromptAuthorDTO {
   avatarUrl: string | null;
 }
 
+export interface ExternalArtworkCredit {
+  collection: string;
+  creator: string | null;
+  originalUrl: string;
+  license: "CC0";
+  checkedAt: number;
+}
+
+export interface ExternalArtwork {
+  id: number;
+  title: string;
+  creator: string | null;
+  originalUrl: string;
+  previewUrl: string;
+  importedPromptId: string | null;
+}
+
+export interface ExternalArtworkSearchResponse {
+  items: ExternalArtwork[];
+  page: number;
+  hasNext: boolean;
+}
+
+export interface PixabaySearchResponse {
+  items: {
+    id: number;
+    tags: string;
+    creator: string;
+    originalUrl: string;
+    previewUrl: string;
+  }[];
+  page: number;
+  hasNext: boolean;
+}
+
+export interface PixabayConfigStatus {
+  configured: boolean;
+  source: "PANEL" | "ENV" | null;
+}
+
 export interface PromptItemDTO {
   id: string;
   title: string;
@@ -105,10 +146,12 @@ export interface PromptItemDTO {
   extraMediaIds: string[];
   extraMedia: MediaAssetDTO[];
   sourceType: PromptSourceType;
+  externalCredit?: ExternalArtworkCredit;
   authorId: string;
   author: PromptAuthorDTO;
   tags: TagDTO[];
   isFeatured: boolean;
+  isNsfw: boolean;
   copyCount: number;
   canEdit: boolean;
   createdAt: number;
@@ -657,6 +700,29 @@ export interface GenerationHistoryDetail {
   totalPages: number;
 }
 
+export type TargetExtractMode = "FULL" | "PERSON" | "OBJECT";
+
+export interface TargetPoint {
+  x: number;
+  y: number;
+}
+
+export interface AssistContextFragment {
+  roleKey: string;
+  roleLabel: string;
+  detail: string;
+  hasImage?: boolean;
+}
+
+export interface AssistExistingFields {
+  title?: string;
+  category?: string;
+  promptZh?: string;
+  promptEn?: string;
+  negativePrompt?: string;
+  tags?: string[];
+}
+
 export interface AiAssistRequest {
   action: AiAssistAction;
   providerId?: string;
@@ -666,6 +732,12 @@ export interface AiAssistRequest {
   promptEn?: string;
   category?: PromptCategory;
   mediaId?: string;
+  imageDataUrl?: string;
+  extractMode?: TargetExtractMode;
+  targetPoint?: TargetPoint | null;
+  targetHint?: string;
+  existingFields?: AssistExistingFields;
+  contextFragments?: AssistContextFragment[];
 }
 
 export interface AiAssistResponse {
@@ -676,8 +748,42 @@ export interface AiAssistResponse {
   negativePrompt?: string;
   tags?: string[];
   aspectRatio?: string | null;
+  insight?: string;
+  needsClarification?: boolean;
+  clarificationQuestion?: string;
+  clarificationCandidates?: string[];
   providerName: string;
   modelId: string;
+}
+
+export type AiAssistStreamEvent =
+  | { type: "step"; step: string; detail?: string }
+  | { type: "insight"; insight: string }
+  | { type: "delta"; text: string }
+  | {
+      type: "clarify";
+      question: string;
+      candidates: string[];
+      insight?: string;
+    }
+  | { type: "result"; data: AiAssistResponse }
+  | { type: "error"; message: string; code?: string };
+
+export interface ExtractSubjectRequest {
+  mediaId?: string;
+  imageDataUrl?: string;
+  extractMode: "PERSON" | "OBJECT";
+  targetPoint?: TargetPoint | null;
+  targetHint?: string;
+  providerId?: string;
+  modelId?: string;
+}
+
+export interface ExtractSubjectResponse {
+  imageDataUrl: string;
+  mimeType: string;
+  modelId: string;
+  providerName: string;
 }
 
 export interface GenerationParamsFillResponse {

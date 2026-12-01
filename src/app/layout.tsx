@@ -2,6 +2,8 @@ import type { Metadata, Viewport } from "next";
 import { Toaster } from "sonner";
 import { AuthProvider } from "@/components/auth-provider";
 import { CategoryCatalogProvider } from "@/components/category-catalog";
+import { NsfwProvider } from "@/components/nsfw-provider";
+import { SectionThemeProvider } from "@/components/section-theme";
 import { Navbar } from "@/components/navbar";
 import { GlobalReferenceEditor } from "@/components/gallery/global-reference-editor";
 import "./globals.css";
@@ -13,7 +15,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#09090B",
+  themeColor: "#0E0F10",
   colorScheme: "dark",
   width: "device-width",
   initialScale: 1,
@@ -22,14 +24,16 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="zh-CN" className="dark" suppressHydrationWarning>
-      <body className="min-h-dvh bg-canvas text-ivory antialiased">
+      <body className="min-h-dvh bg-g0 text-fg antialiased">
         <AuthProvider>
           <CategoryCatalogProvider>
-            <div className="studio-grain relative flex min-h-dvh flex-col">
-              <Navbar />
-              <main className="flex flex-1 flex-col">{children}</main>
-            </div>
-            <GlobalReferenceEditor />
+            <NsfwProvider>
+              <SectionThemeProvider>
+                <Navbar />
+                <main className="flex flex-1 flex-col">{children}</main>
+              </SectionThemeProvider>
+              <GlobalReferenceEditor />
+            </NsfwProvider>
           </CategoryCatalogProvider>
         </AuthProvider>
         <Toaster
@@ -39,9 +43,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           closeButton
           toastOptions={{
             style: {
-              background: "#17171B",
-              border: "1px solid rgba(255,255,255,0.08)",
-              color: "#F5F0E6",
+              background: "#1A1C1D",
+              border: "1px solid #2A2C2E",
+              color: "#ECEBE8",
+              borderRadius: "0px",
+              boxShadow: "none",
             },
           }}
         />

@@ -3,21 +3,22 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 export const badgeVariants = cva(
-  "inline-flex items-center gap-1 whitespace-nowrap rounded-full border font-medium leading-none [&_svg]:size-3 [&_svg]:shrink-0",
+  "inline-flex items-center gap-1 whitespace-nowrap rounded-none border font-mono uppercase leading-none tracking-[0.06em] [&_svg]:size-3 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
-        default: "border-white/[0.08] bg-white/[0.06] text-ivory/85",
-        solid: "border-transparent bg-black/55 text-ivory backdrop-blur-md",
-        amber: "border-amber/25 bg-amber/10 text-amber",
-        success: "border-emerald-400/20 bg-emerald-400/10 text-emerald-300",
-        danger: "border-red-400/20 bg-red-400/10 text-red-300",
-        info: "border-sky-400/20 bg-sky-400/10 text-sky-300",
-        muted: "border-white/[0.06] bg-transparent text-muted",
+        default: "border-line bg-g1 text-muted",
+        solid: "border-line bg-g0 text-fg",
+        amber: "border-accent bg-transparent text-accent",
+        accent: "border-accent bg-transparent text-accent",
+        success: "border-[#00B8A9] bg-transparent text-[#00B8A9]",
+        danger: "border-danger bg-transparent text-danger",
+        info: "border-[#3D7BFF] bg-transparent text-[#3D7BFF]",
+        muted: "border-line bg-transparent text-subtle",
       },
       size: {
-        sm: "h-5 px-2 text-[10.5px]",
-        md: "h-6 px-2.5 text-xs",
+        sm: "h-5 px-2 text-[11px]",
+        md: "h-6 px-2.5 text-[11px]",
       },
     },
     defaultVariants: { variant: "default", size: "md" },

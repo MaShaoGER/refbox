@@ -8,6 +8,7 @@ import {
   users,
 } from "@/db/schema";
 import { generateId } from "@/lib/crypto";
+import { clevelandCreditSchema } from "@/lib/external-artworks/cleveland";
 import { canEditPrompt, canViewMedia, VISIBILITY_RANK } from "@/lib/permissions";
 import { getPublicSiteSettings } from "@/lib/settings";
 import type {
@@ -215,6 +216,14 @@ export function hydratePrompts(
     const extraMedia = extraIds
       .map((id) => mediaMap.get(id))
       .filter((m): m is MediaAssetDTO => Boolean(m));
+    let externalCredit: PromptItemDTO["externalCredit"];
+    if (row.sourceType === "EXTERNAL_IMPORT" && row.sourceMeta) {
+      try {
+        externalCredit = clevelandCreditSchema.safeParse(JSON.parse(row.sourceMeta)).data;
+      } catch {
+        // A damaged metadata record should not hide the card.
+      }
+    }
 
     return {
       id: row.id,
@@ -232,6 +241,7 @@ export function hydratePrompts(
       extraMediaIds: extraIds,
       extraMedia,
       sourceType: row.sourceType,
+      ...(externalCredit ? { externalCredit } : {}),
       authorId: row.authorId,
       author: {
         id: author.id,
@@ -241,6 +251,7 @@ export function hydratePrompts(
       },
       tags: tagsByPrompt.get(row.id) ?? [],
       isFeatured: row.isFeatured,
+      isNsfw: Boolean(row.isNsfw),
       copyCount: row.copyCount,
       canEdit: canEditPrompt(viewer, row),
       createdAt: row.createdAt,

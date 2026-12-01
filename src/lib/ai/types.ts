@@ -3,8 +3,12 @@ import type {
   AiProviderCapability,
   AiProviderScope,
   AiProviderType,
+  AssistContextFragment,
+  AssistExistingFields,
   GenerationMode,
   PromptCategory,
+  TargetExtractMode,
+  TargetPoint,
 } from "@/types/api";
 
 export interface InputReferenceImage {
@@ -37,6 +41,11 @@ export interface DriverAssistInput {
   promptEn?: string;
   category?: PromptCategory;
   image?: { buffer: Buffer; mimeType: string };
+  extractMode?: TargetExtractMode;
+  targetPoint?: TargetPoint | null;
+  targetHint?: string;
+  existingFields?: AssistExistingFields;
+  contextFragments?: AssistContextFragment[];
 }
 
 export interface DriverAssistResult {
@@ -46,6 +55,10 @@ export interface DriverAssistResult {
   promptEn: string;
   negativePrompt?: string;
   tags?: string[];
+  insight?: string;
+  needsClarification?: boolean;
+  clarificationQuestion?: string;
+  clarificationCandidates?: string[];
   modelId: string;
 }
 

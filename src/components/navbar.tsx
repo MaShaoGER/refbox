@@ -5,23 +5,27 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   ChevronDown,
-  Compass,
+  Eye,
+  EyeOff,
   FolderHeart,
-  LayoutDashboard,
   LogIn,
   LogOut,
   Menu,
   Plus,
   Shield,
   UserRound,
-  Wand2,
   X,
 } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { DURATION, EASE_EXIT, EASE_INDUSTRIAL, SPRING_TACTILE } from "@/lib/motion";
 import { useAuth } from "@/components/auth-provider";
+import { useNsfw } from "@/components/nsfw-provider";
 import { Brand } from "@/components/brand";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { ResizeHandle, usePersistedSize } from "@/components/ui/resizable-panel";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -43,7 +47,7 @@ export function UserAvatar({
   return (
     <span
       className={cn(
-        "inline-flex size-8 shrink-0 items-center justify-center rounded-full border border-white/[0.1] bg-gradient-to-br from-amber/30 to-white/[0.04] text-[13px] font-semibold text-ivory",
+        "inline-flex size-7 shrink-0 items-center justify-center rounded-none bg-fg text-[12px] font-bold text-black",
         className
       )}
     >
@@ -54,17 +58,27 @@ export function UserAvatar({
 
 export function Navbar() {
   const { user, site, isAdmin, loading, logout } = useAuth();
+  const { showNsfw, setShowNsfw } = useNsfw();
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = React.useState(false);
+  const brandWidth = usePersistedSize("refbox.navBrandW", 240, 160, 380);
   const siteName = site?.siteName ?? "RefBox";
   const allowRegister = site ? site.registrationMode !== "ADMIN_ONLY" : false;
+
+  const handleToggleNsfw = () => {
+    const next = !showNsfw;
+    setShowNsfw(next);
+    toast.message(
+      next ? "已开启 NSFW 内容显示" : "已隐藏 NSFW 内容、提示词与相关标签"
+    );
+  };
 
   React.useEffect(() => setMobileOpen(false), [pathname]);
 
   if (pathname === "/setup") {
     return (
-      <header className="sticky top-0 z-40 h-16 border-b border-white/[0.06] bg-canvas/70 backdrop-blur-xl">
-        <div className="mx-auto flex h-full max-w-[1600px] items-center px-4 sm:px-6">
+      <header className="sticky top-0 z-40 h-14 border-b border-line bg-g0">
+        <div className="flex h-full items-center px-6">
           <Brand name={siteName} />
         </div>
       </header>
@@ -72,19 +86,41 @@ export function Navbar() {
   }
 
   const links = [
-    { href: "/", label: "探索画廊", icon: Compass, active: pathname === "/" },
+    {
+      href: "/",
+      code: "01",
+      label: "探索",
+      color: "#FF4D00",
+      active: pathname === "/",
+    },
     {
       href: "/workbench",
-      label: "生图工作台",
-      icon: Wand2,
-      active: pathname?.startsWith("/workbench") ?? false,
+      code: "02",
+      label: "工作台",
+      color: "#FFC400",
+      active: pathname === "/workbench",
+    },
+    {
+      href: "/workbench/materials",
+      code: "03",
+      label: "素材",
+      color: "#00B8A9",
+      active: pathname?.startsWith("/workbench/materials") ?? false,
+    },
+    {
+      href: "/workbench/history",
+      code: "04",
+      label: "历史",
+      color: "#3D7BFF",
+      active: pathname?.startsWith("/workbench/history") ?? false,
     },
     ...(isAdmin
       ? [
           {
             href: "/admin",
-            label: "管理后台",
-            icon: LayoutDashboard,
+            code: "05",
+            label: "管理",
+            color: "#ECEBE8",
             active: pathname?.startsWith("/admin") ?? false,
           },
         ]
@@ -92,56 +128,79 @@ export function Navbar() {
   ];
 
   return (
-    <header className="sticky top-0 z-40 h-16 border-b border-white/[0.06] bg-canvas/70 backdrop-blur-xl supports-[backdrop-filter]:bg-canvas/55">
-      <div className="mx-auto flex h-full max-w-[1600px] items-center gap-3 px-4 sm:px-6">
-        <Brand name={siteName} />
+    <header className="sticky top-0 z-40 h-14 border-b border-line bg-g0">
+      <div
+        className="flex h-full items-center justify-between md:grid md:grid-cols-[var(--nav-brand-w,240px)_1fr_auto]"
+        style={
+          {
+            "--nav-brand-w": `${brandWidth.size}px`,
+          } as React.CSSProperties
+        }
+      >
+        <div className="relative flex h-full items-center px-4 sm:px-6 md:border-r md:border-line">
+          <ResizeHandle
+            axis="x"
+            edge="right"
+            onDelta={brandWidth.adjustBy}
+            onReset={brandWidth.reset}
+            className="hidden md:block"
+          />
+          <Brand name={siteName} />
+        </div>
 
-        <nav className="ml-6 hidden items-center gap-0.5 md:flex">
-          <Link
-            href="/"
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm transition-colors",
-              pathname === "/" ? "text-ivory" : "text-muted hover:text-ivory"
-            )}
-          >
-            <Compass className="size-4" />
-            探索画廊
-          </Link>
-          <Link
-            href="/workbench"
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm transition-colors",
-              pathname?.startsWith("/workbench")
-                ? "text-amber"
-                : "text-muted hover:text-ivory"
-            )}
-          >
-            <Wand2 className="size-4" />
-            生图工作台
-          </Link>
-          {isAdmin && (
+        <nav className="hidden h-full items-center md:flex" aria-label="主导航">
+          {links.map((item) => (
             <Link
-              href="/admin"
+              key={item.href}
+              href={item.href}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm transition-colors",
-                pathname?.startsWith("/admin") ? "text-ivory" : "text-muted hover:text-ivory"
+                "relative flex h-full items-center gap-2 border-r border-line px-5 text-[13px] transition-colors",
+                item.active ? "text-fg font-medium" : "text-muted hover:bg-g1 hover:text-fg"
               )}
             >
-              <LayoutDashboard className="size-4" />
-              管理后台
+              <span
+                className="font-mono text-[11px] uppercase tracking-[0.08em]"
+                style={{ color: item.active ? item.color : "#5A5C5F" }}
+              >
+                {item.code}
+              </span>
+              <span>{item.label}</span>
+              {item.active && (
+                <motion.span
+                  layoutId="nav-active-bar"
+                  transition={SPRING_TACTILE}
+                  animate={{ backgroundColor: item.color }}
+                  className="absolute inset-x-0 -bottom-px h-[3px]"
+                />
+              )}
             </Link>
-          )}
+          ))}
         </nav>
 
-        <div className="ml-auto flex items-center gap-2">
+        <div className="flex h-full items-center gap-2 px-4 sm:px-6 md:border-l md:border-line">
+          <button
+            type="button"
+            onClick={handleToggleNsfw}
+            aria-pressed={showNsfw}
+            title={showNsfw ? "点击隐藏 NSFW 内容与相关标签" : "点击显示 NSFW 内容"}
+            className={cn(
+              "hidden h-8 items-center gap-1.5 rounded-none border px-2.5 font-mono text-[11px] uppercase tracking-[0.06em] transition-[color,background-color,border-color] duration-150 ease-[var(--ease-press)] sm:inline-flex",
+              showNsfw
+                ? "border-danger/70 bg-danger/10 text-danger hover:bg-danger/15"
+                : "border-line bg-g1 text-muted hover:text-fg"
+            )}
+          >
+            {showNsfw ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
+            NSFW
+          </button>
           {loading ? (
-            <div className="h-8 w-28 animate-pulse rounded-lg bg-white/[0.05]" />
+            <div className="h-7 w-24 bg-g2" />
           ) : user ? (
             <>
               <Button
                 variant="primary"
                 size="sm"
-                className="hidden h-8 sm:inline-flex"
+                className="hidden h-8 px-3 sm:inline-flex"
                 onClick={() => openCreateReference()}
               >
                 <Plus />
@@ -150,7 +209,7 @@ export function Navbar() {
               <Button
                 variant="primary"
                 size="icon-sm"
-                className="sm:hidden"
+                className="size-8 sm:hidden"
                 aria-label="新建参考"
                 onClick={() => openCreateReference()}
               >
@@ -158,26 +217,29 @@ export function Navbar() {
               </Button>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <button className="group flex items-center gap-1.5 rounded-full p-0.5 pr-2 outline-none transition-colors hover:bg-white/[0.06] focus-visible:ring-2 focus-visible:ring-amber/40">
+                  <button className="group flex items-center gap-2 rounded-none px-1.5 py-1 outline-none transition-colors hover:bg-g2 focus-visible:outline-1 focus-visible:outline-accent">
+                    <span className="hidden font-mono text-[11px] uppercase tracking-[0.08em] text-muted sm:inline">
+                      {isAdmin ? "ADMIN" : user.username}
+                    </span>
                     <UserAvatar name={user.displayName || user.username} />
-                    <ChevronDown className="hidden size-3.5 text-muted transition-transform duration-200 group-data-[state=open]:rotate-180 sm:block" />
+                    <ChevronDown className="hidden size-3.5 text-muted transition-transform duration-150 group-data-[state=open]:rotate-180 sm:block" />
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent className="w-60">
                   <DropdownMenuLabel className="flex items-center gap-3 py-2.5">
-                    <UserAvatar name={user.displayName || user.username} className="size-9" />
+                    <UserAvatar name={user.displayName || user.username} className="size-8" />
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <span className="truncate text-sm font-medium text-ivory">
+                        <span className="truncate text-sm font-medium text-fg">
                           {user.displayName || user.username}
                         </span>
                         {isAdmin && (
-                          <Badge variant="amber" size="sm">
+                          <Badge variant="accent" size="sm">
                             ADMIN
                           </Badge>
                         )}
                       </div>
-                      <div className="truncate text-xs text-muted">@{user.username}</div>
+                      <div className="truncate font-mono text-[11px] text-muted">@{user.username}</div>
                     </div>
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator />
@@ -227,7 +289,7 @@ export function Navbar() {
           <Button
             variant="ghost"
             size="icon-sm"
-            className="md:hidden"
+            className="size-8 md:hidden"
             aria-label="菜单"
             onClick={() => setMobileOpen((v) => !v)}
           >
@@ -236,31 +298,75 @@ export function Navbar() {
         </div>
       </div>
 
-      {mobileOpen && (
-        <div className="animate-popover-in border-b border-white/[0.06] bg-canvas/95 px-4 pb-4 pt-2 backdrop-blur-xl md:hidden">
-          <nav className="flex flex-col gap-0.5">
-            {links.map((l) => (
-              <Link
-                key={l.href}
-                href={l.href}
+      <AnimatePresence initial={false}>
+        {mobileOpen && (
+          <motion.div
+            key="mobile-nav"
+            initial={{ opacity: 0, y: -6 }}
+            animate={{
+              opacity: 1,
+              y: 0,
+              transition: { duration: DURATION.base, ease: EASE_INDUSTRIAL },
+            }}
+            exit={{
+              opacity: 0,
+              y: -4,
+              transition: { duration: DURATION.fast, ease: EASE_EXIT },
+            }}
+            className="border-b border-line bg-g1 md:hidden"
+          >
+            <nav className="flex flex-col">
+              {links.map((l, idx) => (
+                <Link
+                  key={l.href}
+                  href={l.href}
+                  className={cn(
+                    "flex items-center gap-3 border-t border-line px-4 py-3 text-sm transition-colors",
+                    idx === 0 && "border-t-0",
+                    l.active ? "bg-g2 text-fg font-medium" : "text-muted hover:bg-g2 hover:text-fg"
+                  )}
+                >
+                  <span
+                    className="font-mono text-[11px] uppercase tracking-[0.08em]"
+                    style={{ color: l.active ? l.color : "#5A5C5F" }}
+                  >
+                    {l.code}
+                  </span>
+                  <span>{l.label}</span>
+                </Link>
+              ))}
+              {!user && allowRegister && (
+                <Link
+                  href="/register"
+                  className="flex items-center gap-3 border-t border-line px-4 py-3 text-sm text-muted transition-colors hover:bg-g2 hover:text-fg"
+                >
+                  <UserRound className="size-4" />
+                  注册账号
+                </Link>
+              )}
+              <button
+                type="button"
+                onClick={handleToggleNsfw}
+                aria-pressed={showNsfw}
                 className={cn(
-                  "flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm",
-                  l.active ? "bg-white/[0.06] text-ivory" : "text-muted"
+                  "flex items-center justify-between border-t border-line px-4 py-3 text-sm transition-colors",
+                  showNsfw
+                    ? "bg-danger/10 text-danger"
+                    : "text-muted hover:bg-g2 hover:text-fg"
                 )}
               >
-                <l.icon className="size-4" />
-                {l.label}
-              </Link>
-            ))}
-            {!user && allowRegister && (
-              <Link href="/register" className="flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm text-muted">
-                <UserRound className="size-4" />
-                注册账号
-              </Link>
-            )}
-          </nav>
-        </div>
-      )}
+                <span className="flex items-center gap-3">
+                  {showNsfw ? <Eye className="size-4" /> : <EyeOff className="size-4" />}
+                  NSFW 内容显示
+                </span>
+                <span className="font-mono text-[11px] uppercase">
+                  {showNsfw ? "ON" : "OFF"}
+                </span>
+              </button>
+            </nav>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </header>
   );
 }

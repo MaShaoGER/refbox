@@ -2,9 +2,9 @@ import { fetchAiResponse, parseAiProviderUrl } from "./outbound";
 import {
   buildAssistPrompts,
   buildGenerationPrompt,
-  extractJsonFromText,
-  sanitizeCategory,
-  sanitizeTags,
+  consumeSseDataStream,
+  createLinkedTimeoutSignal,
+  parseAssistResultPayload,
 } from "./prompt-builder";
 import {
   DEFAULT_OPENAI_BASE_URL,
@@ -737,24 +737,95 @@ export async function assistWithOpenAi(
     choices?: Array<{ message?: { content?: unknown } }>;
   };
   const raw = extractTextFromMessageContent(data.choices?.[0]?.message?.content);
-  const parsed = extractJsonFromText(raw);
+  return parseAssistResultPayload(raw, input, modelId);
+}
 
-  return {
-    title: typeof parsed.title === "string" ? parsed.title.trim().slice(0, 100) : undefined,
-    category: sanitizeCategory(parsed.category),
-    promptZh:
-      typeof parsed.promptZh === "string"
-        ? parsed.promptZh.trim()
-        : input.promptZh ?? "",
-    promptEn:
-      typeof parsed.promptEn === "string"
-        ? parsed.promptEn.trim()
-        : input.promptEn ?? "",
-    negativePrompt:
-      typeof parsed.negativePrompt === "string"
-        ? parsed.negativePrompt.trim()
-        : undefined,
-    tags: sanitizeTags(parsed.tags),
-    modelId,
-  };
+export async function assistWithOpenAiStream(
+  provider: DecryptedAiProvider,
+  input: DriverAssistInput & {
+    signal?: AbortSignal;
+    onDelta: (chunk: string) => void;
+  }
+): Promise<DriverAssistResult> {
+  const v1 = normalizeOpenAiBaseUrl(provider.baseUrl);
+  const modelId = resolveOpenAiAssistModel(provider, input.modelId);
+  const { system, user } = buildAssistPrompts(input);
+
+  const userContent: string | Array<Record<string, unknown>> = input.image
+    ? [
+        { type: "text", text: user },
+        {
+          type: "image_url",
+          image_url: {
+            url: `data:${input.image.mimeType};base64,${input.image.buffer.toString("base64")}`,
+          },
+        },
+      ]
+    : user;
+
+  const sendStream = async (useJsonFormat: boolean, signal: AbortSignal) =>
+    fetchAiResponse(`${v1}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${provider.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: modelId,
+        temperature: 0.4,
+        stream: true,
+        ...(useJsonFormat ? { response_format: { type: "json_object" } } : {}),
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: userContent },
+        ],
+      }),
+      signal,
+    });
+
+  const { signal, cleanup } = createLinkedTimeoutSignal(input.signal, 90_000);
+  try {
+    let res = await sendStream(true, signal);
+    if (!res.ok && res.status === 400) {
+      res = await sendStream(false, signal);
+    }
+    if (!res.ok) {
+      const msg = await readErrorMessage(res);
+      throw new Error(`OpenAI AI 助手调用失败 (${res.status}): ${msg}`);
+    }
+
+    const contentType = res.headers.get("content-type")?.toLowerCase() ?? "";
+    if (!res.body || contentType.includes("application/json")) {
+      const data = (await res.json()) as {
+        choices?: Array<{ message?: { content?: unknown } }>;
+      };
+      const raw = extractTextFromMessageContent(
+        data.choices?.[0]?.message?.content
+      );
+      if (raw) input.onDelta(raw);
+      return parseAssistResultPayload(raw, input, modelId);
+    }
+
+    let rawText = "";
+    await consumeSseDataStream(res.body, (payload) => {
+      try {
+        const chunk = JSON.parse(payload) as {
+          choices?: Array<{ delta?: { content?: unknown } }>;
+        };
+        const delta = extractTextFromMessageContent(
+          chunk.choices?.[0]?.delta?.content
+        );
+        if (delta) {
+          rawText += delta;
+          input.onDelta(delta);
+        }
+      } catch {
+        // ignore partial non-JSON SSE keepalives
+      }
+    });
+
+    return parseAssistResultPayload(rawText, input, modelId);
+  } finally {
+    cleanup();
+  }
 }

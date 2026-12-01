@@ -1,10 +1,14 @@
 import type {
   AiAssistAction,
+  AssistContextFragment,
+  AssistExistingFields,
   GenerationMode,
   PromptCategory,
+  TargetExtractMode,
+  TargetPoint,
 } from "@/types/api";
 import { getReferenceRolePreset } from "./reference-presets";
-import type { InputReferenceImage } from "./types";
+import type { DriverAssistResult, InputReferenceImage } from "./types";
 
 /**
  * Builds the final prompt sent to multimodal image models so that dynamic
@@ -69,18 +73,83 @@ const VALID_CATEGORIES = new Set<PromptCategory>([
   "FULL",
 ]);
 
+function buildTargetExtractDirective(params: {
+  extractMode?: TargetExtractMode;
+  targetPoint?: TargetPoint | null;
+  targetHint?: string;
+}): string[] {
+  const mode = params.extractMode ?? "FULL";
+  const lines: string[] = [];
+  if (mode === "PERSON") {
+    lines.push(
+      "Extraction scope: PERSON ONLY. Focus strictly on the specified person's body orientation, pose, weight distribution, limbs/hands placement, expression, hair, and key outfit traits relevant to the prompt. Omit background scenery, environment clutter, and unrelated objects."
+    );
+  } else if (mode === "OBJECT") {
+    lines.push(
+      "Extraction scope: OBJECT ONLY. Focus strictly on the specified object's form, material, color, silhouette, surface details, and orientation. Omit background scenery and unrelated people or props."
+    );
+  } else {
+    lines.push("Extraction scope: FULL IMAGE.");
+  }
+
+  if (params.targetPoint) {
+    const px = Math.round(params.targetPoint.x * 100);
+    const py = Math.round(params.targetPoint.y * 100);
+    lines.push(
+      `User clicked target coordinate on the image: x=${px}% from left, y=${py}% from top.`
+    );
+  }
+  if (params.targetHint?.trim()) {
+    lines.push(`User target description: "${params.targetHint.trim()}".`);
+  }
+  if (mode !== "FULL") {
+    lines.push(
+      "Ambiguity check: If there are multiple distinct people/objects in the image and neither targetPoint nor targetHint clearly identifies a single target, set needsClarification=true, provide clarificationQuestion in Chinese asking the user to clarify, and list 2-4 concise Chinese clarificationCandidates (e.g. '左侧穿灰衣的人物', '右侧人物'). Otherwise set needsClarification=false."
+    );
+  }
+  return lines;
+}
+
+function buildExistingFieldsDirective(existing?: AssistExistingFields): string[] {
+  if (!existing) return [];
+  const entries = [
+    existing.title?.trim() ? `title="${existing.title.trim()}"` : "",
+    existing.category?.trim() ? `category="${existing.category.trim()}"` : "",
+    existing.promptZh?.trim() ? `promptZh="${existing.promptZh.trim()}"` : "",
+    existing.promptEn?.trim() ? `promptEn="${existing.promptEn.trim()}"` : "",
+    existing.negativePrompt?.trim()
+      ? `negativePrompt="${existing.negativePrompt.trim()}"`
+      : "",
+    existing.tags && existing.tags.length > 0
+      ? `tags=[${existing.tags.join(", ")}]`
+      : "",
+  ].filter(Boolean);
+  if (entries.length === 0) return [];
+  return [
+    `Existing user-filled fields (prioritize filling empty fields; for already filled fields, propose refined rewrites in your output so the user can review and adopt without losing their draft): ${entries.join("; ")}.`,
+  ];
+}
+
 export function buildAssistPrompts(input: {
   action: AiAssistAction;
   prompt?: string;
   promptZh?: string;
   promptEn?: string;
   category?: PromptCategory;
+  extractMode?: TargetExtractMode;
+  targetPoint?: TargetPoint | null;
+  targetHint?: string;
+  existingFields?: AssistExistingFields;
+  contextFragments?: AssistContextFragment[];
 }): { system: string; user: string } {
   const system =
     "You are an expert AI photography & visual prompt engineer for RefBox. Always reply with a single valid JSON object only (no markdown explanation outside JSON).";
 
   if (input.action === "caption" || input.action === "prepare") {
-    const idea = [input.prompt, input.promptZh, input.promptEn].map((part) => part?.trim()).filter(Boolean).join("\n");
+    const idea = [input.prompt, input.promptZh, input.promptEn]
+      .map((part) => part?.trim())
+      .filter(Boolean)
+      .join("\n");
     return {
       system,
       user: [
@@ -88,14 +157,22 @@ export function buildAssistPrompts(input: {
           ? "Analyze the attached reference image for an AI visual prompt library."
           : "Prepare an image generation draft for a visual prompt library. Prioritize the creator's description and use the attached image, when present, for visual context.",
         input.action === "prepare" && idea ? `Creator description: ${idea}` : "",
+        ...buildTargetExtractDirective(input),
+        ...buildExistingFieldsDirective(input.existingFields),
         "Return a JSON object with exact keys:",
-        "- title: concise Chinese title (4-18 chars) summarizing the shot",
+        "- insight: 1 short Chinese sentence summarizing what you recognized in the image/prompt and your extraction trade-offs (e.g. '已识别左侧人物，重点提取站姿与手部动作，略去背景杂物')",
+        "- needsClarification: boolean (true only if target is genuinely ambiguous in PERSON/OBJECT mode)",
+        "- clarificationQuestion: optional string in Chinese when needsClarification is true",
+        "- clarificationCandidates: optional array of 2-4 concise Chinese target descriptions when needsClarification is true",
+        "- title: concise Chinese title (4-18 chars) summarizing the shot or target",
         '- category: one of "POSE", "OUTFIT", "SUBJECT", "EXPRESSION", "HAIR", "SCENE", "FULL"',
-        "- promptZh: rich, natural Chinese image generation prompt describing subject, pose, outfit, lighting, camera angle, and mood",
+        "- promptZh: rich, natural Chinese image generation prompt strictly respecting the extraction scope",
         "- promptEn: accurate English image generation prompt matching promptZh",
         "- negativePrompt: concise English negative prompt (e.g. lowres, blurry, extra fingers, watermark)",
         "- tags: array of 3-6 concise Chinese/English tags (without #)",
-      ].filter(Boolean).join("\n"),
+      ]
+        .filter(Boolean)
+        .join("\n"),
     };
   }
 
@@ -110,7 +187,7 @@ export function buildAssistPrompts(input: {
         zh ? `Chinese prompt: ${zh}` : "",
         en ? `English prompt: ${en}` : "",
         !zh && !en && fallback ? `Source prompt: ${fallback}` : "",
-        "Return JSON with exact keys: promptZh (string), promptEn (string).",
+        "Return JSON with exact keys: insight (1 short Chinese sentence summarizing translation alignment), promptZh (string), promptEn (string).",
       ]
         .filter(Boolean)
         .join("\n"),
@@ -126,12 +203,25 @@ export function buildAssistPrompts(input: {
     .filter(Boolean)
     .join(" | ");
 
+  const fragmentContext =
+    input.contextFragments && input.contextFragments.length > 0
+      ? [
+          "Structured reference slots already provided separately by the user (CONTEXT ONLY — do NOT repeat or copy these slot descriptions into the polished scene prompt; only polish the main scene/direction prompt so it harmonizes with them):",
+          ...input.contextFragments.map(
+            (f, idx) =>
+              `- Slot ${idx + 1} [${f.roleLabel}]: ${f.detail.trim() || "(image reference attached)"}`
+          ),
+        ]
+      : [];
+
   return {
     system,
     user: [
-      `Polish and expand the following visual prompt${input.category ? ` (category: ${input.category})` : ""} into studio-quality bilingual prompts with clear composition, lighting, lens, pose, and fabric details.`,
-      `Input idea: ${seed}`,
-      "Return JSON with exact keys: promptZh (string), promptEn (string), negativePrompt (string), tags (array of 3-5 short tags).",
+      `Polish and expand the following main scene prompt${input.category ? ` (category: ${input.category})` : ""} into studio-quality bilingual prompts with clear composition, lighting, lens, and atmosphere details.`,
+      ...fragmentContext,
+      ...buildExistingFieldsDirective(input.existingFields),
+      `Main scene prompt to polish: ${seed}`,
+      "Return JSON with exact keys: insight (1 short Chinese sentence explaining the polish choices and what was kept or avoided), promptZh (string), promptEn (string), negativePrompt (string), tags (array of 3-5 short tags).",
     ].join("\n"),
   };
 }
@@ -198,4 +288,131 @@ export function sanitizeTags(val: unknown): string[] | undefined {
     )
   ).slice(0, 8);
   return cleaned.length > 0 ? cleaned : undefined;
+}
+
+export function parseAssistResultPayload(
+  rawText: string,
+  fallback: { promptZh?: string; promptEn?: string },
+  modelId: string
+): DriverAssistResult {
+  const parsed = extractJsonFromText(rawText);
+  const candidates = Array.isArray(parsed.clarificationCandidates)
+    ? parsed.clarificationCandidates
+        .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+        .map((x) => x.trim().slice(0, 60))
+        .slice(0, 4)
+    : undefined;
+
+  return {
+    title:
+      typeof parsed.title === "string"
+        ? parsed.title.trim().slice(0, 100)
+        : undefined,
+    category: sanitizeCategory(parsed.category),
+    promptZh:
+      typeof parsed.promptZh === "string"
+        ? parsed.promptZh.trim()
+        : fallback.promptZh ?? "",
+    promptEn:
+      typeof parsed.promptEn === "string"
+        ? parsed.promptEn.trim()
+        : fallback.promptEn ?? "",
+    negativePrompt:
+      typeof parsed.negativePrompt === "string"
+        ? parsed.negativePrompt.trim()
+        : undefined,
+    tags: sanitizeTags(parsed.tags),
+    insight:
+      typeof parsed.insight === "string" && parsed.insight.trim()
+        ? parsed.insight.trim().slice(0, 240)
+        : undefined,
+    needsClarification: Boolean(parsed.needsClarification),
+    clarificationQuestion:
+      typeof parsed.clarificationQuestion === "string" &&
+      parsed.clarificationQuestion.trim()
+        ? parsed.clarificationQuestion.trim().slice(0, 200)
+        : undefined,
+    clarificationCandidates:
+      candidates && candidates.length > 0 ? candidates : undefined,
+    modelId,
+  };
+}
+
+export function extractPartialInsightFromStream(raw: string): string | undefined {
+  const match = raw.match(/"insight"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+  if (!match?.[1]) return undefined;
+  try {
+    const decoded = JSON.parse(`"${match[1]}"`);
+    return typeof decoded === "string" && decoded.trim()
+      ? decoded.trim().slice(0, 240)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function createLinkedTimeoutSignal(
+  externalSignal: AbortSignal | undefined,
+  timeoutMs: number
+): { signal: AbortSignal; cleanup: () => void } {
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort(new DOMException("AI request timed out", "TimeoutError"));
+  }, timeoutMs);
+
+  const onExternalAbort = () => {
+    controller.abort(externalSignal?.reason);
+  };
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      externalSignal?.removeEventListener("abort", onExternalAbort);
+    },
+  };
+}
+
+export async function consumeSseDataStream(
+  body: ReadableStream<Uint8Array>,
+  onData: (data: string) => void
+): Promise<void> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newlineIdx = buffer.indexOf("\n");
+      while (newlineIdx !== -1) {
+        const line = buffer.slice(0, newlineIdx).replace(/\r$/, "");
+        buffer = buffer.slice(newlineIdx + 1);
+        if (line.startsWith("data:")) {
+          const payload = line.slice(5).trim();
+          if (payload && payload !== "[DONE]") {
+            onData(payload);
+          }
+        }
+        newlineIdx = buffer.indexOf("\n");
+      }
+    }
+    const tail = (buffer + decoder.decode()).trim();
+    if (tail.startsWith("data:")) {
+      const payload = tail.slice(5).trim();
+      if (payload && payload !== "[DONE]") {
+        onData(payload);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }

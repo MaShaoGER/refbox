@@ -49,38 +49,38 @@ import {
 } from "@/components/ui/dialog";
 
 const GEMINI_IMAGE_SUGGESTIONS = [
-  "gemini-2.5-flash-image",
-  "imagen-3.0-generate-002",
+ "gemini-2.5-flash-image",
+ "imagen-3.0-generate-002",
 ];
 
 const GEMINI_CHAT_SUGGESTIONS = [
-  "gemini-2.5-flash",
-  "gemini-2.5-pro",
+ "gemini-2.5-flash",
+ "gemini-2.5-pro",
 ];
 
 const GEMINI_SUGGESTIONS = [
-  "gemini-2.5-flash-image",
-  "gemini-2.5-flash",
-  "gemini-2.5-pro",
-  "imagen-3.0-generate-002",
+ "gemini-2.5-flash-image",
+ "gemini-2.5-flash",
+ "gemini-2.5-pro",
+ "imagen-3.0-generate-002",
 ];
 
 const OPENAI_IMAGE_SUGGESTIONS = [
-  "gpt-image-1",
-  "dall-e-3",
+ "gpt-image-1",
+ "dall-e-3",
 ];
 
 const OPENAI_CHAT_SUGGESTIONS = [
-  "gpt-4o-mini",
-  "gpt-4o",
-  "deepseek-chat",
+ "gpt-4o-mini",
+ "gpt-4o",
+ "deepseek-chat",
 ];
 
 const OPENAI_SUGGESTIONS = [
-  "gpt-image-1",
-  "gpt-4o-mini",
-  "gpt-4o",
-  "dall-e-3",
+ "gpt-image-1",
+ "gpt-4o-mini",
+ "gpt-4o",
+ "dall-e-3",
 ];
 
 type RemoteFilter = "all" | "image" | "chat" | "unselected";
@@ -88,16 +88,16 @@ type RemoteFilter = "all" | "image" | "chat" | "unselected";
 function isImageModelId(id: string): boolean {
   const lower = id.toLowerCase();
   return (
-    lower.includes("image") ||
-    lower.includes("imagen") ||
-    lower.includes("banana") ||
-    lower.includes("seedream") ||
-    lower.includes("midjourney") ||
-    lower.startsWith("mj") ||
-    lower.includes("flux") ||
-    lower.includes("dall") ||
-    lower.includes("ideogram") ||
-    lower.includes("kolors")
+ lower.includes("image") ||
+ lower.includes("imagen") ||
+ lower.includes("banana") ||
+ lower.includes("seedream") ||
+ lower.includes("midjourney") ||
+ lower.startsWith("mj") ||
+ lower.includes("flux") ||
+ lower.includes("dall") ||
+ lower.includes("ideogram") ||
+ lower.includes("kolors")
   );
 }
 
@@ -115,108 +115,108 @@ interface ProviderTemplate {
 const TEMPLATES_BY_CAPABILITY: Record<AiProviderCapability, ProviderTemplate[]> = {
   IMAGE: [
     {
-      id: "gemini-image",
-      label: "Google Gemini / Imagen 生图",
-      capability: "IMAGE",
-      providerType: "GEMINI",
-      name: "Google Gemini 生图",
-      baseUrl: "https://generativelanguage.googleapis.com",
-      models: ["gemini-2.5-flash-image", "imagen-3.0-generate-002"],
-      defaultModel: "gemini-2.5-flash-image",
+ id: "gemini-image",
+ label: "Google Gemini / Imagen 生图",
+ capability: "IMAGE",
+ providerType: "GEMINI",
+ name: "Google Gemini 生图",
+ baseUrl: "https://generativelanguage.googleapis.com",
+ models: ["gemini-2.5-flash-image", "imagen-3.0-generate-002"],
+ defaultModel: "gemini-2.5-flash-image",
     },
     {
-      id: "openai-image",
-      label: "OpenAI 生图",
-      capability: "IMAGE",
-      providerType: "OPENAI_COMPAT",
-      name: "OpenAI 生图",
-      baseUrl: "https://api.openai.com/v1",
-      models: ["gpt-image-1", "dall-e-3"],
-      defaultModel: "gpt-image-1",
+ id: "openai-image",
+ label: "OpenAI 生图",
+ capability: "IMAGE",
+ providerType: "OPENAI_COMPAT",
+ name: "OpenAI 生图",
+ baseUrl: "https://api.openai.com/v1",
+ models: ["gpt-image-1", "dall-e-3"],
+ defaultModel: "gpt-image-1",
     },
     {
-      id: "newapi-image",
-      label: "NewAPI 生图中转",
-      capability: "IMAGE",
-      providerType: "OPENAI_COMPAT",
-      name: "NewAPI 生图渠道",
-      baseUrl: "https://your-proxy.example.com/v1",
+ id: "newapi-image",
+ label: "NewAPI 生图中转",
+ capability: "IMAGE",
+ providerType: "OPENAI_COMPAT",
+ name: "NewAPI 生图渠道",
+ baseUrl: "https://your-proxy.example.com/v1",
       models: [],
-      defaultModel: "",
+ defaultModel: "",
     },
   ],
   CHAT: [
     {
-      id: "openai-chat",
-      label: "OpenAI 对话",
-      capability: "CHAT",
-      providerType: "OPENAI_COMPAT",
-      name: "OpenAI 对话",
-      baseUrl: "https://api.openai.com/v1",
-      models: ["gpt-4o-mini", "gpt-4o"],
-      defaultModel: "gpt-4o-mini",
+ id: "openai-chat",
+ label: "OpenAI 对话",
+ capability: "CHAT",
+ providerType: "OPENAI_COMPAT",
+ name: "OpenAI 对话",
+ baseUrl: "https://api.openai.com/v1",
+ models: ["gpt-4o-mini", "gpt-4o"],
+ defaultModel: "gpt-4o-mini",
     },
     {
-      id: "deepseek-chat",
-      label: "DeepSeek 对话",
-      capability: "CHAT",
-      providerType: "OPENAI_COMPAT",
-      name: "DeepSeek 对话",
-      baseUrl: "https://api.deepseek.com/v1",
-      models: ["deepseek-chat"],
-      defaultModel: "deepseek-chat",
+ id: "deepseek-chat",
+ label: "DeepSeek 对话",
+ capability: "CHAT",
+ providerType: "OPENAI_COMPAT",
+ name: "DeepSeek 对话",
+ baseUrl: "https://api.deepseek.com/v1",
+ models: ["deepseek-chat"],
+ defaultModel: "deepseek-chat",
     },
     {
-      id: "gemini-chat",
-      label: "Google Gemini 对话",
-      capability: "CHAT",
-      providerType: "GEMINI",
-      name: "Google Gemini 对话",
-      baseUrl: "https://generativelanguage.googleapis.com",
-      models: ["gemini-2.5-flash", "gemini-2.5-pro"],
-      defaultModel: "gemini-2.5-flash",
+ id: "gemini-chat",
+ label: "Google Gemini 对话",
+ capability: "CHAT",
+ providerType: "GEMINI",
+ name: "Google Gemini 对话",
+ baseUrl: "https://generativelanguage.googleapis.com",
+ models: ["gemini-2.5-flash", "gemini-2.5-pro"],
+ defaultModel: "gemini-2.5-flash",
     },
     {
-      id: "newapi-chat",
-      label: "NewAPI 对话中转",
-      capability: "CHAT",
-      providerType: "OPENAI_COMPAT",
-      name: "NewAPI 对话渠道",
-      baseUrl: "https://your-proxy.example.com/v1",
+ id: "newapi-chat",
+ label: "NewAPI 对话中转",
+ capability: "CHAT",
+ providerType: "OPENAI_COMPAT",
+ name: "NewAPI 对话渠道",
+ baseUrl: "https://your-proxy.example.com/v1",
       models: [],
-      defaultModel: "",
+ defaultModel: "",
     },
   ],
   BOTH: [
     {
-      id: "gemini-both",
-      label: "Google Gemini (兼用)",
-      capability: "BOTH",
-      providerType: "GEMINI",
-      name: "Google Gemini",
-      baseUrl: "https://generativelanguage.googleapis.com",
-      models: ["gemini-2.5-flash-image", "gemini-2.5-flash", "imagen-3.0-generate-002"],
-      defaultModel: "gemini-2.5-flash-image",
+ id: "gemini-both",
+ label: "Google Gemini (兼用)",
+ capability: "BOTH",
+ providerType: "GEMINI",
+ name: "Google Gemini",
+ baseUrl: "https://generativelanguage.googleapis.com",
+ models: ["gemini-2.5-flash-image", "gemini-2.5-flash", "imagen-3.0-generate-002"],
+ defaultModel: "gemini-2.5-flash-image",
     },
     {
-      id: "openai-both",
-      label: "OpenAI 官方 (兼用)",
-      capability: "BOTH",
-      providerType: "OPENAI_COMPAT",
-      name: "OpenAI Official",
-      baseUrl: "https://api.openai.com/v1",
-      models: ["gpt-image-1", "gpt-4o-mini", "dall-e-3"],
-      defaultModel: "gpt-image-1",
+ id: "openai-both",
+ label: "OpenAI 官方 (兼用)",
+ capability: "BOTH",
+ providerType: "OPENAI_COMPAT",
+ name: "OpenAI Official",
+ baseUrl: "https://api.openai.com/v1",
+ models: ["gpt-image-1", "gpt-4o-mini", "dall-e-3"],
+ defaultModel: "gpt-image-1",
     },
     {
-      id: "newapi-both",
-      label: "NewAPI / OneAPI 中转站 (兼用)",
-      capability: "BOTH",
-      providerType: "OPENAI_COMPAT",
-      name: "NewAPI 中转渠道",
-      baseUrl: "https://your-proxy.example.com/v1",
+ id: "newapi-both",
+ label: "NewAPI / OneAPI 中转站 (兼用)",
+ capability: "BOTH",
+ providerType: "OPENAI_COMPAT",
+ name: "NewAPI 中转渠道",
+ baseUrl: "https://your-proxy.example.com/v1",
       models: [],
-      defaultModel: "",
+ defaultModel: "",
     },
   ],
 };
@@ -225,40 +225,40 @@ function defaultPresetFor(
   capability: AiProviderCapability,
   providerType: AiProviderType
 ): { models: string[]; defaultModel: string } {
-  if (providerType === "GEMINI") {
-    if (capability === "IMAGE") {
+ if (providerType === "GEMINI") {
+ if (capability === "IMAGE") {
       return {
-        models: ["gemini-2.5-flash-image", "imagen-3.0-generate-002"],
-        defaultModel: "gemini-2.5-flash-image",
+ models: ["gemini-2.5-flash-image", "imagen-3.0-generate-002"],
+ defaultModel: "gemini-2.5-flash-image",
       };
     }
-    if (capability === "CHAT") {
+ if (capability === "CHAT") {
       return {
-        models: ["gemini-2.5-flash", "gemini-2.5-pro"],
-        defaultModel: "gemini-2.5-flash",
+ models: ["gemini-2.5-flash", "gemini-2.5-pro"],
+ defaultModel: "gemini-2.5-flash",
       };
     }
     return {
-      models: ["gemini-2.5-flash-image", "gemini-2.5-flash", "imagen-3.0-generate-002"],
-      defaultModel: "gemini-2.5-flash-image",
+ models: ["gemini-2.5-flash-image", "gemini-2.5-flash", "imagen-3.0-generate-002"],
+ defaultModel: "gemini-2.5-flash-image",
     };
   }
-  if (capability === "IMAGE") {
-    return { models: ["gpt-image-1", "dall-e-3"], defaultModel: "gpt-image-1" };
+ if (capability === "IMAGE") {
+ return { models: ["gpt-image-1", "dall-e-3"], defaultModel: "gpt-image-1" };
   }
-  if (capability === "CHAT") {
-    return { models: ["gpt-4o-mini", "gpt-4o"], defaultModel: "gpt-4o-mini" };
+ if (capability === "CHAT") {
+ return { models: ["gpt-4o-mini", "gpt-4o"], defaultModel: "gpt-4o-mini" };
   }
   return {
-    models: ["gpt-image-1", "gpt-4o-mini", "dall-e-3"],
-    defaultModel: "gpt-image-1",
+ models: ["gpt-image-1", "gpt-4o-mini", "dall-e-3"],
+ defaultModel: "gpt-image-1",
   };
 }
 
 function defaultRemoteFilterFor(capability: AiProviderCapability): RemoteFilter {
-  if (capability === "IMAGE") return "image";
-  if (capability === "CHAT") return "chat";
-  return "all";
+ if (capability === "IMAGE") return "image";
+ if (capability === "CHAT") return "chat";
+ return "all";
 }
 
 export function AiProviderDialog({
@@ -266,7 +266,7 @@ export function AiProviderDialog({
   onOpenChange,
   scope,
   editing,
-  defaultCapability = "IMAGE",
+ defaultCapability = "IMAGE",
   onSaved,
 }: {
   open: boolean;
@@ -278,21 +278,21 @@ export function AiProviderDialog({
 }) {
   const isEdit = Boolean(editing);
   const apiBase =
-    scope === "GLOBAL" ? "/api/admin/ai-providers" : "/api/ai/providers";
+ scope === "GLOBAL" ? "/api/admin/ai-providers" : "/api/ai/providers";
 
-  const [name, setName] = React.useState("");
+ const [name, setName] = React.useState("");
   const [capability, setCapability] =
     React.useState<AiProviderCapability>(defaultCapability);
   const [providerType, setProviderType] =
-    React.useState<AiProviderType>("GEMINI");
-  const [baseUrl, setBaseUrl] = React.useState("");
-  const [apiKey, setApiKey] = React.useState("");
+ React.useState<AiProviderType>("GEMINI");
+ const [baseUrl, setBaseUrl] = React.useState("");
+ const [apiKey, setApiKey] = React.useState("");
   const [models, setModels] = React.useState<string[]>([
-    "gemini-2.5-flash-image",
-    "gemini-2.5-flash",
+ "gemini-2.5-flash-image",
+ "gemini-2.5-flash",
   ]);
-  const [defaultModel, setDefaultModel] = React.useState("gemini-2.5-flash-image");
-  const [modelInput, setModelInput] = React.useState("");
+ const [defaultModel, setDefaultModel] = React.useState("gemini-2.5-flash-image");
+ const [modelInput, setModelInput] = React.useState("");
   const [isDefault, setIsDefault] = React.useState(false);
   const [isEnabled, setIsEnabled] = React.useState(true);
 
@@ -302,8 +302,8 @@ export function AiProviderDialog({
   const [testResult, setTestResult] =
     React.useState<AiProviderTestResponse | null>(null);
   const [remoteModels, setRemoteModels] = React.useState<string[]>([]);
-  const [remoteSearch, setRemoteSearch] = React.useState("");
-  const [remoteFilter, setRemoteFilter] = React.useState<RemoteFilter>("all");
+ const [remoteSearch, setRemoteSearch] = React.useState("");
+ const [remoteFilter, setRemoteFilter] = React.useState<RemoteFilter>("all");
 
   const runRemoteModelFetch = React.useCallback(
     async (opts: {
@@ -317,7 +317,7 @@ export function AiProviderDialog({
       setFetchingModels(true);
       try {
         const res = await api<AiProviderTestResponse>(`${apiBase}/test`, {
-          method: "POST",
+ method: "POST",
           json: {
             providerType: opts.providerType,
             providerId: opts.providerId,
@@ -343,7 +343,7 @@ export function AiProviderDialog({
         }
       } catch (err) {
         if (!opts.silent) {
-          toast.error(errorMessage(err, "拉取模型失败"));
+ toast.error(errorMessage(err, "拉取模型失败"));
         }
       } finally {
         setFetchingModels(false);
@@ -355,19 +355,19 @@ export function AiProviderDialog({
   React.useEffect(() => {
     if (!open) return;
     setTestResult(null);
-    setModelInput("");
+ setModelInput("");
     setRemoteModels([]);
-    setRemoteSearch("");
+ setRemoteSearch("");
     if (editing) {
-      const cap = editing.capability ?? "BOTH";
+ const cap = editing.capability ?? "BOTH";
       setCapability(cap);
       setRemoteFilter(defaultRemoteFilterFor(cap));
       setName(editing.name);
       setProviderType(editing.providerType);
-      setBaseUrl(editing.baseUrl ?? "");
-      setApiKey("");
+ setBaseUrl(editing.baseUrl ?? "");
+ setApiKey("");
       setModels(editing.models);
-      setDefaultModel(editing.defaultModel ?? editing.models[0] ?? "");
+ setDefaultModel(editing.defaultModel ?? editing.models[0] ?? "");
       setIsDefault(editing.isDefault);
       setIsEnabled(editing.isEnabled);
 
@@ -376,26 +376,26 @@ export function AiProviderDialog({
         silent: true,
         providerType: editing.providerType,
         providerId: editing.id,
-        baseUrl: editing.baseUrl ?? "",
-        apiKey: "",
+ baseUrl: editing.baseUrl ?? "",
+ apiKey: "",
         model: editing.defaultModel ?? editing.models[0],
       });
     } else {
-      const initialCap = defaultCapability ?? "IMAGE";
+ const initialCap = defaultCapability ?? "IMAGE";
       const initialType: AiProviderType =
-        initialCap === "CHAT" ? "OPENAI_COMPAT" : "GEMINI";
+ initialCap === "CHAT" ? "OPENAI_COMPAT" : "GEMINI";
       const firstTpl = TEMPLATES_BY_CAPABILITY[initialCap][0];
       setCapability(initialCap);
       setRemoteFilter(defaultRemoteFilterFor(initialCap));
       setProviderType(firstTpl?.providerType ?? initialType);
-      setName(firstTpl?.name ?? "AI 渠道");
+ setName(firstTpl?.name ?? "AI 渠道");
       setBaseUrl(
         firstTpl?.baseUrl ??
-          (initialType === "GEMINI"
-            ? "https://generativelanguage.googleapis.com"
-            : "https://api.openai.com/v1")
+ (initialType === "GEMINI"
+ ? "https://generativelanguage.googleapis.com"
+ : "https://api.openai.com/v1")
       );
-      setApiKey("");
+ setApiKey("");
       const preset = defaultPresetFor(
         initialCap,
         firstTpl?.providerType ?? initialType
@@ -450,14 +450,14 @@ export function AiProviderDialog({
       setModels(next);
       if (!defaultModel) setDefaultModel(clean);
     }
-    setModelInput("");
+ setModelInput("");
   };
 
   const removeModel = (target: string) => {
     const next = models.filter((m) => m !== target);
     setModels(next);
     if (defaultModel === target) {
-      setDefaultModel(next[0] ?? "");
+ setDefaultModel(next[0] ?? "");
     }
   };
 
@@ -473,7 +473,7 @@ export function AiProviderDialog({
 
   const handleTest = async () => {
     if (!isEdit && !apiKey.trim()) {
-      toast.error("请先填写 API Key 再测试连通性");
+ toast.error("请先填写 API Key 再测试连通性");
       return;
     }
     setTesting(true);
@@ -490,7 +490,7 @@ export function AiProviderDialog({
 
   const handleFetchModels = async () => {
     if (!isEdit && !apiKey.trim()) {
-      toast.error("请先填写 API Key 再拉取可用模型");
+ toast.error("请先填写 API Key 再拉取可用模型");
       return;
     }
     await runRemoteModelFetch({
@@ -507,9 +507,9 @@ export function AiProviderDialog({
     const q = remoteSearch.trim().toLowerCase();
     return remoteModels.filter((id) => {
       if (q && !id.toLowerCase().includes(q)) return false;
-      if (remoteFilter === "image" && !isImageModelId(id)) return false;
-      if (remoteFilter === "chat" && isImageModelId(id)) return false;
-      if (remoteFilter === "unselected" && models.includes(id)) return false;
+ if (remoteFilter === "image" && !isImageModelId(id)) return false;
+ if (remoteFilter === "chat" && isImageModelId(id)) return false;
+ if (remoteFilter === "unselected" && models.includes(id)) return false;
       return true;
     });
   }, [remoteModels, remoteSearch, remoteFilter, models]);
@@ -534,7 +534,7 @@ export function AiProviderDialog({
     const next = models.filter((m) => remoteSet.has(m));
     setModels(next);
     if (!next.includes(defaultModel)) {
-      setDefaultModel(next[0] ?? "");
+ setDefaultModel(next[0] ?? "");
     }
     toast.success(`已清理 ${invalidPresetModels.length} 个远端不存在的预设模型`);
   };
@@ -542,15 +542,15 @@ export function AiProviderDialog({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
-      toast.error("请填写渠道名称");
+ toast.error("请填写渠道名称");
       return;
     }
     if (!isEdit && !apiKey.trim()) {
-      toast.error("请填写 API Key");
+ toast.error("请填写 API Key");
       return;
     }
     if (models.length === 0) {
-      toast.error("请先点击「自动拉取可用模型」勾选或手动添加至少 1 个模型");
+ toast.error("请先点击「自动拉取可用模型」勾选或手动添加至少 1 个模型");
       return;
     }
 
@@ -568,10 +568,10 @@ export function AiProviderDialog({
           isEnabled,
         };
         await api(`${apiBase}/${encodeURIComponent(editing.id)}`, {
-          method: "PATCH",
+ method: "PATCH",
           json: payload,
         });
-        toast.success("AI 渠道已更新");
+ toast.success("AI 渠道已更新");
       } else {
         const payload: CreateAiProviderRequest = {
           name: name.trim(),
@@ -585,93 +585,93 @@ export function AiProviderDialog({
           isEnabled,
         };
         await api(apiBase, {
-          method: "POST",
+ method: "POST",
           json: payload,
         });
-        toast.success("AI 渠道已添加");
+ toast.success("AI 渠道已添加");
       }
       onSaved();
       onOpenChange(false);
     } catch (err) {
-      toast.error(errorMessage(err, isEdit ? "更新失败" : "创建失败"));
+ toast.error(errorMessage(err, isEdit ? "更新失败" : "创建失败"));
     } finally {
       setSaving(false);
     }
   };
 
   const suggestions =
-    providerType === "GEMINI"
-      ? capability === "IMAGE"
+ providerType === "GEMINI"
+ ? capability === "IMAGE"
         ? GEMINI_IMAGE_SUGGESTIONS
-        : capability === "CHAT"
+ : capability === "CHAT"
           ? GEMINI_CHAT_SUGGESTIONS
           : GEMINI_SUGGESTIONS
-      : capability === "IMAGE"
+ : capability === "IMAGE"
         ? OPENAI_IMAGE_SUGGESTIONS
-        : capability === "CHAT"
+ : capability === "CHAT"
           ? OPENAI_CHAT_SUGGESTIONS
           : OPENAI_SUGGESTIONS;
 
   return (
     <Dialog open={open} onOpenChange={(o) => !saving && onOpenChange(o)}>
-      <DialogContent size="xl">
+ <DialogContent size="xl">
         <DialogHeader>
           <DialogTitle>
             {isEdit
-              ? `编辑${scope === "GLOBAL" ? "全局" : "个人"} AI 渠道`
-              : `添加${scope === "GLOBAL" ? "全局" : "个人"} AI 渠道`}
+ ? `编辑${scope === "GLOBAL" ? "全局" : "个人"} AI 渠道`
+ : `添加${scope === "GLOBAL" ? "全局" : "个人"} AI 渠道`}
           </DialogTitle>
           <DialogDescription>
             可将生图 API 与对话/润色 API 分开配置，也支持单个中转站同时兼用；支持自动拉取远端模型清单并按需勾选。
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-          <DialogBody className="flex flex-col gap-4">
+ <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+ <DialogBody className="flex flex-col gap-4">
             <Field
-              label="渠道用途"
-              hint="生图与对话润色各自维护独立默认渠道；兼用渠道可同时用于两者"
+ label="渠道用途"
+ hint="生图与对话润色各自维护独立默认渠道；兼用渠道可同时用于两者"
             >
-              <div className="grid grid-cols-3 gap-2">
+ <div className="grid grid-cols-3 gap-2">
                 {(
                   [
                     {
-                      value: "IMAGE",
-                      title: "仅生图 API",
-                      desc: "用于工作台生成与改图",
+ value: "IMAGE",
+ title: "仅生图 API",
+ desc: "用于工作台生成与改图",
                     },
                     {
-                      value: "CHAT",
-                      title: "仅对话 / 润色 API",
-                      desc: "用于润色、互译与反推",
+ value: "CHAT",
+ title: "仅对话 / 润色 API",
+ desc: "用于润色、互译与反推",
                     },
                     {
-                      value: "BOTH",
-                      title: "生图 + 对话兼用",
-                      desc: "同一密钥/中转站通用",
+ value: "BOTH",
+ title: "生图 + 对话兼用",
+ desc: "同一密钥/中转站通用",
                     },
                   ] as const
                 ).map((opt) => (
                   <button
                     key={opt.value}
-                    type="button"
+ type="button"
                     onClick={() => handleCapabilityChange(opt.value)}
                     className={cn(
-                      "rounded-xl border px-3 py-2 text-left transition-colors",
+ "rounded-none border px-3 py-2 text-left transition-colors",
                       capability === opt.value
-                        ? "border-amber/50 bg-amber/10 text-ivory"
-                        : "border-white/[0.08] bg-white/[0.02] text-muted hover:border-white/[0.18] hover:text-ivory"
+ ? "border-accent bg-g2 text-fg"
+ : "border-line bg-g0 text-muted hover:border-line hover:text-fg"
                     )}
                   >
                     <div
                       className={cn(
-                        "text-xs font-semibold",
-                        capability === opt.value ? "text-amber" : "text-ivory"
+ "text-xs font-semibold",
+ capability === opt.value ? "text-accent" : "text-fg"
                       )}
                     >
                       {opt.title}
                     </div>
-                    <div className="mt-0.5 text-[11px] text-muted">
+ <div className="mt-0.5 text-[11px] text-muted">
                       {opt.desc}
                     </div>
                   </button>
@@ -681,21 +681,21 @@ export function AiProviderDialog({
 
             {!isEdit && (
               <div>
-                <div className="mb-2 text-[12px] font-medium text-muted">
+ <div className="mb-2 text-[12px] font-medium text-muted">
                   快速填充模板
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+ <div className="flex flex-wrap gap-1.5">
                   {templates.map((tpl) => (
                     <button
                       key={tpl.id}
-                      type="button"
+ type="button"
                       onClick={() => applyTemplate(tpl.id)}
                       className={cn(
-                        "rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
+ "rounded-none border px-2.5 py-1.5 text-xs font-medium transition-colors",
                         providerType === tpl.providerType &&
                           baseUrl === tpl.baseUrl
-                          ? "border-amber/40 bg-amber/10 text-amber"
-                          : "border-white/[0.08] bg-white/[0.03] text-muted hover:text-ivory"
+ ? "border-accent bg-accent font-semibold text-black"
+ : "border-line bg-g0 text-muted hover:text-fg"
                       )}
                     >
                       {tpl.label}
@@ -705,19 +705,19 @@ export function AiProviderDialog({
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Field label="渠道名称" required htmlFor="ai-name">
+ <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+ <Field label="渠道名称" required htmlFor="ai-name">
                 <Input
-                  id="ai-name"
+ id="ai-name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="例如：主站 Gemini / NewAPI 中转站"
+ placeholder="例如：主站 Gemini / NewAPI 中转站"
                   maxLength={80}
                   required
                 />
               </Field>
 
-              <Field label="协议类型">
+ <Field label="协议类型">
                 <Select
                   value={providerType}
                   onValueChange={(v) => {
@@ -725,9 +725,9 @@ export function AiProviderDialog({
                     setProviderType(next);
                     if (!isEdit) {
                       setBaseUrl(
-                        next === "GEMINI"
-                          ? "https://generativelanguage.googleapis.com"
-                          : "https://api.openai.com/v1"
+ next === "GEMINI"
+ ? "https://generativelanguage.googleapis.com"
+ : "https://api.openai.com/v1"
                       );
                       const preset = defaultPresetFor(capability, next);
                       setModels(preset.models);
@@ -740,8 +740,8 @@ export function AiProviderDialog({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="GEMINI">Google Gemini / Imagen</SelectItem>
-                    <SelectItem value="OPENAI_COMPAT">
+ <SelectItem value="GEMINI">Google Gemini / Imagen</SelectItem>
+ <SelectItem value="OPENAI_COMPAT">
                       OpenAI / 兼容中转站
                     </SelectItem>
                   </SelectContent>
@@ -749,78 +749,78 @@ export function AiProviderDialog({
               </Field>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+ <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field
-                label="Base URL"
-                htmlFor="ai-base-url"
+ label="Base URL"
+ htmlFor="ai-base-url"
                 hint={
-                  providerType === "GEMINI"
-                    ? "默认使用 Google。自定义域名需由站点管理员加入白名单。"
-                    : "默认使用 OpenAI。自定义域名需由站点管理员加入白名单。"
+ providerType === "GEMINI"
+ ? "默认使用 Google。自定义域名需由站点管理员加入白名单。"
+ : "默认使用 OpenAI。自定义域名需由站点管理员加入白名单。"
                 }
               >
                 <Input
-                  id="ai-base-url"
+ id="ai-base-url"
                   value={baseUrl}
                   onChange={(e) => setBaseUrl(e.target.value)}
                   placeholder={
-                    providerType === "GEMINI"
-                      ? "https://generativelanguage.googleapis.com"
-                      : "https://api.openai.com/v1"
+ providerType === "GEMINI"
+ ? "https://generativelanguage.googleapis.com"
+ : "https://api.openai.com/v1"
                   }
-                  className="font-mono text-[13px]"
+ className="font-mono text-[13px]"
                 />
               </Field>
 
               <Field
-                label="API Key"
+ label="API Key"
                 required={!isEdit}
-                htmlFor="ai-api-key"
+ htmlFor="ai-api-key"
                 hint={
                   isEdit
                     ? `已保存：${editing?.apiKeyMasked}，留空保持不变`
-                    : "AES-256-GCM 加密存储"
+ : "AES-256-GCM 加密存储"
                 }
               >
                 <Input
-                  id="ai-api-key"
-                  type="password"
+ id="ai-api-key"
+ type="password"
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
-                  placeholder={isEdit ? "留空保持原密钥不变…" : "输入 API Key…"}
-                  autoComplete="off"
-                  className="font-mono text-[13px]"
+ placeholder={isEdit ? "留空保持原密钥不变…" : "输入 API Key…"}
+ autoComplete="off"
+ className="font-mono text-[13px]"
                 />
               </Field>
             </div>
 
             {/* Test & Fetch Action Bar */}
-            <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs text-muted">
+ <div className="rounded-none border border-line bg-g0 p-3.5">
+ <div className="flex flex-wrap items-center justify-between gap-2">
+ <div className="text-xs text-muted">
                   {fetchingModels
-                    ? "正在向接口拉取可用模型清单…"
-                    : "填写 Base URL 与 Key 后，点击右侧按钮自动检测并拉取可用模型"}
+ ? "正在向接口拉取可用模型清单…"
+ : "填写 Base URL 与 Key 后，点击右侧按钮自动检测并拉取可用模型"}
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+ <div className="flex flex-wrap items-center gap-2">
                   <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
+ type="button"
+ size="sm"
+ variant="secondary"
                     loading={testing}
                     onClick={handleTest}
                   >
-                    <PlugZap className="size-3.5" />
+ <PlugZap className="size-3.5" />
                     测试连通性
                   </Button>
                   <Button
-                    type="button"
-                    size="sm"
-                    variant="accent"
+ type="button"
+ size="sm"
+ variant="accent"
                     loading={fetchingModels && !testing}
                     onClick={handleFetchModels}
                   >
-                    <Download className="size-3.5" />
+ <Download className="size-3.5" />
                     自动拉取可用模型
                   </Button>
                 </div>
@@ -829,21 +829,21 @@ export function AiProviderDialog({
               {testResult && (
                 <div
                   className={cn(
-                    "mt-3 flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs",
+ "mt-3 flex items-center justify-between gap-2 rounded-none border px-3 py-2 text-xs",
                     testResult.ok
-                      ? "border-emerald-400/25 bg-emerald-400/[0.06] text-emerald-200"
-                      : "border-red-400/25 bg-red-400/[0.06] text-red-200"
+ ? "border-emerald-400/25 bg-emerald-400/[0.06] text-emerald-200"
+ : "border-red-400/25 bg-red-400/[0.06] text-red-200"
                   )}
                 >
-                  <span className="flex items-center gap-1.5 font-medium">
+ <span className="flex items-center gap-1.5 font-medium">
                     {testResult.ok ? (
-                      <CheckCircle2 className="size-3.5 text-emerald-300" />
+ <CheckCircle2 className="size-3.5 text-emerald-300" />
                     ) : (
-                      <XCircle className="size-3.5 text-red-300" />
+ <XCircle className="size-3.5 text-red-300" />
                     )}
                     {testResult.message}
                   </span>
-                  <span className="font-mono text-[11px] opacity-80">
+ <span className="font-mono text-[11px] opacity-80">
                     {testResult.latencyMs}ms
                   </span>
                 </div>
@@ -852,35 +852,35 @@ export function AiProviderDialog({
 
             {/* Interactive Remote Model Picker */}
             {remoteModels.length > 0 && (
-              <div className="rounded-xl border border-amber/25 bg-amber/[0.03] p-3.5">
-                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="size-4 text-amber" />
-                    <span className="text-xs font-semibold text-ivory">
+ <div className="rounded-none border border-accent bg-g2 p-3.5">
+ <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+ <div className="flex items-center gap-2">
+ <Sparkles className="size-4 text-accent" />
+ <span className="text-xs font-semibold text-fg">
                       远端可用模型选择器（点击勾选/取消添加）
                     </span>
-                    <Badge variant="amber" size="sm" className="tabular-nums">
+ <Badge variant="amber" size="sm" className="tabular-nums">
                       共 {remoteModels.length} 个
                     </Badge>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
+ <div className="flex flex-wrap items-center gap-1.5">
                     {invalidPresetModels.length > 0 && (
                       <Button
-                        type="button"
-                        size="sm"
-                        variant="danger"
-                        className="h-7 px-2 text-[11px]"
+ type="button"
+ size="sm"
+ variant="danger"
+ className="h-7 px-2 text-[11px]"
                         onClick={removeInvalidPresets}
                       >
-                        <Trash2 className="size-3" />
+ <Trash2 className="size-3" />
                         清理无效预设 ({invalidPresetModels.length})
                       </Button>
                     )}
                     <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      className="h-7 px-2 text-[11px]"
+ type="button"
+ size="sm"
+ variant="secondary"
+ className="h-7 px-2 text-[11px]"
                       onClick={selectAllFiltered}
                     >
                       全选当前筛选 ({filteredRemoteModels.length})
@@ -888,34 +888,34 @@ export function AiProviderDialog({
                   </div>
                 </div>
 
-                <div className="mb-2.5 flex flex-wrap items-center gap-2">
-                  <div className="relative min-w-44 flex-1">
-                    <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted" />
+ <div className="mb-2.5 flex flex-wrap items-center gap-2">
+ <div className="relative min-w-44 flex-1">
+ <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted" />
                     <Input
                       value={remoteSearch}
                       onChange={(e) => setRemoteSearch(e.target.value)}
-                      placeholder="搜索模型名称，如 banana / gpt-image / seedream…"
-                      className="h-8 pl-8 text-xs"
+ placeholder="搜索模型名称，如 banana / gpt-image / seedream…"
+ className="h-8 pl-8 text-xs"
                     />
                   </div>
-                  <div className="flex flex-wrap gap-1">
+ <div className="flex flex-wrap gap-1">
                     {(
                       [
-                        ["all", "全部"],
-                        ["image", "生图模型"],
-                        ["chat", "对话/视觉"],
-                        ["unselected", "未添加"],
+ ["all", "全部"],
+ ["image", "生图模型"],
+ ["chat", "对话/视觉"],
+ ["unselected", "未添加"],
                       ] as const
                     ).map(([k, label]) => (
                       <button
                         key={k}
-                        type="button"
+ type="button"
                         onClick={() => setRemoteFilter(k)}
                         className={cn(
-                          "rounded-md border px-2 py-1 text-[11px] transition-colors",
+ "rounded-none border px-2 py-1 text-[11px] transition-colors",
                           remoteFilter === k
-                            ? "border-amber/50 bg-amber/15 text-amber"
-                            : "border-white/[0.08] bg-white/[0.03] text-muted hover:text-ivory"
+ ? "border-accent bg-accent font-semibold text-black"
+ : "border-line bg-g0 text-muted hover:text-fg"
                         )}
                       >
                         {label}
@@ -924,9 +924,9 @@ export function AiProviderDialog({
                   </div>
                 </div>
 
-                <div className="grid max-h-48 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
+ <div className="grid max-h-48 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
                   {filteredRemoteModels.length === 0 ? (
-                    <div className="col-span-full py-6 text-center text-xs text-muted">
+ <div className="col-span-full py-6 text-center text-xs text-muted">
                       没有匹配的远端模型
                     </div>
                   ) : (
@@ -935,26 +935,26 @@ export function AiProviderDialog({
                       return (
                         <button
                           key={id}
-                          type="button"
+ type="button"
                           onClick={() => toggleRemoteModel(id)}
                           className={cn(
-                            "flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left font-mono text-[11.5px] transition-all",
+ "flex items-center gap-2 rounded-none border px-2.5 py-1.5 text-left font-mono text-[11.5px] transition-[color,background-color,border-color] duration-150 ease-[var(--ease-press)]",
                             checked
-                              ? "border-amber/50 bg-amber/15 text-ivory"
-                              : "border-white/[0.07] bg-black/25 text-muted hover:border-white/[0.18] hover:text-ivory"
+ ? "border-accent bg-g2 text-fg"
+ : "border-line bg-g0 text-muted hover:border-line hover:text-fg"
                           )}
                         >
                           <span
                             className={cn(
-                              "flex size-3.5 shrink-0 items-center justify-center rounded border",
+ "flex size-3.5 shrink-0 items-center justify-center rounded-none border",
                               checked
-                                ? "border-amber bg-amber text-canvas"
-                                : "border-white/25"
+ ? "border-accent bg-accent text-black"
+ : "border-line"
                             )}
                           >
-                            {checked && <Check className="size-2.5 stroke-[3]" />}
+ {checked && <Check className="size-2.5 stroke-[3]" />}
                           </span>
-                          <span className="truncate">{id}</span>
+ <span className="truncate">{id}</span>
                         </button>
                       );
                     })
@@ -966,30 +966,30 @@ export function AiProviderDialog({
             {/* Selected Models */}
             <Field
               label={`已添加模型清单 (${models.length})`}
-              hint="支持勾选远端模型或手动输入模型 ID 回车添加"
+ hint="支持勾选远端模型或手动输入模型 ID 回车添加"
             >
-              <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-2">
+ <div className="flex flex-wrap items-center gap-1.5 rounded-none border border-line bg-g0 px-2.5 py-2">
                 {fetchingModels && remoteModels.length === 0 && (
-                  <span className="inline-flex items-center gap-1 text-[11px] text-amber">
-                    <Loader2 className="size-3 animate-spin" />
+ <span className="inline-flex items-center gap-1 text-[11px] text-accent">
+ <Loader2 className="size-3 animate-spin" />
                     拉取远端模型中…
                   </span>
                 )}
                 {models.map((m) => (
                   <Badge
                     key={m}
-                    variant={m === defaultModel ? "amber" : "default"}
-                    className="gap-1 pr-1.5 font-mono text-[11px]"
+ variant={m === defaultModel ? "amber" : "default"}
+ className="gap-1 pr-1.5 font-mono text-[11px]"
                   >
-                    <Cpu className="size-3" />
+ <Cpu className="size-3" />
                     {m}
                     <button
-                      type="button"
+ type="button"
                       onClick={() => removeModel(m)}
-                      className="ml-0.5 rounded-full p-0.5 hover:bg-white/10"
+ className="ml-0.5 rounded-none p-0.5 hover:bg-g2"
                       aria-label={`移除模型 ${m}`}
                     >
-                      <X className="size-2.5" />
+ <X className="size-2.5" />
                     </button>
                   </Badge>
                 ))}
@@ -997,38 +997,38 @@ export function AiProviderDialog({
                   value={modelInput}
                   onChange={(e) => setModelInput(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === ",") {
+ if (e.key === "Enter" || e.key === ",") {
                       e.preventDefault();
                       addModel(modelInput);
                     }
                   }}
                   placeholder={
                     models.length === 0
-                      ? "请上方拉取勾选模型，或手动输入模型 ID 回车…"
-                      : "继续手动添加模型 ID…"
+ ? "请上方拉取勾选模型，或手动输入模型 ID 回车…"
+ : "继续手动添加模型 ID…"
                   }
-                  className="min-w-44 flex-1 bg-transparent font-mono text-xs text-ivory placeholder:text-subtle outline-none"
+ className="min-w-44 flex-1 bg-transparent font-mono text-xs text-fg placeholder:text-subtle outline-none"
                 />
                 {modelInput.trim() && (
                   <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="h-6 px-2 text-xs"
+ type="button"
+ size="sm"
+ variant="ghost"
+ className="h-6 px-2 text-xs"
                     onClick={() => addModel(modelInput)}
                   >
-                    <Plus className="size-3" />
+ <Plus className="size-3" />
                     添加
                   </Button>
                 )}
                 {models.length > 0 && (
                   <button
-                    type="button"
+ type="button"
                     onClick={() => {
                       setModels([]);
-                      setDefaultModel("");
+ setDefaultModel("");
                     }}
-                    className="ml-auto text-[11px] text-subtle hover:text-red-300"
+ className="ml-auto text-[11px] text-subtle hover:text-red-300"
                   >
                     清空
                   </button>
@@ -1036,16 +1036,16 @@ export function AiProviderDialog({
               </div>
 
               {remoteModels.length === 0 && (
-                <div className="flex flex-wrap items-center gap-1 pt-1">
-                  <span className="text-[11px] text-subtle">参考预设：</span>
+ <div className="flex flex-wrap items-center gap-1 pt-1">
+ <span className="text-[11px] text-subtle">参考预设：</span>
                   {suggestions
                     .filter((s) => !models.includes(s))
                     .map((s) => (
                       <button
                         key={s}
-                        type="button"
+ type="button"
                         onClick={() => addModel(s)}
-                        className="rounded-full border border-white/[0.06] bg-white/[0.02] px-2 py-0.5 font-mono text-[10.5px] text-muted transition-colors hover:border-amber/40 hover:text-ivory"
+ className="rounded-none border border-line bg-g0 px-2 py-0.5 font-mono text-[10.5px] text-muted transition-colors hover:border-accent hover:text-fg"
                       >
                         + {s}
                       </button>
@@ -1057,23 +1057,23 @@ export function AiProviderDialog({
             {models.length > 0 && (
               <Field
                 label={
-                  capability === "CHAT"
-                    ? "默认对话模型"
-                    : capability === "IMAGE"
-                      ? "默认生图模型"
-                      : "默认模型"
+ capability === "CHAT"
+ ? "默认对话模型"
+ : capability === "IMAGE"
+ ? "默认生图模型"
+ : "默认模型"
                 }
               >
                 <Select
                   value={defaultModel || models[0]}
                   onValueChange={setDefaultModel}
                 >
-                  <SelectTrigger className="font-mono text-xs">
+ <SelectTrigger className="font-mono text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     {models.map((m) => (
-                      <SelectItem key={m} value={m} className="font-mono text-xs">
+ <SelectItem key={m} value={m} className="font-mono text-xs">
                         {m}
                       </SelectItem>
                     ))}
@@ -1082,22 +1082,22 @@ export function AiProviderDialog({
               </Field>
             )}
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-white/[0.02] px-3.5 py-2.5">
+ <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+ <div className="flex items-center justify-between rounded-none border border-line bg-g0 px-3.5 py-2.5">
                 <div>
-                  <div className="text-xs font-medium text-ivory">
-                    {capability === "CHAT"
-                      ? "设为默认对话渠道"
-                      : capability === "IMAGE"
-                        ? "设为默认生图渠道"
-                        : "设为默认兼用渠道"}
+ <div className="text-xs font-medium text-fg">
+ {capability === "CHAT"
+ ? "设为默认对话渠道"
+ : capability === "IMAGE"
+ ? "设为默认生图渠道"
+ : "设为默认兼用渠道"}
                   </div>
-                  <div className="text-[11px] text-muted">
-                    {capability === "CHAT"
-                      ? "提示词润色、互译与反推优先选用"
-                      : capability === "IMAGE"
-                        ? "工作台生图与改图优先选用"
-                        : "同类型下优先选用"}
+ <div className="text-[11px] text-muted">
+ {capability === "CHAT"
+ ? "提示词润色、互译与反推优先选用"
+ : capability === "IMAGE"
+ ? "工作台生图与改图优先选用"
+ : "同类型下优先选用"}
                   </div>
                 </div>
                 <Switch
@@ -1108,10 +1108,10 @@ export function AiProviderDialog({
                   }}
                 />
               </div>
-              <div className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-white/[0.02] px-3.5 py-2.5">
+ <div className="flex items-center justify-between rounded-none border border-line bg-g0 px-3.5 py-2.5">
                 <div>
-                  <div className="text-xs font-medium text-ivory">启用状态</div>
-                  <div className="text-[11px] text-muted">停用后不在可选列表中显示</div>
+ <div className="text-xs font-medium text-fg">启用状态</div>
+ <div className="text-[11px] text-muted">停用后不在可选列表中显示</div>
                 </div>
                 <Switch
                   checked={isEnabled}
@@ -1124,15 +1124,15 @@ export function AiProviderDialog({
 
           <DialogFooter>
             <Button
-              type="button"
-              variant="ghost"
+ type="button"
+ variant="ghost"
               onClick={() => onOpenChange(false)}
               disabled={saving}
             >
               取消
             </Button>
-            <Button type="submit" variant="primary" loading={saving}>
-              {isEdit ? "保存修改" : "添加渠道"}
+ <Button type="submit" variant="primary" loading={saving}>
+ {isEdit ? "保存修改" : "添加渠道"}
             </Button>
           </DialogFooter>
         </form>

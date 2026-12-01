@@ -17,7 +17,7 @@ export const DialogOverlay = React.forwardRef<
   <DialogPrimitive.Overlay
     ref={ref}
     className={cn(
-      "fixed inset-0 z-50 bg-black/70 backdrop-blur-sm data-[state=open]:animate-fade-in data-[state=closed]:animate-fade-out",
+      "fixed inset-0 z-50 bg-black/70 data-[state=open]:animate-fade-in data-[state=closed]:animate-fade-out",
       className
     )}
     {...props}
@@ -37,7 +37,7 @@ export const DialogContent = React.forwardRef<
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        "fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-1.5rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-surface shadow-[0_40px_120px_-20px_rgba(0,0,0,0.85)] outline-none data-[state=open]:animate-scale-in data-[state=closed]:animate-scale-out",
+        "fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-1.5rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-none border border-line bg-g1 text-fg outline-none data-[state=open]:animate-panel-in data-[state=closed]:animate-panel-out",
         size === "sm" && "max-w-md",
         size === "md" && "max-w-lg",
         size === "lg" && "max-w-2xl",
@@ -49,8 +49,8 @@ export const DialogContent = React.forwardRef<
     >
       {children}
       {!hideClose && (
-        <DialogPrimitive.Close className="absolute right-3.5 top-3.5 z-10 inline-flex size-8 items-center justify-center rounded-full text-muted transition-all duration-200 hover:rotate-90 hover:bg-white/[0.08] hover:text-ivory active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/40">
-          <X className="size-4" />
+        <DialogPrimitive.Close className="group absolute right-0 top-0 z-10 inline-flex size-11 items-center justify-center border-b border-l border-line bg-g0 text-muted transition-[color,background-color] duration-150 ease-[var(--ease-press)] hover:bg-g2 hover:text-fg focus-visible:outline-1 focus-visible:outline-accent">
+          <X className="size-4 transition-transform duration-150 ease-[var(--ease-out-expo)] group-hover:scale-110 group-active:scale-95" />
           <span className="sr-only">关闭</span>
         </DialogPrimitive.Close>
       )}
@@ -62,7 +62,7 @@ DialogContent.displayName = "DialogContent";
 export function DialogHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn("flex flex-col gap-1.5 border-b border-white/[0.06] px-6 pb-4 pt-5 pr-14", className)}
+      className={cn("flex flex-col gap-1 border-b border-line bg-g0 px-6 pb-4 pt-5 pr-14", className)}
       {...props}
     />
   );
@@ -76,7 +76,7 @@ export function DialogFooter({ className, ...props }: React.HTMLAttributes<HTMLD
   return (
     <div
       className={cn(
-        "flex flex-col-reverse gap-2 border-t border-white/[0.06] bg-black/20 px-6 py-4 sm:flex-row sm:justify-end",
+        "flex flex-col-reverse gap-2 border-t border-line bg-g0 px-6 py-4 sm:flex-row sm:justify-end",
         className
       )}
       {...props}
@@ -90,7 +90,7 @@ export const DialogTitle = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Title
     ref={ref}
-    className={cn("text-base font-semibold tracking-tight text-ivory", className)}
+    className={cn("text-base font-bold tracking-tight text-fg", className)}
     {...props}
   />
 ));

@@ -8,7 +8,7 @@ import type { SafeUser } from "@/types/api";
 import { api, errorMessage } from "@/hooks/api";
 import { useAuth, FullScreenLoader } from "@/components/auth-provider";
 import { formatDate } from "@/components/labels";
-import { LoginRequiredGate, PageHeader } from "@/components/studio";
+import { LoginRequiredGate, SectionHero } from "@/components/studio";
 import { UserAvatar } from "@/components/navbar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -104,11 +104,11 @@ export default function ProfilePage() {
   };
 
   return (
-    <div className="animate-slide-up mx-auto flex w-full max-w-4xl flex-1 flex-col gap-6 px-4 py-8 sm:px-6 sm:py-10">
-      <PageHeader
-        eyebrow="Account"
-        title="个人资料"
-        description="管理你的显示名称、联系邮箱与账号安全"
+    <div className="flex w-full flex-1 flex-col bg-g0">
+      <SectionHero
+        number="05"
+        eyebrow="Account / 个人中心"
+        title="个人资料与访问凭证。"
         actions={
           <Button asChild variant="secondary">
             <Link href="/?mine=1">
@@ -120,140 +120,142 @@ export default function ProfilePage() {
         }
       />
 
-      {/* Identity summary */}
-      <Card>
-        <CardContent className="flex flex-wrap items-center gap-4 p-5 sm:p-6">
-          <UserAvatar name={user.displayName || user.username} className="size-14 text-lg" />
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="truncate text-lg font-semibold text-ivory">{user.displayName}</h2>
-              {isAdmin ? (
-                <Badge variant="amber">
-                  <Shield />
-                  管理员
-                </Badge>
-              ) : (
-                <Badge variant="default">成员</Badge>
-              )}
+      <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 p-6 sm:p-8">
+        {/* Identity summary */}
+        <Card>
+          <CardContent className="flex flex-wrap items-center gap-4 p-5 sm:p-6">
+            <UserAvatar name={user.displayName || user.username} className="size-12 text-lg" />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="truncate text-lg font-bold text-fg">{user.displayName}</h2>
+                {isAdmin ? (
+                  <Badge variant="accent">
+                    <Shield />
+                    管理员
+                  </Badge>
+                ) : (
+                  <Badge variant="default">成员</Badge>
+                )}
+              </div>
+              <p className="mt-0.5 font-mono text-xs text-muted">
+                @{user.username}
+                {user.email ? ` · ${user.email}` : ""}
+              </p>
             </div>
-            <p className="mt-0.5 text-sm text-muted">
-              @{user.username}
-              {user.email ? ` · ${user.email}` : ""}
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-5 text-xs text-muted">
-            <div>
-              <div className="text-subtle">每日配额</div>
-              <div className="mt-0.5 font-medium text-ivory">
-                {user.dailyQuota > 0 ? `${user.dailyQuota} 次/日` : "不限制"}
+            <div className="flex flex-wrap gap-6 text-xs text-muted">
+              <div>
+                <div className="swiss-mono">每日配额</div>
+                <div className="mt-1 font-mono font-semibold text-fg">
+                  {user.dailyQuota > 0 ? `${user.dailyQuota} 次/日` : "不限制"}
+                </div>
+              </div>
+              <div>
+                <div className="swiss-mono">加入时间</div>
+                <div className="mt-1 font-mono font-semibold text-fg">{formatDate(user.createdAt)}</div>
+              </div>
+              <div>
+                <div className="swiss-mono">最近登录</div>
+                <div className="mt-1 font-mono font-semibold text-fg">{formatDate(user.lastLoginAt, true)}</div>
               </div>
             </div>
-            <div>
-              <div className="text-subtle">加入时间</div>
-              <div className="mt-0.5 font-medium text-ivory">{formatDate(user.createdAt)}</div>
-            </div>
-            <div>
-              <div className="text-subtle">最近登录</div>
-              <div className="mt-0.5 font-medium text-ivory">{formatDate(user.lastLoginAt, true)}</div>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-        {/* Basic Info */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <UserRound className="size-4 text-amber" />
-              基本信息
-            </CardTitle>
-            <CardDescription>更新公开显示的昵称与登录邮箱</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleSaveProfile} className="flex flex-col gap-4">
-              <Field label="用户名">
-                <Input value={user.username} disabled />
-              </Field>
-              <Field label="显示名称" required htmlFor="prof-display">
-                <Input
-                  id="prof-display"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  maxLength={64}
-                  required
-                />
-              </Field>
-              <Field label="邮箱" htmlFor="prof-email" hint="留空可清除绑定邮箱">
-                <Input
-                  id="prof-email"
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@example.com"
-                />
-              </Field>
-              <Button type="submit" variant="primary" loading={savingProfile} className="mt-1">
-                保存资料
-              </Button>
-            </form>
           </CardContent>
         </Card>
 
-        {/* Password */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <KeyRound className="size-4 text-amber" />
-              修改密码
-            </CardTitle>
-            <CardDescription>建议定期更换高强度密码保护私有参考库</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleChangePassword} className="flex flex-col gap-4">
-              <Field label="当前密码" required htmlFor="prof-cur-pass">
-                <Input
-                  id="prof-cur-pass"
-                  type="password"
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  autoComplete="current-password"
-                  required
-                />
-              </Field>
-              <Field label="新密码" required htmlFor="prof-new-pass" hint="至少 12 位">
-                <Input
-                  id="prof-new-pass"
-                  type="password"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  autoComplete="new-password"
-                  required
-                />
-              </Field>
-              <Field label="确认新密码" required htmlFor="prof-confirm-pass">
-                <Input
-                  id="prof-confirm-pass"
-                  type="password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  autoComplete="new-password"
-                  required
-                />
-              </Field>
-              <Button type="submit" variant="secondary" loading={savingPassword} className="mt-1">
-                更新密码
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+          {/* Basic Info */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <UserRound className="size-4 text-accent" />
+                基本信息
+              </CardTitle>
+              <CardDescription>更新公开显示的昵称与登录邮箱</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={handleSaveProfile} className="flex flex-col gap-4">
+                <Field label="用户名">
+                  <Input value={user.username} disabled />
+                </Field>
+                <Field label="显示名称" required htmlFor="prof-display">
+                  <Input
+                    id="prof-display"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    maxLength={64}
+                    required
+                  />
+                </Field>
+                <Field label="邮箱" htmlFor="prof-email" hint="留空可清除绑定邮箱">
+                  <Input
+                    id="prof-email"
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="name@example.com"
+                  />
+                </Field>
+                <Button type="submit" variant="primary" loading={savingProfile} className="mt-1">
+                  保存资料
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+
+          {/* Password */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <KeyRound className="size-4 text-accent" />
+                修改密码
+              </CardTitle>
+              <CardDescription>建议定期更换高强度密码保护私有参考库</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={handleChangePassword} className="flex flex-col gap-4">
+                <Field label="当前密码" required htmlFor="prof-cur-pass">
+                  <Input
+                    id="prof-cur-pass"
+                    type="password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    autoComplete="current-password"
+                    required
+                  />
+                </Field>
+                <Field label="新密码" required htmlFor="prof-new-pass" hint="至少 12 位">
+                  <Input
+                    id="prof-new-pass"
+                    type="password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    autoComplete="new-password"
+                    required
+                  />
+                </Field>
+                <Field label="确认新密码" required htmlFor="prof-confirm-pass">
+                  <Input
+                    id="prof-confirm-pass"
+                    type="password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    autoComplete="new-password"
+                    required
+                  />
+                </Field>
+                <Button type="submit" variant="secondary" loading={savingPassword} className="mt-1">
+                  更新密码
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* Personal AI Providers & Quota */}
+        <PersonalAiProvidersSection />
+
+        {/* External AI Agent PATs */}
+        <PersonalAccessTokensSection />
       </div>
-
-      {/* Personal AI Providers & Quota */}
-      <PersonalAiProvidersSection />
-
-      {/* External AI Agent PATs */}
-      <PersonalAccessTokensSection />
     </div>
   );
 }

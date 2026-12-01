@@ -1,0 +1,2316 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RefBox // Tag Matrix Prototype v0.1</title>
+  <style>
+    :root {
+      --bg-canvas: #07080b;
+      --bg-panel: #0c0f14;
+      --bg-tile: #121721;
+      --bg-tile-hover: #171e2b;
+      --border-hairline: #1f2735;
+      --border-strong: #2d384b;
+      --accent-gold: #e8be6a;
+      --accent-gold-dim: rgba(232, 190, 106, 0.14);
+      --accent-cyan: #38bdf8;
+      --accent-cyan-dim: rgba(56, 189, 248, 0.14);
+      --text-primary: #eef2f7;
+      --text-secondary: #8c98ab;
+      --text-muted: #566173;
+      --danger: #fb7185;
+      --cat-pose: #f59e0b;
+      --cat-outfit: #fda4af;
+      --cat-subject: #7dd3fc;
+      --cat-expression: #fdba74;
+      --cat-hair: #67e8f9;
+      --cat-scene: #6ee7b7;
+      --cat-full: #c4b5fd;
+      --mono: "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      border-radius: 0 !important;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Custom sharp scrollbars */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: var(--bg-canvas);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: var(--border-strong);
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: var(--accent-gold);
+    }
+
+    .mono {
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Top HUD Bar */
+    .hud-bar {
+      height: 48px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 16px;
+      gap: 16px;
+      user-select: none;
+    }
+
+    .hud-left {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      min-width: 0;
+    }
+
+    .brand-mark {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--mono);
+      font-weight: 700;
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+
+    .brand-cube {
+      width: 14px;
+      height: 14px;
+      border: 1px solid var(--accent-gold);
+      position: relative;
+      background: var(--accent-gold-dim);
+    }
+    .brand-cube::after {
+      content: "";
+      position: absolute;
+      inset: 3px;
+      background: var(--accent-gold);
+    }
+
+    .hud-tabs {
+      display: flex;
+      align-items: stretch;
+      height: 48px;
+      border-left: 1px solid var(--border-hairline);
+    }
+
+    .hud-tab {
+      background: transparent;
+      border: none;
+      border-right: 1px solid var(--border-hairline);
+      color: var(--text-secondary);
+      font-family: var(--mono);
+      font-size: 12px;
+      padding: 0 16px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      position: relative;
+      transition: background 0.12s, color 0.12s;
+    }
+    .hud-tab:hover {
+      background: var(--bg-tile);
+      color: var(--text-primary);
+    }
+    .hud-tab.active {
+      background: var(--bg-tile);
+      color: var(--accent-gold);
+    }
+    .hud-tab.active::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 2px;
+      background: var(--accent-gold);
+    }
+
+    .hud-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+
+    .telemetry-chip {
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-canvas);
+      padding: 4px 10px;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+    .telemetry-chip strong {
+      color: var(--accent-cyan);
+      font-weight: 600;
+    }
+    .telemetry-chip.gold strong {
+      color: var(--accent-gold);
+    }
+
+    .btn-tech {
+      border: 1px solid var(--border-strong);
+      background: var(--bg-tile);
+      color: var(--text-primary);
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 5px 10px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: border-color 0.12s, background 0.12s, color 0.12s;
+      white-space: nowrap;
+    }
+    .btn-tech:hover:not(:disabled) {
+      border-color: var(--accent-gold);
+      color: var(--accent-gold);
+      background: var(--bg-tile-hover);
+    }
+    .btn-tech:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+    .btn-tech.primary {
+      border-color: var(--accent-gold);
+      background: var(--accent-gold-dim);
+      color: var(--accent-gold);
+    }
+    .btn-tech.primary:hover:not(:disabled) {
+      background: var(--accent-gold);
+      color: #07080b;
+    }
+    .btn-tech.cyan {
+      border-color: var(--accent-cyan);
+      background: var(--accent-cyan-dim);
+      color: var(--accent-cyan);
+    }
+
+    /* Main Workspace Container */
+    .workspace {
+      height: calc(100vh - 48px);
+      width: 100%;
+      display: flex;
+      overflow: hidden;
+    }
+
+    .view-panel {
+      display: none;
+      width: 100%;
+      height: 100%;
+    }
+    .view-panel.active {
+      display: flex;
+    }
+
+    /* Left Compact Side-Docked Tag Selector */
+    .tag-sidebar {
+      width: 384px;
+      min-width: 384px;
+      max-width: 384px;
+      height: 232px;
+      flex-shrink: 0;
+      align-self: flex-start;
+      margin-top: 16px;
+      background: var(--bg-panel);
+      border-top: 1px solid var(--border-strong);
+      border-right: 1px solid var(--border-strong);
+      border-bottom: 1px solid var(--border-strong);
+      border-left: none;
+      display: flex;
+      flex-direction: column;
+      position: sticky;
+      top: 16px;
+      z-index: 8;
+    }
+
+    /* L-shaped tech corner brackets utility */
+    .corner-frame {
+      position: relative;
+    }
+    .corner-frame::before,
+    .corner-frame::after {
+      content: "";
+      position: absolute;
+      width: 8px;
+      height: 8px;
+      pointer-events: none;
+      z-index: 12;
+    }
+    .corner-frame::before {
+      top: 0;
+      left: 0;
+      border-top: 1px solid var(--accent-gold);
+      border-left: 1px solid var(--accent-gold);
+    }
+    .corner-frame::after {
+      bottom: 0;
+      right: 0;
+      border-bottom: 1px solid var(--accent-cyan);
+      border-right: 1px solid var(--accent-cyan);
+    }
+
+    /* Row 1: Primary Categories (40px) */
+    .layer1-bar {
+      display: flex;
+      align-items: stretch;
+      height: 40px;
+      border-bottom: 1px solid var(--border-strong);
+      background: var(--bg-panel);
+      flex-shrink: 0;
+    }
+
+    .cat-fixed-all {
+      width: 84px;
+      flex-shrink: 0;
+      border: none;
+      border-right: 1px solid var(--border-strong);
+      background: var(--bg-tile);
+      color: var(--text-secondary);
+      padding: 0 6px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      position: relative;
+      transition: background 0.12s, color 0.12s;
+    }
+    .cat-fixed-all:hover {
+      background: var(--bg-tile-hover);
+      color: var(--text-primary);
+    }
+    .cat-fixed-all.active {
+      background: var(--accent-gold-dim);
+      color: var(--accent-gold);
+    }
+    .cat-fixed-all.active::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 2px;
+      background: var(--accent-gold);
+    }
+
+    .cat-scroll-strip {
+      flex: 1;
+      display: flex;
+      align-items: stretch;
+      overflow-x: auto;
+      overflow-y: hidden;
+      scrollbar-width: none;
+      cursor: grab;
+      user-select: none;
+    }
+    .cat-scroll-strip::-webkit-scrollbar {
+      display: none;
+    }
+    .cat-scroll-strip.dragging {
+      cursor: grabbing;
+    }
+
+    .cat-btn {
+      flex-shrink: 0;
+      border: none;
+      border-right: 1px solid var(--border-hairline);
+      background: transparent;
+      color: var(--text-secondary);
+      padding: 0 10px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      white-space: nowrap;
+      position: relative;
+      transition: background 0.12s, color 0.12s;
+    }
+    .cat-btn:hover {
+      background: var(--bg-tile);
+      color: var(--text-primary);
+    }
+    .cat-btn.active {
+      background: var(--bg-tile);
+      color: var(--accent-gold);
+    }
+    .cat-btn.active::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 2px;
+      background: var(--accent-gold);
+    }
+
+    .cat-sq {
+      width: 6px;
+      height: 6px;
+      flex-shrink: 0;
+    }
+
+    .cat-count {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--text-muted);
+    }
+    .cat-btn.active .cat-count,
+    .cat-fixed-all.active .cat-count {
+      color: var(--accent-gold);
+    }
+
+    /* Row 2: Left Fixed Clear Anchor + Right 2D Seamless Tag Grid (192px) */
+    .layer2-row {
+      height: 192px;
+      display: flex;
+      align-items: stretch;
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+
+    .btn-clear-tags {
+      width: 84px;
+      flex-shrink: 0;
+      height: 100%;
+      border: none;
+      border-right: 1px solid var(--border-strong);
+      background: var(--bg-tile);
+      color: var(--accent-cyan);
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 0 6px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      text-align: center;
+      line-height: 1.3;
+      transition: background 0.12s, color 0.12s;
+      user-select: none;
+    }
+    .btn-clear-tags:hover:not(:disabled) {
+      background: rgba(251, 113, 133, 0.15);
+      color: var(--danger);
+    }
+    .btn-clear-tags:disabled {
+      color: var(--text-muted);
+      background: var(--bg-panel);
+      cursor: default;
+    }
+
+    /* 2D Free-Pan Tag Viewport */
+    .tag-viewport {
+      flex: 1;
+      height: 100%;
+      position: relative;
+      overflow: hidden;
+      background-color: var(--bg-canvas);
+      cursor: grab;
+      user-select: none;
+      touch-action: none;
+    }
+    .tag-viewport.panning {
+      cursor: grabbing;
+    }
+
+    .tag-canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      transform-origin: 0 0;
+      will-change: transform;
+      z-index: 2;
+    }
+
+    /* Seamless Zero-Gap Tag Node inside 2D Matrix */
+    .tag-node {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-tile);
+      color: var(--text-primary);
+      padding: 0 9px;
+      width: 105px;
+      height: 39px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      cursor: pointer;
+      font-size: 12px;
+      transition: border-color 0.12s, background 0.12s, box-shadow 0.12s, color 0.12s;
+    }
+    .tag-node:hover {
+      border-color: var(--accent-gold);
+      background: var(--bg-tile-hover);
+      z-index: 4;
+    }
+    .tag-node.is-quick {
+      background: #141a26;
+    }
+    .tag-node.is-quick::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 4px;
+      height: 4px;
+      background: var(--accent-gold);
+    }
+    .tag-node.selected {
+      border-color: var(--accent-cyan);
+      background: rgba(56, 189, 248, 0.18);
+      color: #ffffff;
+      box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.45), 0 0 12px rgba(56, 189, 248, 0.22);
+      z-index: 5;
+    }
+    .tag-node.target-flash {
+      animation: targetLock 1.05s ease-out;
+    }
+    @keyframes targetLock {
+      0% {
+        box-shadow: 0 0 0 2px var(--accent-gold), 0 0 24px rgba(232, 190, 106, 0.85);
+        border-color: var(--accent-gold);
+      }
+      100% {
+        box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.45), 0 0 12px rgba(56, 189, 248, 0.22);
+        border-color: var(--accent-cyan);
+      }
+    }
+
+    .tag-node-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-weight: 500;
+    }
+    .tag-node-count {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--text-muted);
+      flex-shrink: 0;
+    }
+    .tag-node.selected .tag-node-count {
+      color: var(--accent-cyan);
+    }
+
+    /* Per-Tag Aligned Solid Side-Edge Caliper Ticks (Zero Glow, NO numbers) */
+    .edge-glow-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 10;
+      overflow: hidden;
+    }
+
+    .tag-edge-beacon {
+      position: absolute;
+      pointer-events: auto;
+      cursor: pointer;
+      background: transparent;
+      border: none;
+    }
+
+    .edge-bar-line {
+      position: absolute;
+      pointer-events: none;
+      background: var(--accent-cyan);
+      transition: background-color 0.14s ease, opacity 0.14s ease, height 0.14s ease, width 0.14s ease;
+    }
+
+    .tag-edge-beacon.dir-top {
+      top: 0;
+      height: 14px;
+      min-width: 28px;
+      transform: translateX(-50%);
+    }
+    .tag-edge-beacon.dir-top .edge-bar-line {
+      top: 0;
+      left: 50%;
+      height: 2px;
+      transform: translateX(-50%);
+    }
+    .tag-edge-beacon.dir-top:hover .edge-bar-line {
+      opacity: 1 !important;
+      height: 3px;
+      background: var(--accent-gold);
+    }
+
+    .tag-edge-beacon.dir-bottom {
+      bottom: 0;
+      height: 14px;
+      min-width: 28px;
+      transform: translateX(-50%);
+    }
+    .tag-edge-beacon.dir-bottom .edge-bar-line {
+      bottom: 0;
+      left: 50%;
+      height: 2px;
+      transform: translateX(-50%);
+    }
+    .tag-edge-beacon.dir-bottom:hover .edge-bar-line {
+      opacity: 1 !important;
+      height: 3px;
+      background: var(--accent-gold);
+    }
+
+    .tag-edge-beacon.dir-left {
+      left: 0;
+      width: 14px;
+      min-height: 28px;
+      transform: translateY(-50%);
+    }
+    .tag-edge-beacon.dir-left .edge-bar-line {
+      left: 0;
+      top: 50%;
+      width: 2px;
+      transform: translateY(-50%);
+    }
+    .tag-edge-beacon.dir-left:hover .edge-bar-line {
+      opacity: 1 !important;
+      width: 3px;
+      background: var(--accent-gold);
+    }
+
+    .tag-edge-beacon.dir-right {
+      right: 0;
+      width: 14px;
+      min-height: 28px;
+      transform: translateY(-50%);
+    }
+    .tag-edge-beacon.dir-right .edge-bar-line {
+      right: 0;
+      top: 50%;
+      width: 2px;
+      transform: translateY(-50%);
+    }
+    .tag-edge-beacon.dir-right:hover .edge-bar-line {
+      opacity: 1 !important;
+      width: 3px;
+      background: var(--accent-gold);
+    }
+
+    /* Right Live Gallery Preview Panel */
+    .gallery-panel {
+      flex: 1;
+      height: 100%;
+      margin-left: 16px;
+      border-left: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-canvas);
+      overflow: hidden;
+    }
+
+    .gallery-toolbar {
+      min-height: 52px;
+      border-bottom: 1px solid var(--border-hairline);
+      background: var(--bg-panel);
+      padding: 8px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .filter-readout {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .active-tag-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid var(--accent-cyan);
+      background: var(--accent-cyan-dim);
+      color: var(--accent-cyan);
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 3px 8px;
+      cursor: pointer;
+    }
+    .active-tag-pill:hover {
+      background: rgba(251, 113, 133, 0.18);
+      border-color: var(--danger);
+      color: var(--danger);
+    }
+
+    .search-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .input-tech {
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-strong);
+      color: var(--text-primary);
+      font-family: var(--mono);
+      font-size: 12px;
+      padding: 6px 10px;
+      width: 230px;
+      outline: none;
+    }
+    .input-tech:focus {
+      border-color: var(--accent-gold);
+    }
+    .input-tech::placeholder {
+      color: var(--text-muted);
+    }
+
+    .gallery-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px;
+    }
+
+    .gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 14px;
+    }
+
+    .ref-card {
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-panel);
+      display: flex;
+      flex-direction: column;
+      transition: border-color 0.14s, transform 0.14s;
+    }
+    .ref-card:hover {
+      border-color: var(--accent-gold);
+    }
+
+    .ref-thumb {
+      height: 156px;
+      position: relative;
+      border-bottom: 1px solid var(--border-hairline);
+      background: var(--bg-tile);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .ref-thumb svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .ref-cat-badge {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      border: 1px solid var(--border-strong);
+      background: rgba(7, 8, 11, 0.88);
+      padding: 2px 7px;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--text-primary);
+    }
+
+    .ref-id-badge {
+      position: absolute;
+      bottom: 8px;
+      right: 8px;
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--text-muted);
+      background: rgba(7, 8, 11, 0.85);
+      padding: 1px 5px;
+      border: 1px solid var(--border-hairline);
+    }
+
+    .ref-body {
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex: 1;
+    }
+
+    .ref-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .ref-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+
+    .ref-tag {
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-canvas);
+      color: var(--text-secondary);
+      font-size: 11px;
+      padding: 2px 6px;
+      cursor: pointer;
+    }
+    .ref-tag:hover {
+      border-color: var(--accent-gold);
+      color: var(--accent-gold);
+    }
+    .ref-tag.matched {
+      border-color: var(--accent-cyan);
+      background: var(--accent-cyan-dim);
+      color: var(--accent-cyan);
+    }
+
+    .empty-state {
+      border: 1px dashed var(--border-strong);
+      background: var(--bg-panel);
+      padding: 48px 24px;
+      text-align: center;
+      color: var(--text-secondary);
+      font-family: var(--mono);
+    }
+
+    /* View 02: Admin Quick-Tag Config */
+    .admin-view {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-canvas);
+      overflow: hidden;
+    }
+
+    .admin-scope-bar {
+      border-bottom: 1px solid var(--border-hairline);
+      background: var(--bg-panel);
+      padding: 10px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .admin-scope-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .scope-tab {
+      border: 1px solid var(--border-strong);
+      background: var(--bg-tile);
+      color: var(--text-secondary);
+      padding: 5px 11px;
+      cursor: pointer;
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .scope-tab:hover {
+      border-color: var(--accent-gold);
+      color: var(--text-primary);
+    }
+    .scope-tab.active {
+      border-color: var(--accent-gold);
+      background: var(--accent-gold-dim);
+      color: var(--accent-gold);
+    }
+
+    .admin-grid {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      padding: 16px;
+      overflow: hidden;
+    }
+
+    .admin-box {
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-panel);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .admin-box-header {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border-hairline);
+      background: rgba(7, 8, 11, 0.55);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .admin-box-title {
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .admin-box-sub {
+      font-size: 11px;
+      color: var(--text-muted);
+      font-family: var(--mono);
+    }
+
+    .admin-box-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+    }
+
+    .drop-zone {
+      min-height: 180px;
+      border: 1px dashed var(--border-strong);
+      background: var(--bg-canvas);
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .drop-zone.drag-over {
+      border-color: var(--accent-gold);
+      background: rgba(232, 190, 106, 0.05);
+    }
+
+    .quick-item-row {
+      border: 1px solid var(--border-strong);
+      background: var(--bg-tile);
+      padding: 7px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      cursor: grab;
+    }
+    .quick-item-row:hover {
+      border-color: var(--accent-gold);
+    }
+    .quick-item-row.dragging {
+      opacity: 0.45;
+    }
+
+    .quick-item-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .rank-idx {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--accent-gold);
+      width: 24px;
+    }
+    .quick-item-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .mini-btn {
+      border: 1px solid var(--border-strong);
+      background: var(--bg-canvas);
+      color: var(--text-secondary);
+      font-family: var(--mono);
+      font-size: 10px;
+      padding: 2px 6px;
+      cursor: pointer;
+    }
+    .mini-btn:hover {
+      border-color: var(--accent-gold);
+      color: var(--accent-gold);
+    }
+    .mini-btn.danger:hover {
+      border-color: var(--danger);
+      color: var(--danger);
+    }
+
+    .pool-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .pool-tag-chip {
+      border: 1px solid var(--border-strong);
+      background: var(--bg-tile);
+      color: var(--text-primary);
+      padding: 6px 10px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      cursor: grab;
+      font-size: 12px;
+    }
+    .pool-tag-chip:hover {
+      border-color: var(--accent-cyan);
+      color: var(--accent-cyan);
+    }
+
+    .preview-strip {
+      margin-top: 14px;
+      border-top: 1px solid var(--border-hairline);
+      padding-top: 12px;
+    }
+    .preview-strip-title {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+      margin-bottom: 8px;
+    }
+    .preview-tags-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .preview-chip {
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-canvas);
+      padding: 3px 8px;
+      font-size: 11px;
+      color: var(--text-secondary);
+      display: inline-flex;
+      gap: 5px;
+    }
+    .preview-chip.pinned {
+      border-color: rgba(232, 190, 106, 0.5);
+      color: var(--accent-gold);
+    }
+
+    .toast {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      border: 1px solid var(--accent-gold);
+      background: var(--bg-panel);
+      color: var(--accent-gold);
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 8px 12px;
+      z-index: 50;
+      display: none;
+    }
+    .toast.show {
+      display: block;
+    }
+
+    @media (max-width: 960px) {
+      .tag-sidebar {
+        width: 320px;
+        min-width: 320px;
+        max-width: 320px;
+      }
+      .admin-grid {
+        grid-template-columns: 1fr;
+        overflow-y: auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- Top HUD Bar -->
+  <header class="hud-bar">
+    <div class="hud-left">
+      <div class="brand-mark">
+        <span class="brand-cube"></span>
+        <span>REFBOX // TAG MATRIX v0.1</span>
+      </div>
+      <nav class="hud-tabs" aria-label="视图切换">
+        <button class="hud-tab active" data-tab="explore">[01] 浏览筛选</button>
+        <button class="hud-tab" data-tab="admin">[02] 后台快速栏配置</button>
+      </nav>
+    </div>
+    <div class="hud-right">
+      <div class="telemetry-chip gold">
+        <span>SCOPE</span>
+        <strong id="hud-scope">全部类型</strong>
+      </div>
+      <div class="telemetry-chip">
+        <span>MATCH</span>
+        <strong id="hud-match">0 / 0</strong>
+      </div>
+      <button class="btn-tech" id="btn-global-reset" title="重置分类、标签与搜索">RESET ALL</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- [01] Explore View -->
+    <section id="view-explore" class="view-panel active">
+      <!-- Left Compact Side-Docked Tag Selector -->
+      <aside class="tag-sidebar corner-frame" aria-label="独立标签选择系统">
+        <!-- Row 1: Primary Categories -->
+        <div class="layer1-bar">
+          <button id="btn-cat-all" class="cat-fixed-all active" type="button">
+            <span>全部</span>
+            <span id="cat-all-count" class="cat-count">0</span>
+          </button>
+          <div id="cat-scroll-strip" class="cat-scroll-strip" role="tablist" aria-label="主分类"></div>
+        </div>
+
+        <!-- Row 2: Fixed Clear Anchor + 2D Seamless Tag Grid -->
+        <div class="layer2-row">
+          <button id="btn-clear-tags" class="btn-clear-tags" type="button" disabled>
+            <span>✕</span>
+            <span>清除标签</span>
+          </button>
+
+          <div id="tag-viewport" class="tag-viewport" tabindex="0" aria-label="次级标签二维面板">
+            <div id="tag-canvas" class="tag-canvas"></div>
+            <div id="edge-glow-layer" class="edge-glow-layer"></div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Right Live Gallery Preview Panel -->
+      <section class="gallery-panel" aria-label="画廊实时预览">
+        <div class="gallery-toolbar">
+          <div id="filter-readout" class="filter-readout"></div>
+          <div class="search-box">
+            <input
+              id="search-input"
+              class="input-tech"
+              type="search"
+              placeholder="搜索标题或标签..."
+              autocomplete="off"
+            />
+          </div>
+        </div>
+        <div class="gallery-scroll">
+          <div id="gallery-grid" class="gallery-grid"></div>
+        </div>
+      </section>
+    </section>
+
+    <!-- [02] Admin Quick-Tag Configuration View -->
+    <section id="view-admin" class="view-panel">
+      <div class="admin-view">
+        <div class="admin-scope-bar">
+          <div id="admin-scope-tabs" class="admin-scope-tabs"></div>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span id="admin-dirty-hint" class="mono" style="font-size:11px;color:var(--text-muted);">
+              已同步至浏览页
+            </span>
+            <button id="btn-admin-reset-scope" class="btn-tech" type="button">恢复当前默认</button>
+            <button id="btn-admin-save" class="btn-tech primary" type="button">保存并应用</button>
+          </div>
+        </div>
+
+        <div class="admin-grid">
+          <!-- Left: Configured Quick Tags -->
+          <div class="admin-box corner-frame">
+            <div class="admin-box-header">
+              <div class="admin-box-title">
+                <span style="color:var(--accent-gold);">■</span>
+                <span id="admin-quick-title">快速标签栏（画布正中心优先排布）</span>
+              </div>
+              <span class="admin-box-sub" id="admin-quick-count">0 项</span>
+            </div>
+            <div class="admin-box-body">
+              <p class="mono" style="margin:0 0 10px;font-size:11px;color:var(--text-muted);">
+                从右侧拖入标签、上下拖拽调整顺序，或使用按钮移动。移出仅改变展示位置，不删除素材原有标签关联。
+              </p>
+              <div id="admin-quick-dropzone" class="drop-zone"></div>
+
+              <div class="preview-strip">
+                <div class="preview-strip-title">
+                  预览：中心快速栏 + 外圈按当前范围数量降序自动补齐（去重）
+                </div>
+                <div id="admin-live-preview" class="preview-tags-list"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Available Tags Pool -->
+          <div class="admin-box corner-frame">
+            <div class="admin-box-header">
+              <div class="admin-box-title">
+                <span style="color:var(--accent-cyan);">■</span>
+                <span>已有标签池（当前分类可见素材）</span>
+              </div>
+              <span class="admin-box-sub" id="admin-pool-count">0 项可选</span>
+            </div>
+            <div class="admin-box-body">
+              <div style="margin-bottom:10px;">
+                <input
+                  id="admin-pool-search"
+                  class="input-tech"
+                  style="width:100%;"
+                  type="search"
+                  placeholder="过滤标签池..."
+                />
+              </div>
+              <div id="admin-pool-grid" class="pool-grid"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /* ---------------------------------------------------------
+       * 1. Categories & Default Quick Tags (Aligned with RefBox)
+       * --------------------------------------------------------- */
+      const CATEGORIES = [
+        { key: "POSE", zh: "姿势", en: "Pose", color: "#f59e0b" },
+        { key: "OUTFIT", zh: "服装", en: "Outfit", color: "#fda4af" },
+        { key: "SUBJECT", zh: "人物", en: "Subject", color: "#7dd3fc" },
+        { key: "EXPRESSION", zh: "表情", en: "Expression", color: "#fdba74" },
+        { key: "HAIR", zh: "头发", en: "Hair", color: "#67e8f9" },
+        { key: "SCENE", zh: "场景", en: "Scene", color: "#6ee7b7" },
+        { key: "FULL", zh: "完整提示词", en: "Full", color: "#c4b5fd" }
+      ];
+
+      const DEFAULT_QUICK_TAGS = {
+        ALL: ["二次元", "日常穿搭", "汉服", "连衣裙", "站姿", "自拍风", "室内", "黄金时刻", "波波头"],
+        POSE: ["站姿", "坐姿", "回眸", "叉腰", "托腮", "撩发", "全身·标准", "上半身"],
+        OUTFIT: ["日常穿搭", "连衣裙", "针织衫", "汉服", "夹克", "大衣", "衬衫", "机能风"],
+        SUBJECT: ["正脸", "自拍风", "棚拍肖像", "亚裔女性", "自然光", "纯色背景", "生活照"],
+        EXPRESSION: ["开心", "害羞", "严肃", "撩人", "惊讶", "搞怪", "得意"],
+        HAIR: ["短发", "长发", "波波头", "卷发", "空气刘海", "马尾", "挑染", "黑发"],
+        SCENE: ["室内", "户外", "黄金时刻", "夜景", "影棚", "城市", "中式", "雨雪天气"],
+        FULL: ["黄金时刻", "机能风", "极简风", "新中式", "影棚", "胶片感"]
+      };
+
+      /* ---------------------------------------------------------
+       * 2. Mock Dataset (~56 RefBox items with rich overlapping tags)
+       * --------------------------------------------------------- */
+      const MOCK_ITEMS = [
+        // POSE (8)
+        { id: "RF-0101", category: "POSE", title: "棚拍侧身回眸站姿", tags: ["站姿", "回眸", "全身·标准", "影棚", "纯色背景", "自然光", "正脸", "日常穿搭"] },
+        { id: "RF-0102", category: "POSE", title: "咖啡馆窗边托腮坐姿", tags: ["坐姿", "托腮", "上半身", "室内", "黄金时刻", "生活照", "微笑", "针织衫"] },
+        { id: "RF-0103", category: "POSE", title: "单手叉腰街头三分身", tags: ["站姿", "叉腰", "日常穿搭", "城市", "户外", "亚裔女性", "酷飒", "夹克"] },
+        { id: "RF-0104", category: "POSE", title: "逆光撩发动态抓拍", tags: ["撩发", "站姿", "黄金时刻", "自然光", "长发", "连衣裙", "氛围感", "回眸"] },
+        { id: "RF-0105", category: "POSE", title: "台阶蹲姿低机位仰拍", tags: ["蹲姿", "城市", "机能风", "户外", "广角", "夹克", "严肃", "短发"] },
+        { id: "RF-0106", category: "POSE", title: "日式榻榻米跪立姿态", tags: ["跪立", "室内", "汉服", "中式", "自然光", "害羞", "黑发", "胶片感"] },
+        { id: "RF-0107", category: "POSE", title: "沙发慵懒躺卧构图", tags: ["躺卧", "室内", "生活照", "自拍风", "针织衫", "卷发", "撩人", "暖光"] },
+        { id: "RF-0108", category: "POSE", title: "正面双臂交叉定妆站姿", tags: ["站姿", "正面", "全身·标准", "影棚", "纯色背景", "严肃", "高定", "大衣"] },
+        { id: "RF-0109", category: "POSE", title: "楼梯转角扶栏俯身", tags: ["上半身", "回眸", "建筑空间", "室内", "大衣", "长发", "极简风", "高冷"] },
+        { id: "RF-0110", category: "POSE", title: "双腿交叠高脚凳坐姿", tags: ["坐姿", "影棚", "纯色背景", "连衣裙", "高跟鞋", "撩人", "波波头", "棚拍肖像"] },
+
+        // OUTFIT (10)
+        { id: "RF-0201", category: "OUTFIT", title: "米白绞花针织开衫叠穿", tags: ["日常穿搭", "针织衫", "开衫", "室内", "生活照", "自然光", "空气刘海", "开心"] },
+        { id: "RF-0202", category: "OUTFIT", title: "宋制改良新中式汉服", tags: ["汉服", "新中式", "中式", "长裙", "刺绣", "黑发", "丸子头", "户外"] },
+        { id: "RF-0203", category: "OUTFIT", title: "法式碎花收腰连衣裙", tags: ["连衣裙", "日常穿搭", "自然", "黄金时刻", "卷发", "开心", "草帽", "户外"] },
+        { id: "RF-0204", category: "OUTFIT", title: "赛博暗黑多袋机能夹克", tags: ["夹克", "机能风", "夜景", "城市", "雨雪天气", "短发", "挑染", "严肃"] },
+        { id: "RF-0205", category: "OUTFIT", title: "廓形双面呢长款大衣", tags: ["大衣", "极简风", "城市", "建筑空间", "站姿", "高领衫", "中长发", "高冷"] },
+        { id: "RF-0206", category: "OUTFIT", title: "宽松白衬衫与直筒牛仔", tags: ["衬衫", "牛仔裤", "日常穿搭", "自拍风", "生活照", "自然光", "无刘海", "正脸"] },
+        { id: "RF-0207", category: "OUTFIT", title: "百褶短裙学院风套装", tags: ["短裙", "制服与校园风", "二次元", "双马尾", "可爱", "户外", "开心", "白天"] },
+        { id: "RF-0208", category: "OUTFIT", title: "黑丝透肤针织连裤袜搭配", tags: ["连裤袜", "短裙", "夜景", "城市", "派对礼服", "撩人", "长发", "高跟鞋"] },
+        { id: "RF-0209", category: "OUTFIT", title: "丝绒露背高定晚礼服", tags: ["派对礼服", "高定", "长裙", "影棚", "纯色背景", "棚拍肖像", "严肃", "盘发"] },
+        { id: "RF-0210", category: "OUTFIT", title: "日系动画水手服穿搭", tags: ["二次元", "动画服装", "制服与校园风", "短裙", "齐刘海", "白天", "开心", "站姿"] },
+
+        // SUBJECT (8)
+        { id: "RF-0301", category: "SUBJECT", title: "清透伪素颜正脸特写", tags: ["正脸", "棚拍肖像", "纯色背景", "亚裔女性", "自然光", "黑发", "无刘海", "极简风"] },
+        { id: "RF-0302", category: "SUBJECT", title: "对镜生活感自拍肖像", tags: ["自拍风", "生活照", "室内", "日常穿搭", "针织衫", "波波头", "开心", "暖光"] },
+        { id: "RF-0303", category: "SUBJECT", title: "日系胶片感人像半身", tags: ["胶片感", "亚裔女性", "自然光", "生活照", "空气刘海", "中长发", "衬衫", "微笑"] },
+        { id: "RF-0304", category: "SUBJECT", title: "二次元银发少女立绘主体", tags: ["二次元", "浅发色", "齐刘海", "长发", "正脸", "动画服装", "可爱", "纯色背景"] },
+        { id: "RF-0305", category: "SUBJECT", title: "高对比棚拍黑白肖像", tags: ["棚拍肖像", "纯色背景", "正脸", "严肃", "短发", "大衣", "极简风", "高定"] },
+        { id: "RF-0306", category: "SUBJECT", title: "海边日落逆光少女主体", tags: ["自然光", "黄金时刻", "亚裔女性", "长发", "连衣裙", "回眸", "户外", "自然"] },
+        { id: "RF-0307", category: "SUBJECT", title: "街头霓虹人像抓拍", tags: ["夜景", "城市", "亚裔女性", "生活照", "夹克", "狼尾", "撩人", "机能风"] },
+        { id: "RF-0308", category: "SUBJECT", title: "古风清冷美人主体设定", tags: ["汉服", "新中式", "亚裔女性", "黑发", "长发", "中式", "严肃", "胶片感"] },
+
+        // EXPRESSION (8)
+        { id: "RF-0401", category: "EXPRESSION", title: "阳光明媚自然露齿大笑", tags: ["大笑", "开心", "自然光", "生活照", "户外", "日常穿搭", "中长发", "白天"] },
+        { id: "RF-0402", category: "EXPRESSION", title: "微醺双颊泛红害羞神态", tags: ["害羞", "自拍风", "室内", "暖光", "托腮", "空气刘海", "针织衫", "可爱"] },
+        { id: "RF-0403", category: "EXPRESSION", title: "冰山系清冷严肃凝视", tags: ["严肃", "高冷", "棚拍肖像", "纯色背景", "正脸", "无刘海", "大衣", "极简风"] },
+        { id: "RF-0404", category: "EXPRESSION", title: "微仰下颌撩人眼神", tags: ["撩人", "回眸", "夜景", "派对礼服", "卷发", "连裤袜", "氛围感", "高定"] },
+        { id: "RF-0405", category: "EXPRESSION", title: "意外瞬间惊讶张口表情", tags: ["惊讶", "搞怪", "二次元", "双马尾", "自拍风", "生活照", "短裙", "室内"] },
+        { id: "RF-0406", category: "EXPRESSION", title: "雨夜窗边落寞悲伤神情", tags: ["悲伤", "雨雪天气", "夜景", "室内", "胶片感", "中长发", "开衫", "氛围感"] },
+        { id: "RF-0407", category: "EXPRESSION", title: "挑眉自信得意笑容", tags: ["得意", "开心", "叉腰", "城市", "夹克", "挑染", "短发", "户外"] },
+        { id: "RF-0408", category: "EXPRESSION", title: "轻微皱眉困惑歪头", tags: ["困惑", "搞怪", "正脸", "衬衫", "齐刘海", "波波头", "纯色背景", "白天"] },
+
+        // HAIR (8)
+        { id: "RF-0501", category: "HAIR", title: "日系一刀切黑茶波波头", tags: ["波波头", "短发", "黑发", "空气刘海", "亚裔女性", "日常穿搭", "正脸", "生活照"] },
+        { id: "RF-0502", category: "HAIR", title: "高层次锁骨狼尾剪裁", tags: ["狼尾", "中长发", "挑染", "短发", "机能风", "夹克", "城市", "严肃"] },
+        { id: "RF-0503", category: "HAIR", title: "法式慵懒羊毛卷长发", tags: ["卷发", "长发", "棕发", "八字刘海", "黄金时刻", "连衣裙", "自然光", "开心"] },
+        { id: "RF-0504", category: "HAIR", title: "高马尾运动活力发型", tags: ["马尾", "长发", "直发", "无刘海", "白天", "户外", "开心", "站姿"] },
+        { id: "RF-0505", category: "HAIR", title: "蓬松双马尾浅金发色", tags: ["双马尾", "浅发色", "二次元", "齐刘海", "可爱", "制服与校园风", "动画服装", "短裙"] },
+        { id: "RF-0506", category: "HAIR", title: "随性低丸子头碎发感", tags: ["丸子头", "黑发", "八字刘海", "汉服", "新中式", "针织衫", "室内", "托腮"] },
+        { id: "RF-0507", category: "HAIR", title: "垂顺黑长直斜刘海造型", tags: ["直发", "长发", "黑发", "斜刘海", "棚拍肖像", "纯色背景", "衬衫", "严肃"] },
+        { id: "RF-0508", category: "HAIR", title: "耳挂挑染浅灰短发", tags: ["短发", "挑染", "浅发色", "斜刘海", "夜景", "城市", "撩人", "夹克"] },
+
+        // SCENE (8)
+        { id: "RF-0601", category: "SCENE", title: "落日余晖天台黄金时刻", tags: ["黄金时刻", "户外", "城市", "逆光", "胶片感", "站姿", "长发", "连衣裙"] },
+        { id: "RF-0602", category: "SCENE", title: "极简清水混凝土建筑空间", tags: ["建筑空间", "极简风", "室内", "自然光", "大衣", "站姿", "全身·标准", "纯色背景"] },
+        { id: "RF-0603", category: "SCENE", title: "赛博霓虹雨夜商业街", tags: ["夜景", "雨雪天气", "城市", "机能风", "夹克", "挑染", "氛围感", "户外"] },
+        { id: "RF-0604", category: "SCENE", title: "苏式园林花窗中式庭院", tags: ["中式", "新中式", "汉服", "建筑空间", "自然", "户外", "白天", "跪立"] },
+        { id: "RF-0605", category: "SCENE", title: "无影墙高柔光专业影棚", tags: ["影棚", "纯色背景", "棚拍肖像", "高定", "正面", "全身·标准", "派对礼服", "严肃"] },
+        { id: "RF-0606", category: "SCENE", title: "中古原木家具温馨客厅", tags: ["室内", "家具", "暖光", "生活照", "针织衫", "开衫", "坐姿", "自拍风"] },
+        { id: "RF-0607", category: "SCENE", title: "森林晨雾薄光自然外景", tags: ["自然", "户外", "自然光", "白天", "连衣裙", "长发", "回眸", "胶片感"] },
+        { id: "RF-0608", category: "SCENE", title: "复古电话亭与手提包道具", tags: ["道具", "城市", "手提包", "胶片感", "日常穿搭", "大衣", "黄金时刻", "站姿"] },
+
+        // FULL (6)
+        { id: "RF-0701", category: "FULL", title: "新中式竹林茶室全套提示词", tags: ["新中式", "汉服", "中式", "自然", "胶片感", "丸子头", "黑发", "坐姿"] },
+        { id: "RF-0702", category: "FULL", title: "东京雨夜机能风全套提示词", tags: ["机能风", "夜景", "雨雪天气", "城市", "夹克", "狼尾", "挑染", "蹲姿"] },
+        { id: "RF-0703", category: "FULL", title: "黄金时刻海风胶片人像全套", tags: ["黄金时刻", "胶片感", "自然光", "连衣裙", "卷发", "回眸", "户外", "开心"] },
+        { id: "RF-0704", category: "FULL", title: "极简影棚高定黑白大片全套", tags: ["极简风", "影棚", "高定", "纯色背景", "大衣", "严肃", "棚拍肖像", "正面"] },
+        { id: "RF-0705", category: "FULL", title: "日系二次元午后校园全套", tags: ["二次元", "制服与校园风", "动画服装", "白天", "双马尾", "短裙", "开心", "户外"] },
+        { id: "RF-0706", category: "FULL", title: "冬日暖光室内毛衣氛围全套", tags: ["室内", "暖光", "针织衫", "生活照", "自拍风", "波波头", "害羞", "托腮"] }
+      ];
+
+      /* ---------------------------------------------------------
+       * 3. Application State
+       * --------------------------------------------------------- */
+      const state = {
+        activeTab: "explore", // "explore" | "admin"
+        category: "ALL", // "ALL" | CategoryKey
+        selectedTags: new Set(),
+        searchQuery: "",
+        quickTagsByScope: JSON.parse(JSON.stringify(DEFAULT_QUICK_TAGS)),
+
+        // 2D Tag Matrix layout & pan
+        canvasW: 960,
+        canvasH: 720,
+        panX: 0,
+        panY: 0,
+        minPanX: 0,
+        maxPanX: 0,
+        minPanY: 0,
+        maxPanY: 0,
+        tagNodes: [], // { name, count, isQuick, x, y, w, h, el }
+
+        // Admin editor state
+        adminScope: "ALL",
+        adminDraft: JSON.parse(JSON.stringify(DEFAULT_QUICK_TAGS)),
+        adminPoolSearch: "",
+        adminDirty: false
+      };
+
+      /* ---------------------------------------------------------
+       * 4. DOM References
+       * --------------------------------------------------------- */
+      const dom = {
+        hudScope: document.getElementById("hud-scope"),
+        hudMatch: document.getElementById("hud-match"),
+        btnGlobalReset: document.getElementById("btn-global-reset"),
+        hudTabs: document.querySelectorAll(".hud-tab"),
+        viewExplore: document.getElementById("view-explore"),
+        viewAdmin: document.getElementById("view-admin"),
+
+        btnCatAll: document.getElementById("btn-cat-all"),
+        catAllCount: document.getElementById("cat-all-count"),
+        catScrollStrip: document.getElementById("cat-scroll-strip"),
+        btnClearTags: document.getElementById("btn-clear-tags"),
+
+        tagViewport: document.getElementById("tag-viewport"),
+        tagCanvas: document.getElementById("tag-canvas"),
+        edgeGlowLayer: document.getElementById("edge-glow-layer"),
+
+        filterReadout: document.getElementById("filter-readout"),
+        searchInput: document.getElementById("search-input"),
+        galleryGrid: document.getElementById("gallery-grid"),
+
+        adminScopeTabs: document.getElementById("admin-scope-tabs"),
+        adminDirtyHint: document.getElementById("admin-dirty-hint"),
+        btnAdminResetScope: document.getElementById("btn-admin-reset-scope"),
+        btnAdminSave: document.getElementById("btn-admin-save"),
+        adminQuickTitle: document.getElementById("admin-quick-title"),
+        adminQuickCount: document.getElementById("admin-quick-count"),
+        adminQuickDropzone: document.getElementById("admin-quick-dropzone"),
+        adminLivePreview: document.getElementById("admin-live-preview"),
+        adminPoolCount: document.getElementById("admin-pool-count"),
+        adminPoolSearch: document.getElementById("admin-pool-search"),
+        adminPoolGrid: document.getElementById("admin-pool-grid"),
+
+        toast: document.getElementById("toast")
+      };
+
+      /* ---------------------------------------------------------
+       * 5. Helpers: Scopes, Tag Counts & Deduplicated Ordering
+       * --------------------------------------------------------- */
+      function getCategoryMeta(key) {
+        if (key === "ALL") return { key: "ALL", zh: "全部类型", en: "All", color: "#e8be6a" };
+        return CATEGORIES.find((c) => c.key === key) || { key, zh: key, en: "", color: "#8c98ab" };
+      }
+
+      function getItemsInScope(scope) {
+        if (scope === "ALL") return MOCK_ITEMS;
+        return MOCK_ITEMS.filter((item) => item.category === scope);
+      }
+
+      function computeTagCounts(scope) {
+        const items = getItemsInScope(scope);
+        const counts = new Map();
+        for (const item of items) {
+          const seenInItem = new Set();
+          for (const tag of item.tags) {
+            if (seenInItem.has(tag)) continue;
+            seenInItem.add(tag);
+            counts.set(tag, (counts.get(tag) || 0) + 1);
+          }
+        }
+        return counts;
+      }
+
+      // Build ordered, deduplicated list of visible tags for a scope:
+      // 1) Configured quick tags (that exist in this scope OR shown as pinned with 0 if needed;
+      //    for clarity & clean filtering, we keep configured quick tags that exist or even 0?
+      //    PLANNING.md: "其余标签按当前筛选范围内可见素材的使用数量自动展示，同一标签只出现一次。"
+      //    So quick tags come first in configured order (with their scope count), followed by remaining visible tags sorted desc by count.)
+      function buildScopeTagList(scope, quickConfigMap) {
+        const counts = computeTagCounts(scope);
+        const quickList = quickConfigMap[scope] || [];
+        const seen = new Set();
+        const result = [];
+
+        for (const name of quickList) {
+          if (seen.has(name)) continue;
+          const cnt = counts.get(name) || 0;
+          if (cnt === 0 && scope !== "ALL") {
+            // Still allow quick tag configured by admin to appear if pinned, or skip if 0?
+            // Keeping configured quick tag with count if >0, or even if 0 if admin explicitly pinned it.
+            // Let's include if cnt > 0 so every tag in browse view matches real visible items, OR include if configured.
+            // Wait: if admin drags a tag from pool, pool only has visible tags (cnt > 0). So cnt > 0 in normal flow.
+          }
+          seen.add(name);
+          result.push({ name, count: cnt, isQuick: true });
+        }
+
+        const rest = [];
+        for (const [name, cnt] of counts.entries()) {
+          if (seen.has(name)) continue;
+          seen.add(name);
+          rest.push({ name, count: cnt, isQuick: false });
+        }
+
+        rest.sort((a, b) => {
+          if (b.count !== a.count) return b.count - a.count;
+          return a.name.localeCompare(b.name, "zh-CN");
+        });
+
+        return result.concat(rest);
+      }
+
+      function showToast(msg) {
+        dom.toast.textContent = msg;
+        dom.toast.classList.add("show");
+        clearTimeout(showToast._timer);
+        showToast._timer = setTimeout(() => {
+          dom.toast.classList.remove("show");
+        }, 2000);
+      }
+
+      /* ---------------------------------------------------------
+       * 6. Layer 1: Primary Category Bar
+       * --------------------------------------------------------- */
+      function renderCategoryBar() {
+        dom.catAllCount.textContent = String(MOCK_ITEMS.length);
+        dom.btnCatAll.classList.toggle("active", state.category === "ALL");
+
+        const countsByCat = new Map();
+        for (const item of MOCK_ITEMS) {
+          countsByCat.set(item.category, (countsByCat.get(item.category) || 0) + 1);
+        }
+
+        dom.catScrollStrip.innerHTML = "";
+        for (const cat of CATEGORIES) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "cat-btn" + (state.category === cat.key ? " active" : "");
+          btn.dataset.cat = cat.key;
+          btn.innerHTML =
+            `<span class="cat-sq" style="background:${cat.color}"></span>` +
+            `<span>${cat.zh} <span style="color:var(--text-muted);font-size:10px;">${cat.en}</span></span>` +
+            `<span class="cat-count">${countsByCat.get(cat.key) || 0}</span>`;
+          btn.addEventListener("click", () => {
+            if (dom.catScrollStrip._justDragged) return;
+            selectCategory(cat.key);
+          });
+          dom.catScrollStrip.appendChild(btn);
+        }
+      }
+
+      function selectCategory(catKey) {
+        if (state.category === catKey && state.selectedTags.size === 0) {
+          centerViewport(true);
+          return;
+        }
+        state.category = catKey;
+        // Switching category or clicking "全部类型" clears selected secondary tags
+        state.selectedTags.clear();
+        renderAllExplore(true);
+      }
+
+      // Horizontal scroll with wheel & drag for Layer 1 strip
+      function setupCategoryStripScroll() {
+        const strip = dom.catScrollStrip;
+        strip.addEventListener(
+          "wheel",
+          (e) => {
+            if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+              e.preventDefault();
+              strip.scrollLeft += e.deltaY;
+            }
+          },
+          { passive: false }
+        );
+
+        let isDown = false;
+        let startX = 0;
+        let startScroll = 0;
+        strip._justDragged = false;
+
+        strip.addEventListener("pointerdown", (e) => {
+          isDown = true;
+          startX = e.clientX;
+          startScroll = strip.scrollLeft;
+          strip._justDragged = false;
+          strip.classList.add("dragging");
+        });
+
+        window.addEventListener("pointermove", (e) => {
+          if (!isDown) return;
+          const dx = e.clientX - startX;
+          if (Math.abs(dx) > 4) strip._justDragged = true;
+          strip.scrollLeft = startScroll - dx;
+        });
+
+        window.addEventListener("pointerup", () => {
+          if (!isDown) return;
+          isDown = false;
+          strip.classList.remove("dragging");
+          setTimeout(() => {
+            strip._justDragged = false;
+          }, 30);
+        });
+      }
+
+      /* ---------------------------------------------------------
+       * 7. Layer 2: 2D Center-Out Tag Matrix & Free-Pan Viewport
+       * --------------------------------------------------------- */
+      function generateSpiralGridOffsets(count) {
+        // Rectangular grid spiral starting at (0,0), expanding outward in rings
+        const coords = [{ gx: 0, gy: 0 }];
+        if (count <= 1) return coords;
+
+        let x = 0;
+        let y = 0;
+        let stepLen = 1;
+        // Directions: right, down, left, up
+        const dirs = [
+          [1, 0],
+          [0, 1],
+          [-1, 0],
+          [0, -1]
+        ];
+        let dirIdx = 0;
+
+        while (coords.length < count) {
+          for (let repeat = 0; repeat < 2; repeat++) {
+            const [dx, dy] = dirs[dirIdx % 4];
+            for (let s = 0; s < stepLen; s++) {
+              x += dx;
+              y += dy;
+              coords.push({ gx: x, gy: y });
+              if (coords.length >= count) return coords;
+            }
+            dirIdx++;
+          }
+          stepLen++;
+        }
+        return coords;
+      }
+
+      const CELL_W = 104;
+      const CELL_H = 38;
+      const GLOW_FALLOFF_THRESHOLD = 280;
+
+      function layoutAndRenderTagMatrix(recenterAfter) {
+        const tagList = buildScopeTagList(state.category, state.quickTagsByScope);
+        const pitchX = CELL_W;
+        const pitchY = CELL_H;
+        const spiral = generateSpiralGridOffsets(Math.max(tagList.length, 9));
+
+        // Determine bounding grid to size canvas with comfortable pan headroom
+        let minGX = -3,
+          maxGX = 3,
+          minGY = -3,
+          maxGY = 3;
+        for (let i = 0; i < tagList.length; i++) {
+          const { gx, gy } = spiral[i];
+          if (gx < minGX) minGX = gx;
+          if (gx > maxGX) maxGX = gx;
+          if (gy < minGY) minGY = gy;
+          if (gy > maxGY) maxGY = gy;
+        }
+
+        const halfSpanX = Math.max(4, Math.abs(minGX), Math.abs(maxGX)) * pitchX + 200;
+        const halfSpanY = Math.max(4, Math.abs(minGY), Math.abs(maxGY)) * pitchY + 180;
+
+        state.canvasW = Math.max(960, halfSpanX * 2);
+        state.canvasH = Math.max(720, halfSpanY * 2);
+
+        const cx = state.canvasW / 2;
+        const cy = state.canvasH / 2;
+
+        dom.tagCanvas.style.width = state.canvasW + "px";
+        dom.tagCanvas.style.height = state.canvasH + "px";
+        dom.tagCanvas.innerHTML = "";
+
+        state.tagNodes = [];
+        for (let i = 0; i < tagList.length; i++) {
+          const item = tagList[i];
+          const { gx, gy } = spiral[i];
+          const x = cx + gx * pitchX;
+          const y = cy + gy * pitchY;
+
+          const el = document.createElement("button");
+          el.type = "button";
+          el.className =
+            "tag-node" +
+            (item.isQuick ? " is-quick" : "") +
+            (state.selectedTags.has(item.name) ? " selected" : "");
+          el.style.left = x + "px";
+          el.style.top = y + "px";
+          el.dataset.tag = item.name;
+          el.title = `${item.name} (${item.count})`;
+          el.innerHTML =
+            `<span class="tag-node-name">${escapeHtml(item.name)}</span>` +
+            `<span class="tag-node-count">${item.count}</span>`;
+
+          el.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (dom.tagViewport._justDragged) return;
+            toggleTag(item.name);
+          });
+
+          dom.tagCanvas.appendChild(el);
+          state.tagNodes.push({
+            name: item.name,
+            count: item.count,
+            isQuick: item.isQuick,
+            x,
+            y,
+            w: CELL_W,
+            h: CELL_H,
+            el
+          });
+        }
+
+        updatePanBounds();
+
+        if (recenterAfter) {
+          centerViewport(false);
+        } else {
+          applyPan(state.panX, state.panY, false);
+        }
+      }
+
+      function updatePanBounds() {
+        const vw = dom.tagViewport.clientWidth || 300;
+        const vh = dom.tagViewport.clientHeight || 192;
+        const pad = 120;
+        state.minPanX = Math.min(0, vw - state.canvasW - pad);
+        state.maxPanX = pad;
+        state.minPanY = Math.min(0, vh - state.canvasH - pad);
+        state.maxPanY = pad;
+      }
+
+      function clampPan(x, y) {
+        return {
+          x: Math.max(state.minPanX, Math.min(state.maxPanX, x)),
+          y: Math.max(state.minPanY, Math.min(state.maxPanY, y))
+        };
+      }
+
+      function centerViewport(smooth) {
+        updatePanBounds();
+        const vw = dom.tagViewport.clientWidth || 300;
+        const vh = dom.tagViewport.clientHeight || 192;
+        const targetX = vw / 2 - state.canvasW / 2;
+        const targetY = vh / 2 - state.canvasH / 2;
+        applyPan(targetX, targetY, smooth);
+      }
+
+      let panAnimRaf = null;
+      function applyPan(x, y, smooth) {
+        if (panAnimRaf) {
+          cancelAnimationFrame(panAnimRaf);
+          panAnimRaf = null;
+        }
+        const clamped = clampPan(x, y);
+        if (!smooth) {
+          state.panX = clamped.x;
+          state.panY = clamped.y;
+          renderPanTransform();
+          return;
+        }
+        const startX = state.panX;
+        const startY = state.panY;
+        const dx = clamped.x - startX;
+        const dy = clamped.y - startY;
+        const startTime = performance.now();
+        const duration = 260;
+
+        function step(now) {
+          const t = Math.min(1, (now - startTime) / duration);
+          const ease = 1 - Math.pow(1 - t, 3);
+          state.panX = startX + dx * ease;
+          state.panY = startY + dy * ease;
+          renderPanTransform();
+          if (t < 1) {
+            panAnimRaf = requestAnimationFrame(step);
+          } else {
+            panAnimRaf = null;
+          }
+        }
+        panAnimRaf = requestAnimationFrame(step);
+      }
+
+      function renderPanTransform() {
+        dom.tagCanvas.style.transform = `translate3d(${Math.round(state.panX)}px, ${Math.round(state.panY)}px, 0)`;
+        updateEdgeGlows();
+      }
+
+      function locateTagNode(node) {
+        const vw = dom.tagViewport.clientWidth || 300;
+        const vh = dom.tagViewport.clientHeight || 192;
+        const targetPanX = vw / 2 - node.x;
+        const targetPanY = vh / 2 - node.y;
+
+        applyPan(targetPanX, targetPanY, true);
+
+        if (node.el) {
+          node.el.classList.remove("target-flash");
+          void node.el.offsetWidth;
+          node.el.classList.add("target-flash");
+        }
+      }
+
+      const MIN_BAR_LEN = 14;
+
+      // Render per-tag aligned solid side-edge ticks: max length = tag edge, shrinks to unified 14px (NO glow, NO numbers)
+      function updateEdgeGlows() {
+        const vw = dom.tagViewport.clientWidth || 300;
+        const vh = dom.tagViewport.clientHeight || 192;
+        const halfW = CELL_W / 2;
+        const halfH = CELL_H / 2;
+
+        const frag = document.createDocumentFragment();
+
+        for (const node of state.tagNodes) {
+          if (!state.selectedTags.has(node.name)) continue;
+          const sx = node.x + state.panX;
+          const sy = node.y + state.panY;
+
+          const checks = [];
+          const exitTop = halfH - sy;
+          if (exitTop > 2) {
+            checks.push({ dir: "top", exitPx: exitTop, cellAxis: CELL_H, maxLen: CELL_W, horiz: true, coord: sx });
+          }
+          const exitBottom = sy + halfH - vh;
+          if (exitBottom > 2) {
+            checks.push({ dir: "bottom", exitPx: exitBottom, cellAxis: CELL_H, maxLen: CELL_W, horiz: true, coord: sx });
+          }
+          const exitLeft = halfW - sx;
+          if (exitLeft > 2) {
+            checks.push({ dir: "left", exitPx: exitLeft, cellAxis: CELL_W, maxLen: CELL_H, horiz: false, coord: sy });
+          }
+          const exitRight = sx + halfW - vw;
+          if (exitRight > 2) {
+            checks.push({ dir: "right", exitPx: exitRight, cellAxis: CELL_W, maxLen: CELL_H, horiz: false, coord: sy });
+          }
+
+          for (const c of checks) {
+            // Keep edge tick subtle while any part of the tag is still inside the viewport;
+            // ramp smoothly to full opacity once completely exited.
+            const exitRatio = Math.max(0, Math.min(1, c.exitPx / c.cellAxis));
+            const entryAlpha = exitRatio * exitRatio;
+            const dist = Math.max(0, c.exitPx - c.cellAxis);
+            const rawT = Math.min(1, dist / GLOW_FALLOFF_THRESHOLD);
+            const easedT = 1 - Math.pow(1 - rawT, 2);
+
+            const barLen = Math.round(c.maxLen - (c.maxLen - MIN_BAR_LEN) * easedT);
+            const opacity = (1.0 - 0.3 * easedT) * entryAlpha;
+
+            const spanLimit = c.horiz ? vw : vh;
+            const clampedPos = Math.max(MIN_BAR_LEN / 2 + 1, Math.min(spanLimit - MIN_BAR_LEN / 2 - 1, c.coord));
+
+            const beacon = document.createElement("div");
+            beacon.className = `tag-edge-beacon dir-${c.dir}`;
+            beacon.style[c.horiz ? "left" : "top"] = Math.round(clampedPos) + "px";
+            beacon.style[c.horiz ? "width" : "height"] = Math.max(28, barLen) + "px";
+            beacon.style.zIndex = String(Math.round(1000 - Math.min(999, dist)));
+            beacon.title = `${node.name}（点击定位）`;
+
+            const line = document.createElement("span");
+            line.className = "edge-bar-line";
+            line.style[c.horiz ? "width" : "height"] = barLen + "px";
+            line.style.opacity = opacity.toFixed(3);
+            beacon.appendChild(line);
+
+            beacon.addEventListener("click", (e) => {
+              e.stopPropagation();
+              locateTagNode(node);
+            });
+            frag.appendChild(beacon);
+          }
+        }
+
+        dom.edgeGlowLayer.innerHTML = "";
+        dom.edgeGlowLayer.appendChild(frag);
+      }
+
+      function setupViewportPanning() {
+        const vp = dom.tagViewport;
+        let dragging = false;
+        let startX = 0;
+        let startY = 0;
+        let originPanX = 0;
+        let originPanY = 0;
+        vp._justDragged = false;
+
+        vp.addEventListener("pointerdown", (e) => {
+          if (e.target.closest(".tag-edge-beacon")) return;
+          if (e.button !== 0) return;
+          dragging = true;
+          startX = e.clientX;
+          startY = e.clientY;
+          originPanX = state.panX;
+          originPanY = state.panY;
+          vp._justDragged = false;
+          vp.classList.add("panning");
+          if (panAnimRaf) {
+            cancelAnimationFrame(panAnimRaf);
+            panAnimRaf = null;
+          }
+        });
+
+        window.addEventListener("pointermove", (e) => {
+          if (!dragging) return;
+          const dx = e.clientX - startX;
+          const dy = e.clientY - startY;
+          if (Math.hypot(dx, dy) > 5) {
+            vp._justDragged = true;
+          }
+          const clamped = clampPan(originPanX + dx, originPanY + dy);
+          state.panX = clamped.x;
+          state.panY = clamped.y;
+          renderPanTransform();
+        });
+
+        window.addEventListener("pointerup", () => {
+          if (!dragging) return;
+          dragging = false;
+          vp.classList.remove("panning");
+          setTimeout(() => {
+            vp._justDragged = false;
+          }, 30);
+        });
+
+        // Trackpad & mouse wheel 2D panning
+        vp.addEventListener(
+          "wheel",
+          (e) => {
+            e.preventDefault();
+            const clamped = clampPan(state.panX - e.deltaX, state.panY - e.deltaY);
+            state.panX = clamped.x;
+            state.panY = clamped.y;
+            renderPanTransform();
+          },
+          { passive: false }
+        );
+      }
+
+      /* ---------------------------------------------------------
+       * 8. Tag Selection & Live Gallery Filtering
+       * --------------------------------------------------------- */
+      function toggleTag(tagName) {
+        if (state.selectedTags.has(tagName)) {
+          state.selectedTags.delete(tagName);
+        } else {
+          state.selectedTags.add(tagName);
+        }
+        syncSelectionUI();
+      }
+
+      function clearSelectedTagsOnly() {
+        if (state.selectedTags.size === 0) return;
+        state.selectedTags.clear();
+        syncSelectionUI();
+      }
+
+      function syncSelectionUI() {
+        for (const node of state.tagNodes) {
+          node.el.classList.toggle("selected", state.selectedTags.has(node.name));
+        }
+
+        const selCount = state.selectedTags.size;
+        dom.btnClearTags.disabled = selCount === 0;
+
+        updateEdgeGlows();
+        renderGallery();
+      }
+
+      function getFilteredItems() {
+        const base = getItemsInScope(state.category);
+        const selected = Array.from(state.selectedTags);
+        const q = state.searchQuery.trim().toLowerCase();
+
+        return base.filter((item) => {
+          for (const reqTag of selected) {
+            if (!item.tags.includes(reqTag)) return false;
+          }
+          if (q) {
+            const haystack = (item.title + " " + item.id + " " + item.tags.join(" ")).toLowerCase();
+            if (!haystack.includes(q)) return false;
+          }
+          return true;
+        });
+      }
+
+      function makeTechPlaceholderSvg(item) {
+        const meta = getCategoryMeta(item.category);
+        const c = meta.color;
+        const seed = item.id.charCodeAt(item.id.length - 1) + item.id.charCodeAt(item.id.length - 2);
+        const cx = 100 + ((seed * 17) % 120);
+        const cy = 50 + ((seed * 13) % 60);
+        return `
+          <svg viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+            <rect width="320" height="180" fill="#0d1118" />
+            <g stroke="#1c2433" stroke-width="1">
+              <line x1="0" y1="45" x2="320" y2="45" />
+              <line x1="0" y1="90" x2="320" y2="90" />
+              <line x1="0" y1="135" x2="320" y2="135" />
+              <line x1="80" y1="0" x2="80" y2="180" />
+              <line x1="160" y1="0" x2="160" y2="180" />
+              <line x1="240" y1="0" x2="240" y2="180" />
+            </g>
+            <rect x="${cx - 44}" y="${cy - 32}" width="88" height="64" fill="none" stroke="${c}" stroke-opacity="0.45" stroke-width="1.2" />
+            <rect x="${cx - 22}" y="${cy - 16}" width="44" height="32" fill="${c}" fill-opacity="0.12" stroke="${c}" stroke-opacity="0.85" stroke-width="1" />
+            <line x1="${cx - 60}" y1="${cy}" x2="${cx + 60}" y2="${cy}" stroke="${c}" stroke-opacity="0.35" stroke-dasharray="3 3" />
+            <line x1="${cx}" y1="${cy - 44}" x2="${cx}" y2="${cy + 44}" stroke="${c}" stroke-opacity="0.35" stroke-dasharray="3 3" />
+          </svg>
+        `;
+      }
+
+      function renderGallery() {
+        const scopeMeta = getCategoryMeta(state.category);
+        const scopeTotal = getItemsInScope(state.category).length;
+        const matched = getFilteredItems();
+
+        dom.hudScope.textContent = scopeMeta.zh;
+        dom.hudMatch.textContent = `${matched.length} / ${scopeTotal}`;
+
+        // Readout bar
+        const readoutParts = [];
+        readoutParts.push(
+          `<span class="telemetry-chip gold"><span>分类</span><strong>${escapeHtml(scopeMeta.zh)}</strong></span>`
+        );
+        if (state.selectedTags.size === 0) {
+          readoutParts.push(
+            `<span class="mono" style="font-size:11px;color:var(--text-muted);">未选次级标签（显示当前范围全部 ${scopeTotal} 条）</span>`
+          );
+        } else {
+          for (const t of state.selectedTags) {
+            readoutParts.push(
+              `<button type="button" class="active-tag-pill" data-remove-tag="${escapeHtml(t)}"># ${escapeHtml(t)} <span>✕</span></button>`
+            );
+          }
+        }
+        dom.filterReadout.innerHTML = readoutParts.join("");
+        dom.filterReadout.querySelectorAll("[data-remove-tag]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            toggleTag(btn.dataset.removeTag);
+          });
+        });
+
+        // Cards
+        if (matched.length === 0) {
+          dom.galleryGrid.innerHTML = `
+            <div class="empty-state" style="grid-column:1 / -1;">
+              <div style="color:var(--accent-gold);margin-bottom:8px;">// NO MATCHING REFERENCES</div>
+              <div style="margin-bottom:14px;">当前标签交集与搜索条件下没有匹配素材，可点击「清除标签」或放宽条件。</div>
+              <button type="button" class="btn-tech primary" id="empty-clear-btn">清除次级标签</button>
+            </div>
+          `;
+          const emptyBtn = document.getElementById("empty-clear-btn");
+          if (emptyBtn) emptyBtn.addEventListener("click", clearSelectedTagsOnly);
+          return;
+        }
+
+        const frag = document.createDocumentFragment();
+        for (const item of matched) {
+          const meta = getCategoryMeta(item.category);
+          const card = document.createElement("article");
+          card.className = "ref-card";
+          card.innerHTML = `
+            <div class="ref-thumb">
+              ${makeTechPlaceholderSvg(item)}
+              <div class="ref-cat-badge">
+                <span class="cat-sq" style="background:${meta.color}"></span>
+                <span>${escapeHtml(meta.zh)}</span>
+              </div>
+              <span class="ref-id-badge">${escapeHtml(item.id)}</span>
+            </div>
+            <div class="ref-body">
+              <div class="ref-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</div>
+              <div class="ref-tags">
+                ${item.tags
+                  .map((t) => {
+                    const isMatched = state.selectedTags.has(t);
+                    return `<button type="button" class="ref-tag${isMatched ? " matched" : ""}" data-card-tag="${escapeHtml(t)}">#${escapeHtml(t)}</button>`;
+                  })
+                  .join("")}
+              </div>
+            </div>
+          `;
+          card.querySelectorAll("[data-card-tag]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const t = btn.dataset.cardTag;
+              // Only toggle if tag exists in current 2D matrix; otherwise switch or toggle directly
+              toggleTag(t);
+            });
+          });
+          frag.appendChild(card);
+        }
+        dom.galleryGrid.innerHTML = "";
+        dom.galleryGrid.appendChild(frag);
+      }
+
+      function renderAllExplore(recenterMatrix) {
+        renderCategoryBar();
+        layoutAndRenderTagMatrix(recenterMatrix);
+        syncSelectionUI();
+      }
+
+      /* ---------------------------------------------------------
+       * 9. View [02]: Admin Quick-Tag Configuration
+       * --------------------------------------------------------- */
+      function renderAdminScopeTabs() {
+        const scopes = [{ key: "ALL", zh: "全部", color: "#e8be6a" }].concat(CATEGORIES);
+        dom.adminScopeTabs.innerHTML = "";
+        for (const sc of scopes) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "scope-tab" + (state.adminScope === sc.key ? " active" : "");
+          btn.innerHTML = `<span class="cat-sq" style="background:${sc.color}"></span><span>${sc.zh}</span>`;
+          btn.addEventListener("click", () => {
+            state.adminScope = sc.key;
+            renderAdminView();
+          });
+          dom.adminScopeTabs.appendChild(btn);
+        }
+      }
+
+      function renderAdminView() {
+        renderAdminScopeTabs();
+        const scope = state.adminScope;
+        const scopeMeta = getCategoryMeta(scope);
+        const quickList = state.adminDraft[scope] || [];
+        const counts = computeTagCounts(scope);
+
+        dom.adminQuickTitle.textContent = `快速标签栏 — [${scopeMeta.zh}]`;
+        dom.adminQuickCount.textContent = `${quickList.length} 项置顶`;
+        dom.adminDirtyHint.textContent = state.adminDirty ? "● 有未保存修改" : "✓ 已同步至浏览页";
+        dom.adminDirtyHint.style.color = state.adminDirty ? "var(--accent-gold)" : "var(--text-muted)";
+
+        // Render Quick Dropzone
+        const dz = dom.adminQuickDropzone;
+        dz.innerHTML = "";
+        if (quickList.length === 0) {
+          dz.innerHTML = `<div class="mono" style="padding:28px;text-align:center;color:var(--text-muted);">暂无快速标签，从右侧拖入或点击「+ 加入」</div>`;
+        } else {
+          quickList.forEach((tagName, idx) => {
+            const row = document.createElement("div");
+            row.className = "quick-item-row";
+            row.draggable = true;
+            row.dataset.index = String(idx);
+            row.dataset.tag = tagName;
+
+            const cnt = counts.get(tagName) || 0;
+            row.innerHTML = `
+              <div class="quick-item-left">
+                <span class="rank-idx">#${String(idx + 1).padStart(2, "0")}</span>
+                <span style="font-weight:500;">${escapeHtml(tagName)}</span>
+                <span class="mono" style="font-size:10px;color:var(--text-muted);">(${cnt})</span>
+              </div>
+              <div class="quick-item-actions">
+                <button type="button" class="mini-btn" data-act="up" ${idx === 0 ? "disabled" : ""} title="上移">↑</button>
+                <button type="button" class="mini-btn" data-act="down" ${idx === quickList.length - 1 ? "disabled" : ""} title="下移">↓</button>
+                <button type="button" class="mini-btn danger" data-act="remove" title="从快速栏移出">移出</button>
+              </div>
+            `;
+
+            row.addEventListener("dragstart", (e) => {
+              row.classList.add("dragging");
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("text/plain", JSON.stringify({ source: "quick", index: idx, tag: tagName }));
+            });
+            row.addEventListener("dragend", () => row.classList.remove("dragging"));
+
+            row.addEventListener("dragover", (e) => {
+              e.preventDefault();
+            });
+            row.addEventListener("drop", (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              handleAdminDropAt(e, idx);
+            });
+
+            row.querySelector('[data-act="up"]').addEventListener("click", () => moveQuickTag(idx, -1));
+            row.querySelector('[data-act="down"]').addEventListener("click", () => moveQuickTag(idx, 1));
+            row.querySelector('[data-act="remove"]').addEventListener("click", () => removeQuickTag(idx));
+
+            dz.appendChild(row);
+          });
+        }
+
+        // Render Pool (visible tags in scope excluding pinned quick tags)
+        const quickSet = new Set(quickList);
+        const q = state.adminPoolSearch.trim().toLowerCase();
+        const pool = Array.from(counts.entries())
+          .filter(([name]) => !quickSet.has(name) && (!q || name.toLowerCase().includes(q)))
+          .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "zh-CN"));
+
+        dom.adminPoolCount.textContent = `${pool.length} 项可选`;
+        dom.adminPoolGrid.innerHTML = "";
+        for (const [name, cnt] of pool) {
+          const chip = document.createElement("div");
+          chip.className = "pool-tag-chip";
+          chip.draggable = true;
+          chip.innerHTML = `
+            <span>${escapeHtml(name)}</span>
+            <span class="mono" style="font-size:10px;color:var(--text-muted);">${cnt}</span>
+            <button type="button" class="mini-btn" title="加入快速栏">+ 加入</button>
+          `;
+          chip.addEventListener("dragstart", (e) => {
+            e.dataTransfer.effectAllowed = "copy";
+            e.dataTransfer.setData("text/plain", JSON.stringify({ source: "pool", tag: name }));
+          });
+          chip.querySelector("button").addEventListener("click", () => addQuickTag(name));
+          dom.adminPoolGrid.appendChild(chip);
+        }
+
+        // Live preview of combined center + outer order
+        const combined = buildScopeTagList(scope, state.adminDraft);
+        dom.adminLivePreview.innerHTML = combined
+          .map(
+            (t) =>
+              `<span class="preview-chip${t.isQuick ? " pinned" : ""}">${t.isQuick ? "★ " : ""}${escapeHtml(t.name)} <span class="mono" style="opacity:0.65;">${t.count}</span></span>`
+          )
+          .join("");
+      }
+
+      function handleAdminDropAt(e, targetIdx) {
+        let payload = null;
+        try {
+          payload = JSON.parse(e.dataTransfer.getData("text/plain"));
+        } catch {
+          return;
+        }
+        if (!payload || !payload.tag) return;
+        const list = state.adminDraft[state.adminScope];
+
+        if (payload.source === "quick") {
+          const from = payload.index;
+          if (from < 0 || from >= list.length) return;
+          const [moved] = list.splice(from, 1);
+          const to = targetIdx === null ? list.length : targetIdx;
+          list.splice(to, 0, moved);
+          state.adminDirty = true;
+          renderAdminView();
+        } else if (payload.source === "pool") {
+          if (list.includes(payload.tag)) return;
+          const to = targetIdx === null ? list.length : targetIdx;
+          list.splice(to, 0, payload.tag);
+          state.adminDirty = true;
+          renderAdminView();
+        }
+      }
+
+      function moveQuickTag(idx, delta) {
+        const list = state.adminDraft[state.adminScope];
+        const next = idx + delta;
+        if (next < 0 || next >= list.length) return;
+        const [item] = list.splice(idx, 1);
+        list.splice(next, 0, item);
+        state.adminDirty = true;
+        renderAdminView();
+      }
+
+      function removeQuickTag(idx) {
+        const list = state.adminDraft[state.adminScope];
+        list.splice(idx, 1);
+        state.adminDirty = true;
+        renderAdminView();
+      }
+
+      function addQuickTag(name) {
+        const list = state.adminDraft[state.adminScope];
+        if (list.includes(name)) return;
+        list.push(name);
+        state.adminDirty = true;
+        renderAdminView();
+      }
+
+      function setupAdminEvents() {
+        const dz = dom.adminQuickDropzone;
+        dz.addEventListener("dragover", (e) => {
+          e.preventDefault();
+          dz.classList.add("drag-over");
+        });
+        dz.addEventListener("dragleave", () => dz.classList.remove("drag-over"));
+        dz.addEventListener("drop", (e) => {
+          e.preventDefault();
+          dz.classList.remove("drag-over");
+          handleAdminDropAt(e, null);
+        });
+
+        dom.adminPoolSearch.addEventListener("input", (e) => {
+          state.adminPoolSearch = e.target.value;
+          renderAdminView();
+        });
+
+        dom.btnAdminResetScope.addEventListener("click", () => {
+          state.adminDraft[state.adminScope] = [...DEFAULT_QUICK_TAGS[state.adminScope]];
+          state.adminDirty = true;
+          renderAdminView();
+          showToast(`已恢复 [${getCategoryMeta(state.adminScope).zh}] 默认快速栏草稿`);
+        });
+
+        dom.btnAdminSave.addEventListener("click", () => {
+          state.quickTagsByScope = JSON.parse(JSON.stringify(state.adminDraft));
+          state.adminDirty = false;
+          renderAdminView();
+          renderAllExplore(true);
+          showToast("快速栏配置已保存并应用到浏览页");
+        });
+      }
+
+      /* ---------------------------------------------------------
+       * 10. Top Navigation, Events & Bootstrap
+       * --------------------------------------------------------- */
+      function switchTab(tab) {
+        state.activeTab = tab;
+        dom.hudTabs.forEach((btn) => {
+          btn.classList.toggle("active", btn.dataset.tab === tab);
+        });
+        dom.viewExplore.classList.toggle("active", tab === "explore");
+        dom.viewAdmin.classList.toggle("active", tab === "admin");
+
+        if (tab === "explore") {
+          // Ensure viewport dimensions are accurate after becoming visible
+          requestAnimationFrame(() => centerViewport(false));
+        } else {
+          renderAdminView();
+        }
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function init() {
+        dom.hudTabs.forEach((btn) => {
+          btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+        });
+
+        dom.btnCatAll.addEventListener("click", () => selectCategory("ALL"));
+        dom.btnClearTags.addEventListener("click", clearSelectedTagsOnly);
+
+        dom.searchInput.addEventListener("input", (e) => {
+          state.searchQuery = e.target.value;
+          renderGallery();
+        });
+
+        dom.btnGlobalReset.addEventListener("click", () => {
+          state.category = "ALL";
+          state.selectedTags.clear();
+          state.searchQuery = "";
+          dom.searchInput.value = "";
+          renderAllExplore(true);
+          showToast("已重置全部筛选条件");
+        });
+
+        window.addEventListener("resize", () => {
+          if (state.activeTab === "explore") {
+            updatePanBounds();
+            centerViewport(false);
+          }
+        });
+
+        setupCategoryStripScroll();
+        setupViewportPanning();
+        setupAdminEvents();
+
+        renderAllExplore(true);
+        renderAdminView();
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>

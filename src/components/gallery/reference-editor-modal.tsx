@@ -3,6 +3,7 @@
 import * as React from "react";
 import {
   ClipboardList,
+  EyeOff,
   ImagePlus,
   Languages,
   Loader2,
@@ -14,23 +15,40 @@ import {
 import { toast } from "sonner";
 import type {
   AiAssistAction,
-  AiAssistResponse,
   GenerationParamsFillResponse,
   MediaUploadResponse,
   PromptCategory,
   PromptItemDTO,
   TagDTO,
+  TargetExtractMode,
+  TargetPoint,
   Visibility,
 } from "@/types/api";
 import { VISIBILITIES } from "@/types/api";
 import { cn } from "@/lib/utils";
 import { api, errorMessage } from "@/hooks/api";
+import { filterNsfwTags, isNsfwTagName } from "@/lib/nsfw";
 import { useAuth } from "@/components/auth-provider";
+import { useNsfw } from "@/components/nsfw-provider";
 import { useCategoryCatalog } from "@/components/category-catalog";
 import { VISIBILITY_META } from "@/components/labels";
+import {
+  fileToDataUrl,
+  streamAiAssist,
+} from "@/components/ai/stream-assist-client";
+import {
+  INITIAL_STREAMING_ASSIST_STATE,
+  StreamingAssistPanel,
+  type StreamingAssistState,
+} from "@/components/ai/streaming-assist-panel";
+import {
+  TargetExtractControls,
+  TargetPointOverlay,
+} from "@/components/ai/target-extract-controls";
 import { QUICK_TAGS_BY_CATEGORY } from "./quick-tags";
 import { Button } from "@/components/ui/button";
 import { Input, Field } from "@/components/ui/input";
+import { ResizeHandle, usePersistedSize } from "@/components/ui/resizable-panel";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -69,6 +87,7 @@ export function ReferenceEditorModal({
   onSaved: (item: PromptItemDTO, mode: "create" | "edit") => void;
 }) {
   const { site, isAdmin } = useAuth();
+  const { showNsfw } = useNsfw();
   const { categories, meta: categoryMeta } = useCategoryCatalog();
   const categoryKeys = categories.map(({ key }) => key);
   const isEdit = Boolean(editing);
@@ -83,11 +102,13 @@ export function ReferenceEditorModal({
   const [aspectRatio, setAspectRatio] = React.useState("");
   const [notes, setNotes] = React.useState("");
   const [isFeatured, setIsFeatured] = React.useState(false);
+  const [isNsfw, setIsNsfw] = React.useState(false);
 
   const [tags, setTags] = React.useState<string[]>([]);
   const [tagInput, setTagInput] = React.useState("");
 
   const [coverMediaId, setCoverMediaId] = React.useState<string | null>(null);
+  const [pendingFile, setPendingFile] = React.useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = React.useState<string | null>(null);
   const [sourceType, setSourceType] = React.useState<"MANUAL" | "GENERATED">(
     "MANUAL"
@@ -100,10 +121,47 @@ export function ReferenceEditorModal({
   const [saving, setSaving] = React.useState(false);
   const [aiBusy, setAiBusy] = React.useState<AiAssistAction | null>(null);
   const [fillingParams, setFillingParams] = React.useState(false);
+  const [extractMode, setExtractMode] = React.useState<TargetExtractMode>("FULL");
+  const [targetPoint, setTargetPoint] = React.useState<TargetPoint | null>(null);
+  const [targetHint, setTargetHint] = React.useState("");
+  const [assistState, setAssistState] = React.useState<StreamingAssistState>(
+    INITIAL_STREAMING_ASSIST_STATE
+  );
   const fileRef = React.useRef<HTMLInputElement>(null);
+  const objectUrlRef = React.useRef<string | null>(null);
+  const assistAbortRef = React.useRef<AbortController | null>(null);
+  const lastAssistActionRef = React.useRef<AiAssistAction>("caption");
+  const editorLeftWidth = usePersistedSize("refbox.editorLeftW", 240, 180, 420);
+
+  const revokePendingObjectUrl = React.useCallback(() => {
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = null;
+    }
+  }, []);
 
   React.useEffect(() => {
-    if (!open) return;
+    return () => {
+      revokePendingObjectUrl();
+      assistAbortRef.current?.abort();
+    };
+  }, [revokePendingObjectUrl]);
+
+  React.useEffect(() => {
+    if (!open) {
+      revokePendingObjectUrl();
+      setPendingFile(null);
+      assistAbortRef.current?.abort();
+      setAssistState(INITIAL_STREAMING_ASSIST_STATE);
+      return;
+    }
+    revokePendingObjectUrl();
+    setPendingFile(null);
+    assistAbortRef.current?.abort();
+    setAssistState(INITIAL_STREAMING_ASSIST_STATE);
+    setExtractMode("FULL");
+    setTargetPoint(null);
+    setTargetHint("");
     if (editing) {
       setTitle(editing.title);
       setCategory(editing.category);
@@ -115,6 +173,7 @@ export function ReferenceEditorModal({
       setAspectRatio(editing.aspectRatio ?? "");
       setNotes(editing.notes);
       setIsFeatured(editing.isFeatured);
+      setIsNsfw(Boolean(editing.isNsfw));
       setTags(editing.tags.map((t) => t.name));
       setCoverMediaId(editing.coverMediaId);
       setPreviewUrl(
@@ -136,6 +195,7 @@ export function ReferenceEditorModal({
       setAspectRatio(initialDraft.aspectRatio ?? "3:4");
       setNotes(initialDraft.notes ?? "");
       setIsFeatured(false);
+      setIsNsfw(false);
       setTags(initialDraft.tags ?? []);
       setCoverMediaId(initialDraft.coverMediaId ?? null);
       setPreviewUrl(
@@ -157,6 +217,7 @@ export function ReferenceEditorModal({
       setAspectRatio("3:4");
       setNotes("");
       setIsFeatured(false);
+      setIsNsfw(false);
       setTags([]);
       setCoverMediaId(null);
       setPreviewUrl(null);
@@ -164,9 +225,9 @@ export function ReferenceEditorModal({
       setGenerationJobId(null);
     }
     setTagInput("");
-  }, [open, editing, initialDraft, site?.defaultVisibility]);
+  }, [open, editing, initialDraft, site?.defaultVisibility, revokePendingObjectUrl]);
 
-  const handleFile = async (file: File | undefined) => {
+  const handleFile = (file: File | undefined) => {
     if (!file) return;
     if (!file.type.startsWith("image/")) {
       toast.error("请选择 PNG / JPEG / WebP / GIF 图片文件");
@@ -176,35 +237,35 @@ export function ReferenceEditorModal({
       toast.error("图片不能超过 15 MB");
       return;
     }
-    setUploading(true);
-    try {
-      const fd = new FormData();
-      fd.append("file", file);
-      fd.append("visibility", visibility);
-      const res = await api<MediaUploadResponse>("/api/media/upload", {
-        method: "POST",
-        body: fd,
-      });
-      setCoverMediaId(res.asset.id);
-      setPreviewUrl(res.asset.thumbUrl);
-      if (res.asset.width && res.asset.height && !aspectRatio) {
+    revokePendingObjectUrl();
+    const localUrl = URL.createObjectURL(file);
+    objectUrlRef.current = localUrl;
+    setPendingFile(file);
+    setCoverMediaId(null);
+    setPreviewUrl(localUrl);
+    setTargetPoint(null);
+    setAssistState(INITIAL_STREAMING_ASSIST_STATE);
+
+    const img = new Image();
+    img.onload = () => {
+      if (objectUrlRef.current !== localUrl) return;
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
         const g = (a: number, b: number): number => (b === 0 ? a : g(b, a % b));
-        const d = g(res.asset.width, res.asset.height);
-        const w = Math.round(res.asset.width / d);
-        const h = Math.round(res.asset.height / d);
-        if (w <= 21 && h <= 21) setAspectRatio(`${w}:${h}`);
+        const d = g(img.naturalWidth, img.naturalHeight);
+        const w = Math.round(img.naturalWidth / d);
+        const h = Math.round(img.naturalHeight / d);
+        if (w <= 21 && h <= 21) {
+          setAspectRatio((cur) => cur || `${w}:${h}`);
+        }
       }
-      toast.success("参考图上传成功");
-    } catch (err) {
-      toast.error(errorMessage(err, "图片上传失败"));
-    } finally {
-      setUploading(false);
-    }
+    };
+    img.src = localUrl;
+    toast.success("已选择参考图，发布时自动上传");
   };
 
-  const runAiAssist = async (action: AiAssistAction) => {
-    if (action === "caption" && !coverMediaId) {
-      toast.error("请先上传参考图片再执行反推");
+  const runAiAssist = async (action: AiAssistAction, overrideHint?: string) => {
+    if (action === "caption" && !coverMediaId && !pendingFile) {
+      toast.error("请先选择参考图片再执行反推");
       return;
     }
     if (
@@ -216,50 +277,151 @@ export function ReferenceEditorModal({
       return;
     }
 
+    assistAbortRef.current?.abort();
+    const controller = new AbortController();
+    assistAbortRef.current = controller;
+    lastAssistActionRef.current = action;
+
     setAiBusy(action);
+    setAssistState({
+      status: "running",
+      action,
+      step: "正在连接 AI 助手…",
+      streamText: "",
+    });
     try {
-      const res = await api<AiAssistResponse>("/api/ai/assist", {
-        method: "POST",
-        json: {
+      const imageDataUrl =
+        action === "caption" && !coverMediaId && pendingFile
+          ? await fileToDataUrl(pendingFile)
+          : undefined;
+      await streamAiAssist(
+        {
           action,
           category,
           promptZh: promptZh.trim() || undefined,
           promptEn: promptEn.trim() || undefined,
           mediaId: action === "caption" ? (coverMediaId ?? undefined) : undefined,
+          imageDataUrl,
+          extractMode: action === "caption" ? extractMode : undefined,
+          targetPoint:
+            action === "caption" && extractMode !== "FULL" ? targetPoint : undefined,
+          targetHint:
+            action === "caption" && extractMode !== "FULL"
+              ? (overrideHint ?? targetHint).trim() || undefined
+              : undefined,
+          existingFields: {
+            title: title.trim() || undefined,
+            category,
+            promptZh: promptZh.trim() || undefined,
+            promptEn: promptEn.trim() || undefined,
+            negativePrompt: negativePrompt.trim() || undefined,
+            tags,
+          },
         },
-      });
-      if (res.title && !title.trim()) setTitle(res.title);
-      if (action === "caption" && res.category && !isEdit) {
-        setCategory(res.category);
-      }
-      if (res.promptZh) setPromptZh(res.promptZh);
-      if (res.promptEn) setPromptEn(res.promptEn);
-      if (res.negativePrompt && !negativePrompt.trim()) {
-        setNegativePrompt(res.negativePrompt);
-      }
-      if (res.tags?.length) {
-        setTags((prev) => {
-          const merged = [...prev];
-          for (const t of res.tags!) {
-            if (!merged.some((x) => x.toLowerCase() === t.toLowerCase())) {
-              merged.push(t);
+        {
+          signal: controller.signal,
+          onEvent: (event) => {
+            if (event.type === "step") {
+              setAssistState((prev) => ({
+                ...prev,
+                step: event.step,
+                detail: event.detail,
+              }));
+            } else if (event.type === "insight") {
+              setAssistState((prev) => ({ ...prev, insight: event.insight }));
+            } else if (event.type === "delta") {
+              setAssistState((prev) => ({
+                ...prev,
+                streamText: prev.streamText + event.text,
+              }));
+            } else if (event.type === "clarify") {
+              setAssistState((prev) => ({
+                ...prev,
+                status: "clarify",
+                insight: event.insight ?? prev.insight,
+                clarification: {
+                  question: event.question,
+                  candidates: event.candidates,
+                },
+              }));
+            } else if (event.type === "result") {
+              const res = event.data;
+              setAssistState((prev) => ({
+                ...prev,
+                status: "ready",
+                insight: res.insight ?? prev.insight,
+                clarification: undefined,
+                draft: {
+                  title: res.title,
+                  category: res.category,
+                  promptZh: res.promptZh,
+                  promptEn: res.promptEn,
+                  negativePrompt: res.negativePrompt,
+                  tagsText: res.tags?.join("、"),
+                  modelId: res.modelId,
+                  providerName: res.providerName,
+                },
+              }));
+            } else if (event.type === "error") {
+              setAssistState((prev) => ({
+                ...prev,
+                status: "error",
+                error: event.message,
+              }));
             }
-          }
-          return merged.slice(0, 20);
-        });
-      }
-      toast.success(
-        action === "caption"
-          ? `已反推生成提示词与标签 (${res.modelId})`
-          : action === "translate"
-            ? `已完成双语对齐翻译 (${res.modelId})`
-            : `已润色并补全双语提示词 (${res.modelId})`
+          },
+        }
       );
     } catch (err) {
-      toast.error(errorMessage(err, "AI 助手调用失败"));
+      if ((err as Error)?.name === "AbortError") {
+        setAssistState(INITIAL_STREAMING_ASSIST_STATE);
+        toast.message("已取消本次 AI 解析");
+      } else {
+        const msg = errorMessage(err, "AI 助手调用失败");
+        setAssistState((prev) => ({
+          ...prev,
+          status: "error",
+          error: msg,
+        }));
+      }
     } finally {
-      setAiBusy(null);
+      if (assistAbortRef.current === controller) {
+        setAiBusy(null);
+      }
     }
+  };
+
+  const adoptAssistDraft = () => {
+    const draft = assistState.draft;
+    if (!draft) return;
+    if (draft.title?.trim() && (!title.trim() || assistState.action === "caption")) {
+      setTitle(draft.title.trim());
+    }
+    if (draft.category && !isEdit) {
+      setCategory(draft.category);
+    }
+    if (draft.promptZh.trim()) setPromptZh(draft.promptZh.trim());
+    if (draft.promptEn.trim()) setPromptEn(draft.promptEn.trim());
+    if (draft.negativePrompt !== undefined) {
+      setNegativePrompt(draft.negativePrompt.trim());
+    }
+    if (draft.tagsText?.trim()) {
+      const nextTags = draft.tagsText
+        .split(/[,，、\n]/)
+        .map((t) => t.trim().replace(/^#/, ""))
+        .filter(Boolean);
+      setTags((prev) => {
+        const merged = [...prev];
+        for (const t of nextTags) {
+          if (!merged.some((x) => x.toLowerCase() === t.toLowerCase())) {
+            merged.push(t);
+          }
+        }
+        return merged.slice(0, 20);
+      });
+    }
+    setAssistState(INITIAL_STREAMING_ASSIST_STATE);
+    toast.success("已采用 AI 建议稿");
   };
 
   const handleFillGenerationParams = async () => {
@@ -330,6 +492,27 @@ export function ReferenceEditorModal({
     }
     setSaving(true);
     try {
+      let resolvedCoverMediaId = coverMediaId;
+      if (pendingFile) {
+        setUploading(true);
+        try {
+          const fd = new FormData();
+          fd.append("file", pendingFile);
+          fd.append("visibility", visibility);
+          const uploaded = await api<MediaUploadResponse>("/api/media/upload", {
+            method: "POST",
+            body: fd,
+          });
+          resolvedCoverMediaId = uploaded.asset.id;
+          setCoverMediaId(uploaded.asset.id);
+          setPendingFile(null);
+          revokePendingObjectUrl();
+          setPreviewUrl(uploaded.asset.thumbUrl);
+        } finally {
+          setUploading(false);
+        }
+      }
+
       const payload = {
         title: title.trim(),
         category: cleanCategory,
@@ -340,8 +523,9 @@ export function ReferenceEditorModal({
         notes: notes.trim(),
         modelHint: modelHint.trim() || null,
         aspectRatio: aspectRatio.trim() || null,
-        coverMediaId,
+        coverMediaId: resolvedCoverMediaId,
         tags,
+        isNsfw,
         ...(isAdmin ? { isFeatured } : {}),
         ...(!isEdit && sourceType === "GENERATED"
           ? { sourceType: "GENERATED" as const, generationJobId }
@@ -367,12 +551,14 @@ export function ReferenceEditorModal({
     }
   };
 
-  const availableSuggestions = suggestedTags
+  const visibleSuggestedTags = showNsfw ? suggestedTags : filterNsfwTags(suggestedTags);
+  const availableSuggestions = visibleSuggestedTags
     .filter((t) => !tags.some((cur) => cur.toLowerCase() === t.name.toLowerCase()))
     .slice(0, 8);
 
   const quickCategoryTags = (QUICK_TAGS_BY_CATEGORY[category] ?? []).filter(
     (name) =>
+      (showNsfw || !isNsfwTagName(name)) &&
       !tags.some((cur) => cur.toLowerCase() === name.toLowerCase()) &&
       !availableSuggestions.some((s) => s.name.toLowerCase() === name.toLowerCase())
   );
@@ -394,15 +580,34 @@ export function ReferenceEditorModal({
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-          <DialogBody className="grid grid-cols-1 gap-6 md:grid-cols-[240px_1fr]">
+          <DialogBody
+            className="grid grid-cols-1 gap-6 md:grid-cols-[var(--editor-left-w,240px)_1fr]"
+            style={
+              {
+                "--editor-left-w": `${editorLeftWidth.size}px`,
+              } as React.CSSProperties
+            }
+          >
             {/* Image Dropzone */}
-            <div className="flex flex-col gap-3">
-              <span className="text-[13px] font-medium text-ivory/85">参考图片</span>
+            <div className="relative flex flex-col gap-3">
+              <ResizeHandle
+                axis="x"
+                edge="right"
+                onDelta={editorLeftWidth.adjustBy}
+                onReset={editorLeftWidth.reset}
+                className="hidden md:block"
+              />
+              <span className="swiss-mono">参考图片</span>
               <div
-                role="button"
-                tabIndex={0}
-                onClick={() => fileRef.current?.click()}
+                role={previewUrl && extractMode !== "FULL" ? undefined : "button"}
+                tabIndex={previewUrl && extractMode !== "FULL" ? undefined : 0}
+                onClick={() => {
+                  if (!(previewUrl && extractMode !== "FULL")) {
+                    fileRef.current?.click();
+                  }
+                }}
                 onKeyDown={(e) => {
+                  if (previewUrl && extractMode !== "FULL") return;
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
                     fileRef.current?.click();
@@ -416,39 +621,47 @@ export function ReferenceEditorModal({
                 onDrop={(e) => {
                   e.preventDefault();
                   setDragging(false);
-                  void handleFile(e.dataTransfer.files?.[0]);
+                  handleFile(e.dataTransfer.files?.[0]);
                 }}
                 className={cn(
-                  "group relative flex aspect-[3/4] w-full flex-col items-center justify-center overflow-hidden rounded-2xl border border-dashed text-center transition-colors",
+                  "group relative flex aspect-[3/4] w-full flex-col items-center justify-center overflow-hidden border border-dashed text-center transition-colors",
                   dragging
-                    ? "border-amber bg-amber/10"
-                    : "border-white/[0.14] bg-white/[0.02] hover:border-white/[0.25] hover:bg-white/[0.04]"
+                    ? "border-accent bg-g2"
+                    : "border-line bg-g0 hover:border-subtle hover:bg-g2"
                 )}
               >
                 {previewUrl ? (
                   <>
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img src={previewUrl} alt="预览" className="size-full object-cover" />
-                    <div className="absolute inset-0 flex items-center justify-center bg-black/55 opacity-0 transition-opacity group-hover:opacity-100">
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-ivory px-3 py-1.5 text-xs font-medium text-canvas">
-                        <Upload className="size-3.5" />
-                        更换图片
-                      </span>
-                    </div>
+                    <TargetPointOverlay
+                      active={extractMode !== "FULL"}
+                      point={targetPoint}
+                      onSelectPoint={setTargetPoint}
+                      disabled={Boolean(aiBusy) || saving}
+                    />
+                    {extractMode === "FULL" && (
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/60 opacity-0 transition-opacity group-hover:opacity-100">
+                        <span className="inline-flex items-center gap-1.5 bg-accent px-3 py-1.5 font-mono text-xs font-bold text-black">
+                          <Upload className="size-3.5" />
+                          更换图片
+                        </span>
+                      </div>
+                    )}
                   </>
                 ) : (
                   <div className="flex flex-col items-center gap-2 px-4">
-                    <div className="flex size-11 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-amber">
+                    <div className="flex size-11 items-center justify-center border border-line bg-g2 text-accent">
                       {uploading ? (
                         <Loader2 className="size-5 animate-spin" />
                       ) : (
                         <ImagePlus className="size-5" />
                       )}
                     </div>
-                    <p className="text-xs font-medium text-ivory/85">
+                    <p className="text-xs font-medium text-fg">
                       {uploading ? "正在上传并生成缩略图…" : "拖拽或点击上传参考图"}
                     </p>
-                    <p className="text-[11px] text-muted">PNG / JPEG / WebP / GIF · 最大 15MB</p>
+                    <p className="font-mono text-[11px] text-muted">PNG / JPEG / WebP / GIF · MAX 15MB</p>
                   </div>
                 )}
                 <input
@@ -457,48 +670,103 @@ export function ReferenceEditorModal({
                   accept="image/png,image/jpeg,image/webp,image/gif"
                   className="hidden"
                   onChange={(e) => {
-                    void handleFile(e.target.files?.[0]);
+                    handleFile(e.target.files?.[0]);
                     e.target.value = "";
                   }}
                 />
               </div>
 
-              {coverMediaId && (
+              {previewUrl && (
+                <TargetExtractControls
+                  mode={extractMode}
+                  onModeChange={(next) => {
+                    setExtractMode(next);
+                    if (next === "FULL") setTargetPoint(null);
+                  }}
+                  targetPoint={targetPoint}
+                  onClearPoint={() => setTargetPoint(null)}
+                  targetHint={targetHint}
+                  onTargetHintChange={setTargetHint}
+                  clarification={
+                    assistState.status === "clarify"
+                      ? assistState.clarification
+                      : null
+                  }
+                  onPickCandidate={(cand) => {
+                    setTargetHint(cand);
+                    void runAiAssist("caption", cand);
+                  }}
+                  disabled={Boolean(aiBusy) || saving}
+                />
+              )}
+
+              {(coverMediaId || pendingFile) && (
                 <Button
                   type="button"
                   variant="secondary"
                   size="sm"
-                  className="h-8 border-amber/25 bg-amber/[0.08] text-xs text-amber hover:bg-amber/15"
+                  className="h-8 border-accent text-xs text-accent hover:bg-g2"
                   loading={aiBusy === "caption"}
-                  disabled={Boolean(aiBusy)}
+                  disabled={Boolean(aiBusy) || saving}
                   onClick={() => void runAiAssist("caption")}
                 >
                   <Sparkles className="size-3.5" />
-                  AI 反推提示词与打标
+                  {extractMode === "FULL"
+                    ? "AI 反推提示词与打标"
+                    : extractMode === "PERSON"
+                      ? "按人物解析与补全"
+                      : "按物体解析与补全"}
                 </Button>
               )}
 
               {previewUrl && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-8 text-xs text-muted"
-                  onClick={() => {
-                    setCoverMediaId(null);
-                    setPreviewUrl(null);
-                  }}
-                >
-                  <X className="size-3.5" />
-                  移除封面图
-                </Button>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 text-xs text-muted"
+                    disabled={saving}
+                    onClick={() => fileRef.current?.click()}
+                  >
+                    <Upload className="size-3.5" />
+                    更换图片
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 text-xs text-muted"
+                    disabled={saving}
+                    onClick={() => {
+                      revokePendingObjectUrl();
+                      setPendingFile(null);
+                      setCoverMediaId(null);
+                      setPreviewUrl(null);
+                      setTargetPoint(null);
+                      setTargetHint("");
+                      setAssistState(INITIAL_STREAMING_ASSIST_STATE);
+                    }}
+                  >
+                    <X className="size-3.5" />
+                    移除封面图
+                  </Button>
+                </div>
               )}
 
+              <div className="flex items-center justify-between border border-line bg-g0 px-3.5 py-3">
+                <div className="flex items-center gap-2">
+                  <EyeOff className="size-4 text-danger" />
+                  <span className="text-xs font-medium text-fg">标记为 NSFW 敏感内容</span>
+                </div>
+                <Switch checked={isNsfw} onCheckedChange={setIsNsfw} />
+              </div>
+
               {isAdmin && (
-                <div className="flex items-center justify-between rounded-xl border border-white/[0.08] bg-white/[0.02] px-3.5 py-3">
+                <div className="flex items-center justify-between border border-line bg-g0 px-3.5 py-3">
                   <div className="flex items-center gap-2">
-                    <Sparkles className="size-4 text-amber" />
-                    <span className="text-xs font-medium text-ivory">设为精选</span>
+                    <Sparkles className="size-4 text-accent" />
+                    <span className="text-xs font-medium text-fg">设为精选</span>
                   </div>
                   <Switch checked={isFeatured} onCheckedChange={setIsFeatured} />
                 </div>
@@ -576,8 +844,8 @@ export function ReferenceEditorModal({
                 </Field>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2">
-                <span className="text-[11.5px] text-muted">
+              <div className="flex flex-wrap items-center justify-between gap-2 border border-line bg-g0 px-3 py-2">
+                <span className="swiss-mono">
                   快捷填充与 AI 辅助
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -588,8 +856,8 @@ export function ReferenceEditorModal({
                     className={cn(
                       "h-7 px-2.5 text-xs",
                       generationJobId
-                        ? "border-amber/35 bg-amber/10 text-amber hover:bg-amber/20"
-                        : "text-ivory/85"
+                        ? "border-accent text-accent"
+                        : "text-fg"
                     )}
                     loading={fillingParams}
                     disabled={Boolean(aiBusy) || fillingParams}
@@ -602,7 +870,7 @@ export function ReferenceEditorModal({
                     type="button"
                     size="sm"
                     variant="ghost"
-                    className="h-7 px-2.5 text-xs text-amber hover:text-amber-soft"
+                    className="h-7 px-2.5 text-xs text-accent"
                     loading={aiBusy === "enhance"}
                     disabled={Boolean(aiBusy) || fillingParams}
                     onClick={() => void runAiAssist("enhance")}
@@ -647,6 +915,27 @@ export function ReferenceEditorModal({
                 />
               </Field>
 
+              <StreamingAssistPanel
+                state={assistState}
+                mode="full"
+                categories={categories}
+                onChangeDraft={(patch) =>
+                  setAssistState((prev) =>
+                    prev.draft
+                      ? { ...prev, draft: { ...prev.draft, ...patch } }
+                      : prev
+                  )
+                }
+                onCancel={() => assistAbortRef.current?.abort()}
+                onRegenerate={() => void runAiAssist(lastAssistActionRef.current)}
+                onDiscard={() => setAssistState(INITIAL_STREAMING_ASSIST_STATE)}
+                onAdopt={adoptAssistDraft}
+                onPickClarification={(cand) => {
+                  setTargetHint(cand);
+                  void runAiAssist("caption", cand);
+                }}
+              />
+
               <Field label="负面提示词 Negative Prompt" htmlFor="ref-neg">
                 <Textarea
                   id="ref-neg"
@@ -682,10 +971,10 @@ export function ReferenceEditorModal({
                           type="button"
                           onClick={() => setAspectRatio(r)}
                           className={cn(
-                            "rounded px-1.5 py-0.5 font-mono text-[10.5px] transition-colors",
+                            "border px-1.5 py-0.5 font-mono text-[10.5px] transition-colors",
                             aspectRatio === r
-                              ? "bg-amber/20 text-amber"
-                              : "bg-white/[0.04] text-muted hover:text-ivory"
+                              ? "border-accent bg-accent font-semibold text-black"
+                              : "border-line bg-g0 text-muted hover:text-fg"
                           )}
                         >
                           {r}
@@ -698,17 +987,17 @@ export function ReferenceEditorModal({
 
               {/* Tags */}
               <Field label="标签" hint="输入后按 Enter 或逗号添加">
-                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-2 focus-within:border-amber/50 focus-within:ring-2 focus-within:ring-amber/15">
+                <div className="flex flex-wrap items-center gap-1.5 border border-line bg-g0 px-2.5 py-2 focus-within:border-accent">
                   {tags.map((t) => (
                     <span
                       key={t}
-                      className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] bg-white/[0.06] px-2.5 py-0.5 text-xs text-ivory"
+                      className="inline-flex items-center gap-1 border border-line bg-g2 px-2 py-0.5 font-mono text-[11px] text-fg"
                     >
                       #{t}
                       <button
                         type="button"
                         onClick={() => setTags((prev) => prev.filter((x) => x !== t))}
-                        className="text-muted hover:text-ivory"
+                        className="text-muted hover:text-fg"
                         aria-label={`移除标签 ${t}`}
                       >
                         <X className="size-3" />
@@ -727,18 +1016,18 @@ export function ReferenceEditorModal({
                       }
                     }}
                     placeholder={tags.length === 0 ? "添加标签，如 棚拍、复古、逆光" : "继续添加…"}
-                    className="min-w-24 flex-1 bg-transparent text-sm text-ivory placeholder:text-subtle outline-none"
+                    className="min-w-24 flex-1 bg-transparent text-sm text-fg placeholder:text-subtle outline-none"
                   />
                 </div>
                 {availableSuggestions.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1 pt-1">
-                    <span className="text-[11px] text-subtle">常用：</span>
+                    <span className="swiss-mono text-subtle">常用：</span>
                     {availableSuggestions.map((t) => (
                       <button
                         key={t.id}
                         type="button"
                         onClick={() => addTag(t.name)}
-                        className="rounded-full border border-white/[0.06] bg-white/[0.02] px-2 py-0.5 text-[11px] text-muted transition-colors hover:border-white/[0.14] hover:text-ivory"
+                        className="border border-line bg-g0 px-2 py-0.5 font-mono text-[11px] text-muted transition-colors hover:border-subtle hover:text-fg"
                       >
                         + {t.name}
                       </button>
@@ -747,13 +1036,13 @@ export function ReferenceEditorModal({
                 )}
                 {quickCategoryTags.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1 pt-1">
-                    <span className="text-[11px] text-subtle">快速选择：</span>
+                    <span className="swiss-mono text-subtle">快速选择：</span>
                     {quickCategoryTags.map((name) => (
                       <button
                         key={name}
                         type="button"
                         onClick={() => addTag(name)}
-                        className="rounded-full border border-amber/20 bg-amber/[0.05] px-2 py-0.5 text-[11px] text-amber/80 transition-colors hover:border-amber/40 hover:bg-amber/15 hover:text-amber"
+                        className="border border-accent px-2 py-0.5 font-mono text-[11px] text-accent transition-colors hover:bg-accent hover:text-black"
                       >
                         + {name}
                       </button>
@@ -780,7 +1069,7 @@ export function ReferenceEditorModal({
               取消
             </Button>
             <Button type="submit" variant="primary" loading={saving} disabled={uploading}>
-              {isEdit ? "保存修改" : "发布参考"}
+              {uploading ? "正在上传图片…" : isEdit ? "保存修改" : "发布参考"}
             </Button>
           </DialogFooter>
         </form>

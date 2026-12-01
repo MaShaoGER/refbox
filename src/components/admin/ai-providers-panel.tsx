@@ -43,7 +43,7 @@ export function AiProvidersPanel() {
 
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<AiProviderDTO | null>(null);
-  const [activeTab, setActiveTab] = React.useState<AiProviderFilterTab>("ALL");
+ const [activeTab, setActiveTab] = React.useState<AiProviderFilterTab>("ALL");
   const [deleteTarget, setDeleteTarget] =
     React.useState<AiProviderDTO | null>(null);
   const [testingId, setTestingId] = React.useState<string | null>(null);
@@ -54,11 +54,11 @@ export function AiProvidersPanel() {
     setError(null);
     try {
       const res = await api<AdminAiProvidersListResponse>(
-        "/api/admin/ai-providers"
+ "/api/admin/ai-providers"
       );
       setItems(res.items);
     } catch (err) {
-      setError(errorMessage(err, "加载 AI 渠道失败"));
+ setError(errorMessage(err, "加载 AI 渠道失败"));
     } finally {
       setLoading(false);
     }
@@ -73,7 +73,7 @@ export function AiProvidersPanel() {
     try {
       const res = await api<AiProviderTestResponse>(
         `/api/admin/ai-providers/${encodeURIComponent(provider.id)}/test`,
-        { method: "POST" }
+ { method: "POST" }
       );
       if (res.provider) {
         setItems((prev) =>
@@ -88,7 +88,7 @@ export function AiProvidersPanel() {
         toast.error(`「${provider.name}」连接失败：${res.message}`);
       }
     } catch (err) {
-      toast.error(errorMessage(err, "测试连通性失败"));
+ toast.error(errorMessage(err, "测试连通性失败"));
     } finally {
       setTestingId(null);
     }
@@ -103,12 +103,12 @@ export function AiProvidersPanel() {
     try {
       await api<{ provider: AiProviderDTO }>(
         `/api/admin/ai-providers/${encodeURIComponent(provider.id)}`,
-        { method: "PATCH", json: patch }
+ { method: "PATCH", json: patch }
       );
       toast.success(msg);
       await load();
     } catch (err) {
-      toast.error(errorMessage(err, "更新渠道失败"));
+ toast.error(errorMessage(err, "更新渠道失败"));
     } finally {
       setPending((p) => ({ ...p, [provider.id]: false }));
     }
@@ -118,7 +118,7 @@ export function AiProvidersPanel() {
     if (!deleteTarget) return;
     await api(
       `/api/admin/ai-providers/${encodeURIComponent(deleteTarget.id)}`,
-      { method: "DELETE" }
+ { method: "DELETE" }
     );
     toast.success(`已删除渠道「${deleteTarget.name}」`);
     setItems((prev) =>
@@ -135,63 +135,63 @@ export function AiProvidersPanel() {
     const list = items ?? [];
     return {
       ALL: list.length,
-      IMAGE: list.filter((p) => matchesProviderTab(p.capability, "IMAGE")).length,
-      CHAT: list.filter((p) => matchesProviderTab(p.capability, "CHAT")).length,
+ IMAGE: list.filter((p) => matchesProviderTab(p.capability, "IMAGE")).length,
+ CHAT: list.filter((p) => matchesProviderTab(p.capability, "CHAT")).length,
     };
   }, [items]);
 
   return (
     <div>
       <PanelHeader
-        title="AI 渠道管理"
-        description="分别配置站点全局生图 API（工作台生成与改图）与对话/润色 API（AI 润色、互译与反推），也支持单个渠道兼用。"
+ title="AI 渠道管理"
+ description="分别配置站点全局生图 API（工作台生成与改图）与对话/润色 API（AI 润色、互译与反推），也支持单个渠道兼用。"
         actions={
           <>
-            <Button variant="ghost" size="sm" onClick={() => void load()}>
-              <RefreshCw className={loading ? "animate-spin" : ""} />
+ <Button variant="ghost" size="sm" onClick={() => void load()}>
+ <RefreshCw className={loading ? "animate-spin" : ""} />
               刷新
             </Button>
             <Button
-              variant="primary"
-              size="sm"
+ variant="primary"
+ size="sm"
               onClick={() => {
                 setEditing(null);
                 setDialogOpen(true);
               }}
             >
               <Plus />
-              {activeTab === "CHAT"
-                ? "添加对话渠道"
-                : activeTab === "IMAGE"
-                  ? "添加生图渠道"
-                  : "添加 AI 渠道"}
+ {activeTab === "CHAT"
+ ? "添加对话渠道"
+ : activeTab === "IMAGE"
+ ? "添加生图渠道"
+ : "添加 AI 渠道"}
             </Button>
           </>
         }
       />
 
       {items && items.length > 0 && (
-        <div className="mb-4 flex flex-wrap items-center gap-1.5">
+ <div className="mb-4 flex flex-wrap items-center gap-1.5">
           {(
             [
-              ["ALL", "全部渠道"],
-              ["IMAGE", "生图 API"],
-              ["CHAT", "对话 / 润色 API"],
+ ["ALL", "全部渠道"],
+ ["IMAGE", "生图 API"],
+ ["CHAT", "对话 / 润色 API"],
             ] as const
           ).map(([tab, label]) => (
             <button
               key={tab}
-              type="button"
+ type="button"
               onClick={() => setActiveTab(tab)}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors",
+ "inline-flex items-center gap-1.5 rounded-none border px-3 py-1.5 text-xs font-medium transition-colors",
                 activeTab === tab
-                  ? "border-amber/50 bg-amber/15 text-amber"
-                  : "border-white/[0.08] bg-white/[0.03] text-muted hover:text-ivory"
+ ? "border-accent bg-accent font-semibold text-black"
+ : "border-line bg-g0 text-muted hover:text-fg"
               )}
             >
               <span>{label}</span>
-              <span className="font-mono text-[11px] opacity-80 tabular-nums">
+ <span className="font-mono text-[11px] opacity-80 tabular-nums">
                 {tabCounts[tab]}
               </span>
             </button>
@@ -200,29 +200,29 @@ export function AiProvidersPanel() {
       )}
 
       {loading && !items ? (
-        <div className="flex flex-col gap-3">
+ <div className="flex flex-col gap-3">
           {Array.from({ length: 3 }).map((_, i) => (
-            <Skeleton key={i} className="h-28" />
+ <Skeleton key={i} className="h-28" />
           ))}
         </div>
       ) : error ? (
         <PanelError message={error} onRetry={() => void load()} />
       ) : !items || items.length === 0 ? (
-        <Card className="flex flex-col items-center gap-3 p-10 text-center">
-          <div className="flex size-12 items-center justify-center rounded-2xl border border-amber/25 bg-amber/10 text-amber">
-            <Sparkles className="size-6" />
+ <Card className="flex flex-col items-center gap-3 p-10 text-center">
+ <div className="flex size-12 items-center justify-center rounded-none border border-accent bg-g2 font-semibold text-black">
+ <Sparkles className="size-6" />
           </div>
           <div>
-            <h3 className="text-base font-semibold text-ivory">
+ <h3 className="text-base font-semibold text-fg">
               尚未配置全局 AI 生图渠道
             </h3>
-            <p className="mt-1 max-w-md text-xs leading-relaxed text-muted">
+ <p className="mt-1 max-w-md text-xs leading-relaxed text-muted">
               添加一个 Google Gemini 或 OpenAI 兼容渠道后，全站成员即可使用三槽位生图工作台、AI 改图、提示词润色与图片反推打标。
             </p>
           </div>
           <Button
-            variant="accent"
-            size="sm"
+ variant="accent"
+ size="sm"
             onClick={() => {
               setEditing(null);
               setDialogOpen(true);
@@ -233,127 +233,127 @@ export function AiProvidersPanel() {
           </Button>
         </Card>
       ) : visibleItems.length === 0 ? (
-        <Card className="p-8 text-center text-xs text-muted">
+ <Card className="p-8 text-center text-xs text-muted">
           当前分类下暂无渠道，点击右上角按钮即可添加。
         </Card>
       ) : (
-        <div className="flex flex-col gap-3">
+ <div className="flex flex-col gap-3">
           {visibleItems.map((provider) => {
             const busy = Boolean(pending[provider.id]);
             const isTesting = testingId === provider.id;
             return (
-              <Card key={provider.id} className="p-5">
-                <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[15px] font-semibold text-ivory">
+ <Card key={provider.id} className="p-5">
+ <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+ <div className="min-w-0 flex-1">
+ <div className="flex flex-wrap items-center gap-2">
+ <span className="text-[15px] font-semibold text-fg">
                         {provider.name}
                       </span>
                       <Badge
                         variant={
-                          provider.providerType === "GEMINI" ? "amber" : "default"
+ provider.providerType === "GEMINI" ? "amber" : "default"
                         }
-                        size="sm"
+ size="sm"
                       >
-                        {provider.providerType === "GEMINI"
-                          ? "Google Gemini / Imagen"
-                          : "OpenAI 兼容"}
+ {provider.providerType === "GEMINI"
+ ? "Google Gemini / Imagen"
+ : "OpenAI 兼容"}
                       </Badge>
                       <Badge
                         variant={
-                          provider.capability === "CHAT"
-                            ? "info"
-                            : provider.capability === "IMAGE"
-                              ? "amber"
-                              : "default"
+ provider.capability === "CHAT"
+ ? "info"
+ : provider.capability === "IMAGE"
+ ? "amber"
+ : "default"
                         }
-                        size="sm"
+ size="sm"
                       >
-                        {AI_CAPABILITY_META[provider.capability ?? "BOTH"].label}
+ {AI_CAPABILITY_META[provider.capability ?? "BOTH"].label}
                       </Badge>
                       {provider.isDefault && (
-                        <Badge variant="success" size="sm">
-                          <Star className="size-3" />
-                          {provider.capability === "CHAT"
-                            ? "默认对话"
-                            : provider.capability === "IMAGE"
-                              ? "默认生图"
-                              : "默认兼用"}
+ <Badge variant="success" size="sm">
+ <Star className="size-3" />
+ {provider.capability === "CHAT"
+ ? "默认对话"
+ : provider.capability === "IMAGE"
+ ? "默认生图"
+ : "默认兼用"}
                         </Badge>
                       )}
                       {!provider.isEnabled && (
-                        <Badge variant="muted" size="sm">
+ <Badge variant="muted" size="sm">
                           已停用
                         </Badge>
                       )}
-                      {provider.lastTestStatus === "OK" && (
-                        <Badge variant="success" size="sm">
-                          <CheckCircle2 className="size-3" />
+ {provider.lastTestStatus === "OK" && (
+ <Badge variant="success" size="sm">
+ <CheckCircle2 className="size-3" />
                           连通正常
                         </Badge>
                       )}
-                      {provider.lastTestStatus === "ERROR" && (
-                        <Badge variant="danger" size="sm">
-                          <XCircle className="size-3" />
+ {provider.lastTestStatus === "ERROR" && (
+ <Badge variant="danger" size="sm">
+ <XCircle className="size-3" />
                           连接异常
                         </Badge>
                       )}
                     </div>
 
-                    <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11.5px] text-muted">
-                      <span className="inline-flex items-center gap-1">
-                        <KeyRound className="size-3 text-subtle" />
+ <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11.5px] text-muted">
+ <span className="inline-flex items-center gap-1">
+ <KeyRound className="size-3 text-subtle" />
                         {provider.apiKeyMasked}
                       </span>
-                      <span className="truncate">
-                        Base URL:{" "}
+ <span className="truncate">
+ Base URL:{" "}
                         {provider.baseUrl ||
-                          (provider.providerType === "GEMINI"
-                            ? "https://generativelanguage.googleapis.com"
-                            : "https://api.openai.com/v1")}
+ (provider.providerType === "GEMINI"
+ ? "https://generativelanguage.googleapis.com"
+ : "https://api.openai.com/v1")}
                       </span>
                       {provider.defaultModel && (
-                        <span className="inline-flex items-center gap-1 text-ivory/80">
-                          <Cpu className="size-3 text-amber" />
+ <span className="inline-flex items-center gap-1 text-fg">
+ <Cpu className="size-3 text-accent" />
                           默认：{provider.defaultModel}
                         </span>
                       )}
                     </div>
 
-                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+ <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                       {provider.models.slice(0, 6).map((m) => (
                         <span
                           key={m}
-                          className="rounded border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10.5px] text-muted"
+ className="rounded-none border border-line bg-g0 px-1.5 py-0.5 font-mono text-[10.5px] text-muted"
                         >
                           {m}
                         </span>
                       ))}
                       {provider.models.length > 6 && (
-                        <span className="text-[11px] text-subtle">
+ <span className="text-[11px] text-subtle">
                           +{provider.models.length - 6} 个模型
                         </span>
                       )}
-                      {typeof provider.usageCount === "number" && (
-                        <span className="ml-auto text-[11px] text-subtle tabular-nums">
+ {typeof provider.usageCount === "number" && (
+ <span className="ml-auto text-[11px] text-subtle tabular-nums">
                           累计调用 {provider.usageCount} 次
                           {provider.lastTestedAt
                             ? ` · 最近测试 ${formatRelative(provider.lastTestedAt)}`
-                            : ""}
+ : ""}
                         </span>
                       )}
                     </div>
 
-                    {provider.lastTestStatus === "ERROR" &&
+ {provider.lastTestStatus === "ERROR" &&
                       provider.lastTestMessage && (
-                        <p className="mt-2 rounded-lg border border-red-400/20 bg-red-400/[0.05] px-2.5 py-1.5 text-[11.5px] text-red-200/90">
+ <p className="mt-2 rounded-none border border-red-400/20 bg-red-400/[0.05] px-2.5 py-1.5 text-[11.5px] text-red-200/90">
                           {provider.lastTestMessage}
                         </p>
                       )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-3 lg:border-t-0 lg:pt-0">
-                    <div className="mr-1 flex items-center gap-2 text-xs text-muted">
+ <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3 lg:border-t-0 lg:pt-0">
+ <div className="mr-1 flex items-center gap-2 text-xs text-muted">
                       <span>启用</span>
                       <Switch
                         checked={provider.isEnabled}
@@ -362,15 +362,15 @@ export function AiProvidersPanel() {
                           void handlePatch(
                             provider,
                             { isEnabled: v },
-                            v ? "已启用渠道" : "已停用渠道"
+ v ? "已启用渠道" : "已停用渠道"
                           )
                         }
                       />
                     </div>
                     {!provider.isDefault && (
                       <Button
-                        size="sm"
-                        variant="outline"
+ size="sm"
+ variant="outline"
                         disabled={busy}
                         onClick={() =>
                           void handlePatch(
@@ -380,36 +380,36 @@ export function AiProvidersPanel() {
                           )
                         }
                       >
-                        <Star className="size-3.5" />
+ <Star className="size-3.5" />
                         设为默认
                       </Button>
                     )}
                     <Button
-                      size="sm"
-                      variant="secondary"
+ size="sm"
+ variant="secondary"
                       loading={isTesting}
                       onClick={() => void handleTest(provider)}
                     >
-                      <PlugZap className="size-3.5" />
+ <PlugZap className="size-3.5" />
                       测试
                     </Button>
                     <Button
-                      size="sm"
-                      variant="ghost"
+ size="sm"
+ variant="ghost"
                       onClick={() => {
                         setEditing(provider);
                         setDialogOpen(true);
                       }}
                     >
-                      <Pencil className="size-3.5" />
+ <Pencil className="size-3.5" />
                       编辑
                     </Button>
                     <Button
-                      size="sm"
-                      variant="danger"
+ size="sm"
+ variant="danger"
                       onClick={() => setDeleteTarget(provider)}
                     >
-                      <Trash2 className="size-3.5" />
+ <Trash2 className="size-3.5" />
                     </Button>
                   </div>
                 </div>
@@ -422,18 +422,18 @@ export function AiProvidersPanel() {
       <AiProviderDialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}
-        scope="GLOBAL"
+ scope="GLOBAL"
         editing={editing}
-        defaultCapability={activeTab === "CHAT" ? "CHAT" : "IMAGE"}
+ defaultCapability={activeTab === "CHAT" ? "CHAT" : "IMAGE"}
         onSaved={() => void load()}
       />
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         onOpenChange={(o) => !o && setDeleteTarget(null)}
-        title="删除全局 AI 渠道"
-        description={`确定要删除全局渠道「${deleteTarget?.name ?? ""}」吗？历史生成记录会保留，但后续将无法继续使用此渠道。`}
-        confirmLabel="确认删除"
+ title="删除全局 AI 渠道"
+ description={`确定要删除全局渠道「${deleteTarget?.name ?? ""}」吗？历史生成记录会保留，但后续将无法继续使用此渠道。`}
+ confirmLabel="确认删除"
         onConfirm={handleDelete}
       />
     </div>

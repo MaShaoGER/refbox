@@ -7,6 +7,8 @@ import { resolveCategory } from "@/lib/categories";
 import { handleRouteError } from "@/lib/http";
 import { buildPromptVisibilityWhere } from "@/lib/permissions";
 import { getPublicSiteSettings } from "@/lib/settings";
+import { filterNsfwTags } from "@/lib/nsfw";
+import { buildNsfwExcludeWhere } from "@/lib/nsfw-query";
 
 export const dynamic = "force-dynamic";
 
@@ -19,10 +21,12 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const categoryParam = (url.searchParams.get("category") || "").trim();
     const category = categoryParam && categoryParam !== "ALL" ? categoryParam : null;
+    const includeNsfw = url.searchParams.get("includeNsfw") === "1";
 
     const conditions = [];
     const visWhere = buildPromptVisibilityWhere(user, site);
     if (visWhere) conditions.push(visWhere);
+    if (!includeNsfw) conditions.push(buildNsfwExcludeWhere());
     if (category) conditions.push(eq(prompts.category, resolveCategory(category)));
 
     const rows = db
@@ -41,14 +45,16 @@ export async function GET(request: Request) {
       .orderBy(desc(sql`count(distinct ${prompts.id})`), tags.name)
       .all();
 
+    const mapped = rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      slug: r.slug,
+      color: r.color ?? null,
+      promptCount: Number(r.promptCount ?? 0),
+    }));
+
     return NextResponse.json({
-      items: rows.map((r) => ({
-        id: r.id,
-        name: r.name,
-        slug: r.slug,
-        color: r.color ?? null,
-        promptCount: Number(r.promptCount ?? 0),
-      })),
+      items: includeNsfw ? mapped : filterNsfwTags(mapped),
     });
   } catch (err) {
     return handleRouteError(err);

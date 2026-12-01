@@ -13,7 +13,7 @@ export function jsonError(
   );
 }
 
-const operationLimits = { upload: 2, media: 8, thumbnail: 24, ai: 2, import: 1 } as const;
+const operationLimits = { upload: 2, media: 8, thumbnail: 24, ai: 2, import: 1, pixabaySearch: 2 } as const;
 type Operation = keyof typeof operationLimits;
 
 declare global {

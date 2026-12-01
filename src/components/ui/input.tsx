@@ -3,7 +3,7 @@ import * as LabelPrimitive from "@radix-ui/react-label";
 import { cn } from "@/lib/utils";
 
 export const fieldBase =
-  "w-full rounded-lg border border-white/[0.08] bg-white/[0.03] text-sm text-ivory placeholder:text-subtle transition-colors duration-150 outline-none hover:border-white/[0.14] focus:border-amber/50 focus:bg-white/[0.05] focus:ring-2 focus:ring-amber/15 disabled:cursor-not-allowed disabled:opacity-50";
+  "w-full rounded-none border border-line bg-g1 text-sm text-fg placeholder:text-subtle transition-colors duration-150 outline-none hover:border-subtle focus:border-accent disabled:cursor-not-allowed disabled:opacity-45";
 
 export const Input = React.forwardRef<
   HTMLInputElement,
@@ -24,7 +24,7 @@ export const Label = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <LabelPrimitive.Root
     ref={ref}
-    className={cn("text-[13px] font-medium text-ivory/85 select-none", className)}
+    className={cn("font-mono text-[11px] uppercase tracking-[0.08em] text-muted select-none", className)}
     {...props}
   />
 ));
@@ -49,7 +49,7 @@ export function Field({
     <div className={cn("flex flex-col gap-1.5", className)}>
       <Label htmlFor={htmlFor}>
         {label}
-        {required && <span className="ml-0.5 text-amber">*</span>}
+        {required && <span className="ml-1 text-accent">*</span>}
       </Label>
       {children}
       {hint && <p className="text-xs leading-relaxed text-muted">{hint}</p>}

@@ -19,6 +19,7 @@ import {
   verifyMediaForPrompt,
 } from "@/lib/prompts-service";
 import { getPublicSiteSettings } from "@/lib/settings";
+import { isPromptRowNsfw } from "@/lib/nsfw-query";
 
 export const dynamic = "force-dynamic";
 
@@ -36,10 +37,11 @@ const updatePromptSchema = z.object({
   extraMediaIds: z.array(z.string().trim()).max(12).optional(),
   tags: z.array(z.string().trim()).max(20).optional(),
   isFeatured: z.boolean().optional(),
+  isNsfw: z.boolean().optional(),
 });
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
@@ -57,6 +59,15 @@ export async function GET(
         user ? "无权查看该参考卡片" : "请登录后查看该参考卡片",
         user ? 403 : 401,
         user ? "FORBIDDEN" : "UNAUTHORIZED"
+      );
+    }
+
+    const includeNsfw = new URL(request.url).searchParams.get("includeNsfw") === "1";
+    if (!includeNsfw && isPromptRowNsfw(row.id, Boolean(row.isNsfw))) {
+      return jsonError(
+        "该参考包含 NSFW 内容，请开启全局 NSFW 显示开关后查看",
+        403,
+        "NSFW_HIDDEN"
       );
     }
 
@@ -143,6 +154,9 @@ export async function PATCH(
       }
       if (data.isFeatured !== undefined && user.role === "ADMIN") {
         updates.isFeatured = data.isFeatured;
+      }
+      if (data.isNsfw !== undefined) {
+        updates.isNsfw = data.isNsfw;
       }
 
       db.update(prompts).set(updates).where(eq(prompts.id, id)).run();

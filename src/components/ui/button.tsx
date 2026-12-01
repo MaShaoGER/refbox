@@ -5,29 +5,29 @@ import { Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm font-medium transition-all duration-200 active:scale-[0.97] outline-none focus-visible:ring-2 focus-visible:ring-amber/50 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+  "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-none text-sm font-medium transition-[color,background-color,border-color,opacity,transform] duration-150 ease-[var(--ease-press)] outline-none focus-visible:outline-1 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-40 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
         primary:
-          "bg-ivory text-canvas hover:bg-white shadow-[0_1px_0_rgba(255,255,255,0.4)_inset,0_8px_24px_-12px_rgba(245,240,230,0.5)]",
+          "bg-accent text-black font-bold tracking-[0.02em] hover:opacity-90 active:scale-[0.98]",
         accent:
-          "bg-amber text-canvas hover:bg-amber-soft shadow-[0_8px_24px_-12px_rgba(229,169,82,0.7)]",
+          "bg-accent text-black font-bold tracking-[0.02em] hover:opacity-90 active:scale-[0.98]",
         secondary:
-          "bg-white/[0.06] text-ivory border border-white/[0.08] hover:bg-white/[0.1] hover:border-white/[0.14]",
+          "border border-line bg-transparent text-fg hover:bg-g2 active:scale-[0.98]",
         outline:
-          "border border-white/[0.1] bg-transparent text-ivory hover:bg-white/[0.05] hover:border-white/[0.18]",
-        ghost: "text-ivory/80 hover:text-ivory hover:bg-white/[0.06]",
+          "border border-line bg-transparent text-fg hover:bg-g2 active:scale-[0.98]",
+        ghost: "text-muted hover:bg-g2 hover:text-fg active:scale-[0.98]",
         danger:
-          "bg-red-500/10 text-red-300 border border-red-500/20 hover:bg-red-500/20 hover:text-red-200",
-        link: "text-amber underline-offset-4 hover:underline px-0 h-auto",
+          "border border-danger/70 bg-transparent text-danger hover:bg-danger hover:text-black active:scale-[0.98]",
+        link: "text-accent underline-offset-4 hover:underline px-0 h-auto",
       },
       size: {
-        sm: "h-8 px-3 text-xs rounded-md",
-        md: "h-9 px-4",
+        sm: "h-9 px-3 text-xs",
+        md: "h-11 px-5",
         lg: "h-11 px-6 text-[15px]",
-        icon: "size-9",
-        "icon-sm": "size-8 rounded-md",
+        icon: "size-11",
+        "icon-sm": "size-9",
       },
     },
     defaultVariants: { variant: "secondary", size: "md" },

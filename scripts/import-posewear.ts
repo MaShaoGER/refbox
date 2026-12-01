@@ -17,7 +17,7 @@ const REQUEST_HEADERS = {
 
 const BLOCKED_OUTFIT_CATS = new Set(["内衣", "性感", "泳装"]);
 
-type CollectionKey = "pose" | "costume" | "dyn" | "anime" | "portrait" | "scene";
+type CollectionKey = "pose" | "depth" | "costume" | "dyn" | "anime" | "portrait" | "scene" | "expr" | "hair" | "light" | "prop" | "furn";
 
 interface PoseWearAngle {
   zh: string;
@@ -61,6 +61,7 @@ interface ImportCounts {
   anime: number;
   portraits: number;
   scenes: number;
+  other: number;
   dryRun: boolean;
 }
 
@@ -93,6 +94,7 @@ function parseCliArgs(argv: string[]): ImportCounts {
     anime: 4,
     portraits: 10,
     scenes: 10,
+    other: 0,
     dryRun: false,
   };
 
@@ -101,7 +103,7 @@ function parseCliArgs(argv: string[]): ImportCounts {
       counts.dryRun = true;
       continue;
     }
-    const match = /^--(poses|costumes|dynasties|anime|portraits|scenes)=(\d+)$/.exec(
+    const match = /^--(poses|costumes|dynasties|anime|portraits|scenes|other)=(\d+)$/.exec(
       arg
     );
     if (match) {
@@ -178,6 +180,7 @@ async function discoverCatalogUrls(): Promise<Record<CollectionKey, string>> {
     "anime",
     "portrait",
     "scene",
+    "depth", "expr", "hair", "light", "prop", "furn",
   ];
   const result = {} as Record<CollectionKey, string>;
   for (const key of needed) {
@@ -198,6 +201,7 @@ async function discoverCatalogUrls(): Promise<Record<CollectionKey, string>> {
 async function fetchCatalog(url: string): Promise<PoseWearItem[]> {
   const text = await fetchTextWithRetry(url);
   const parsed = JSON.parse(text);
+  if (Array.isArray(parsed?.items)) return parsed.items as PoseWearItem[];
   if (!Array.isArray(parsed)) {
     throw new Error(`Unexpected catalog JSON format at ${url}`);
   }
@@ -718,6 +722,35 @@ async function main(): Promise<void> {
     .map(buildSceneItem)
     .filter((x): x is PreparedImportItem => x !== null);
 
+  const otherTypes = ["depth", "expr", "hair", "light", "prop", "furn"] as const;
+  const otherLabels = { depth: "深度姿势", expr: "表情", hair: "发型", light: "光影", prop: "道具", furn: "家具" };
+  const selectedOther: PreparedImportItem[] = [];
+  if (counts.other > 0) {
+    for (const collection of otherTypes) {
+      const catalog = await fetchCatalog(catalogUrls[collection]);
+      for (const item of catalog.filter((entry) => !entry.a).slice(0, counts.other)) {
+        const { cover, extras } = pickAngles(item, "正面", 99);
+        if (!cover) continue;
+        selectedOther.push({
+          collection, posewearId: item.id, posewearKey: `${collection}:${item.id}`,
+          category:
+            collection === "depth"
+              ? "POSE"
+              : collection === "expr"
+                ? "EXPRESSION"
+                : collection === "hair"
+                  ? "HAIR"
+                  : "SCENE",
+          title: item.ti || item.zh || item.id,
+          promptZh: item.zh || item.ti || "", promptEn: item.en || "",
+          notes: `搬运自 PoseWear (${POSEWEAR_ORIGIN}/) · ${otherLabels[collection]}编号 ${item.no || item.id} · 素材来源及许可详见原站`,
+          tags: uniqueTags(["PoseWear", otherLabels[collection], item.cat, item.line]),
+          coverImage: cover, extraImages: extras,
+        });
+      }
+    }
+  }
+
   const candidates: PreparedImportItem[] = [
     ...selectedPoses,
     ...selectedCostumes,
@@ -725,6 +758,7 @@ async function main(): Promise<void> {
     ...selectedAnime,
     ...selectedPortraits,
     ...selectedScenes,
+    ...selectedOther,
   ];
 
   const existingKeys = loadExistingPoseWearKeys();
@@ -793,7 +827,7 @@ async function main(): Promise<void> {
             posewearId: item.posewearId,
             posewearKey: item.posewearKey,
             sourceUrl: `${POSEWEAR_ORIGIN}/`,
-            license: "CC0 / PoseWear",
+            license: "来源及许可需按素材核实；详见 PoseWear 素材来源说明",
           }),
           authorId: admin.id,
           isFeatured: false,

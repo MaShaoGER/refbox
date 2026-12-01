@@ -1,15 +1,13 @@
 "use client";
 
 import * as React from "react";
-import { Clock, Flame, Hash, Search, SlidersHorizontal, Star, X } from "lucide-react";
+import { Hash, Search, SlidersHorizontal, X } from "lucide-react";
 import type { PromptCategory, PromptSortOption } from "@/types/api";
 import { cn } from "@/lib/utils";
-import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
   SelectItem,
-  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -27,13 +25,17 @@ export interface GalleryFilters {
   tags: string[];
 }
 
-const SORTS: { value: SortFilter; label: string; icon: React.ElementType }[] = [
-  { value: "latest", label: "最新", icon: Clock },
-  { value: "popular", label: "最多复制", icon: Flame },
-  { value: "featured", label: "精选", icon: Star },
+export const GALLERY_PAGE_SIZE_OPTIONS = [24, 48, 72, 96] as const;
+
+const VISIBILITY_CHIPS: Array<{ value: VisibilityFilter; label: string }> = [
+  { value: "ALL", label: "全部" },
+  { value: "PUBLIC", label: "公开" },
+  { value: "AUTH_ONLY", label: "登录" },
+  { value: "PRIVATE", label: "私有" },
+  { value: "MINE", label: "我的" },
 ];
 
-export const GALLERY_PAGE_SIZE_OPTIONS = [24, 48, 72, 96] as const;
+const CHIP_BG = ["bg-g2", "bg-g3", "bg-g4", "bg-g5", "bg-g5"] as const;
 
 export function FilterBar({
   filters,
@@ -45,6 +47,8 @@ export function FilterBar({
   onPageSizeChange,
   density,
   onDensityChange,
+  tagMatrixOpen,
+  onToggleTagMatrix,
 }: {
   filters: GalleryFilters;
   onChange: (patch: Partial<GalleryFilters>) => void;
@@ -55,6 +59,8 @@ export function FilterBar({
   onPageSizeChange: (size: number) => void;
   density: GalleryDensity;
   onDensityChange: (density: GalleryDensity) => void;
+  tagMatrixOpen?: boolean;
+  onToggleTagMatrix?: () => void;
 }) {
   const removeTag = (target: string) => {
     const lower = target.toLowerCase();
@@ -64,23 +70,23 @@ export function FilterBar({
   };
 
   return (
-    <div className="flex flex-col gap-2.5">
-      {/* Search + selectors */}
-      <div className="flex flex-col gap-2 xl:flex-row xl:items-center">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-subtle" />
-          <Input
+    <div className="flex flex-col">
+      {/* Main 48px Swiss filter bar */}
+      <div className="flex min-h-12 flex-wrap items-stretch border-b border-line bg-g1">
+        <div className="relative flex min-w-[200px] flex-1 items-center border-b border-line bg-g1 px-4 sm:border-b-0 sm:border-r sm:px-6">
+          <Search className="mr-3 size-4 shrink-0 text-subtle" />
+          <input
             value={searchInput}
             onChange={(e) => onSearchInput(e.target.value)}
-            placeholder="搜索标题、提示词、标签、模型…"
-            className="h-10 rounded-none pl-9 pr-9"
+            placeholder="搜索提示词 / 标签 / 模型 …"
             aria-label="搜索参考"
+            className="h-12 w-full bg-transparent font-mono text-xs text-fg placeholder:text-subtle outline-none"
           />
           {searchInput && (
             <button
               type="button"
               onClick={() => onSearchInput("")}
-              className="absolute top-1/2 right-2 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-none text-muted hover:bg-white/[0.06] hover:text-ivory"
+              className="ml-2 inline-flex size-6 shrink-0 items-center justify-center text-muted hover:bg-g2 hover:text-fg"
               aria-label="清除搜索"
             >
               <X className="size-3.5" />
@@ -88,56 +94,55 @@ export function FilterBar({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {loggedIn && (
-            <Select
-              value={filters.visibility}
-              onValueChange={(v) => onChange({ visibility: v as VisibilityFilter })}
-            >
-              <SelectTrigger className="h-10 w-[8.5rem] rounded-none" aria-label="可见性">
-                <SlidersHorizontal className="size-3.5 text-muted" />
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="rounded-none">
-                <SelectItem value="ALL">全部可见</SelectItem>
-                <SelectItem value="PUBLIC">公开</SelectItem>
-                <SelectItem value="AUTH_ONLY">仅登录</SelectItem>
-                <SelectItem value="PRIVATE">私有</SelectItem>
-                <SelectSeparator />
-                <SelectItem value="MINE">仅看我的</SelectItem>
-              </SelectContent>
-            </Select>
-          )}
-
-          <div className="inline-flex h-10 items-center gap-0.5 rounded-none border border-white/[0.08] bg-white/[0.02] p-1">
-            {SORTS.map((s) => {
-              const active = filters.sort === s.value;
+        <div className="flex flex-wrap items-stretch">
+          {loggedIn &&
+            VISIBILITY_CHIPS.map((chip, idx) => {
+              const active = filters.visibility === chip.value;
               return (
                 <button
-                  key={s.value}
+                  key={chip.value}
                   type="button"
-                  onClick={() => onChange({ sort: s.value })}
+                  onClick={() => onChange({ visibility: chip.value })}
                   className={cn(
-                    "inline-flex h-8 items-center gap-1.5 rounded-none px-2.5 text-[12.5px] transition-all duration-150 active:scale-[0.96]",
-                    active ? "bg-white/[0.09] text-ivory" : "text-muted hover:text-ivory"
+                    "flex h-12 items-center border-r border-line px-4 text-[13px] transition-colors",
+                    active
+                      ? "bg-accent font-semibold text-black"
+                      : cn(CHIP_BG[idx % CHIP_BG.length], "text-muted hover:text-fg")
                   )}
                 >
-                  <s.icon className={cn("size-3.5", active && s.value === "featured" && "text-amber")} />
-                  <span className="hidden sm:inline">{s.label}</span>
-                  <span className="sm:hidden">{s.label.slice(0, 2)}</span>
+                  {chip.label}
                 </button>
               );
             })}
-          </div>
+
+          {onToggleTagMatrix && (
+            <button
+              type="button"
+              onClick={onToggleTagMatrix}
+              className={cn(
+                "flex h-12 items-center gap-1.5 border-r border-line px-4 font-mono text-[11px] uppercase tracking-[0.08em] transition-colors",
+                tagMatrixOpen || filters.tags.length > 0
+                  ? "bg-accent font-semibold text-black"
+                  : "bg-g2 text-muted hover:bg-g3 hover:text-fg"
+              )}
+            >
+              <SlidersHorizontal className="size-3.5" />
+              标签矩阵
+              {filters.tags.length > 0 && <span>({filters.tags.length})</span>}
+            </button>
+          )}
 
           <Select
             value={String(pageSize)}
             onValueChange={(v) => onPageSizeChange(Number(v))}
           >
-            <SelectTrigger className="h-10 w-[6.5rem] rounded-none" aria-label="每页展示数量">
+            <SelectTrigger
+              className="h-12 w-[5.75rem] border-0 border-r border-line bg-g2 px-3 font-mono text-[11px]"
+              aria-label="每页展示数量"
+            >
               <SelectValue />
             </SelectTrigger>
-            <SelectContent className="rounded-none">
+            <SelectContent>
               {GALLERY_PAGE_SIZE_OPTIONS.map((n) => (
                 <SelectItem key={n} value={String(n)}>
                   {n} / 页
@@ -150,10 +155,13 @@ export function FilterBar({
             value={density}
             onValueChange={(v) => onDensityChange(v as GalleryDensity)}
           >
-            <SelectTrigger className="h-10 w-[5.5rem] rounded-none" aria-label="视图密度">
+            <SelectTrigger
+              className="h-12 w-[5rem] border-0 bg-g3 px-3 font-mono text-[11px]"
+              aria-label="视图密度"
+            >
               <SelectValue />
             </SelectTrigger>
-            <SelectContent className="rounded-none">
+            <SelectContent>
               {(Object.entries(GALLERY_DENSITIES) as Array<[GalleryDensity, string]>).map(
                 ([key, label]) => (
                   <SelectItem key={key} value={key}>
@@ -168,14 +176,15 @@ export function FilterBar({
 
       {/* Active selected secondary tags readout */}
       {filters.tags.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-line bg-g0 px-4 py-2.5 sm:px-6">
+          <span className="swiss-mono mr-1">Tags:</span>
           {filters.tags.map((tagName) => (
             <button
               key={tagName}
               type="button"
               onClick={() => removeTag(tagName)}
               title={`取消标签 ${tagName}`}
-              className="inline-flex h-7 items-center gap-1.5 rounded-none border border-[#38bdf8]/70 bg-[#38bdf8]/[0.14] px-2.5 font-mono text-xs text-[#38bdf8] transition-colors hover:border-[#fb7185] hover:bg-[#fb7185]/[0.14] hover:text-[#fb7185]"
+              className="inline-flex h-6 items-center gap-1.5 border border-accent bg-g1 px-2 font-mono text-[11px] text-accent transition-colors hover:border-danger hover:text-danger"
             >
               <span># {tagName}</span>
               <X className="size-3" />
@@ -205,17 +214,17 @@ export function TagChip({
       type="button"
       onClick={onClick}
       className={cn(
-        "inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs transition-all duration-150 hover:-translate-y-px active:scale-[0.96]",
+        "inline-flex h-7 shrink-0 items-center gap-1 border px-2.5 font-mono text-[11px] transition-colors",
         active
-          ? "border-amber/40 bg-amber/15 text-amber"
-          : "border-white/[0.07] bg-white/[0.02] text-ivory/70 hover:border-white/[0.15] hover:text-ivory",
+          ? "border-accent bg-accent font-semibold text-black"
+          : "border-line bg-g1 text-muted hover:border-subtle hover:text-fg",
         className
       )}
     >
       <Hash className="size-3 opacity-60" />
       {label}
       {typeof count === "number" && !active && (
-        <span className="text-[10.5px] tabular-nums text-subtle">{count}</span>
+        <span className="text-[10px] tabular-nums text-subtle">{count}</span>
       )}
       {active && <X className="size-3" />}
     </button>
