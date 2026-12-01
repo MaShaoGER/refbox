@@ -1,6 +1,9 @@
 import * as React from "react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
+import packageInfo from "../../package.json";
+
+const versionLabel = `v${packageInfo.version.replace(/\.0$/, "")}`;
 
 export function BrandMark({ className }: { className?: string }) {
   return (
@@ -21,7 +24,7 @@ export function Brand({ name, className }: { name: string; className?: string })
       <span className="max-w-[10rem] truncate text-[16px] font-bold tracking-[-0.01em] uppercase text-fg">
         {name}
       </span>
-      <span className="swiss-mono ml-0.5 text-muted">v0.1</span>
+      <span className="swiss-mono ml-0.5 text-muted">{versionLabel}</span>
     </Link>
   );
 }

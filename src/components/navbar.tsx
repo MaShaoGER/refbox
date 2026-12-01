@@ -77,7 +77,7 @@ export function Navbar() {
 
   if (pathname === "/setup") {
     return (
-      <header className="sticky top-0 z-40 h-14 border-b border-line bg-g0">
+      <header className="sticky top-0 z-40 h-14 border-b border-line bg-g0/82 backdrop-blur-md supports-[backdrop-filter]:bg-g0/80 motion-reduce:backdrop-blur-none motion-reduce:bg-g0">
         <div className="flex h-full items-center px-6">
           <Brand name={siteName} />
         </div>
@@ -128,7 +128,7 @@ export function Navbar() {
   ];
 
   return (
-    <header className="sticky top-0 z-40 h-14 border-b border-line bg-g0">
+    <header className="sticky top-0 z-40 h-14 border-b border-line bg-g0/82 backdrop-blur-md supports-[backdrop-filter]:bg-g0/80 motion-reduce:backdrop-blur-none motion-reduce:bg-g0">
       <div
         className="flex h-full items-center justify-between md:grid md:grid-cols-[var(--nav-brand-w,240px)_1fr_auto]"
         style={

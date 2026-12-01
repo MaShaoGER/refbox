@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Toaster } from "sonner";
 import { AuthProvider } from "@/components/auth-provider";
 import { CategoryCatalogProvider } from "@/components/category-catalog";
+import { MotionProvider } from "@/components/motion-provider";
 import { NsfwProvider } from "@/components/nsfw-provider";
 import { SectionThemeProvider } from "@/components/section-theme";
 import { Navbar } from "@/components/navbar";
@@ -25,17 +26,19 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="zh-CN" className="dark" suppressHydrationWarning>
       <body className="min-h-dvh bg-g0 text-fg antialiased">
-        <AuthProvider>
-          <CategoryCatalogProvider>
-            <NsfwProvider>
-              <SectionThemeProvider>
-                <Navbar />
-                <main className="flex flex-1 flex-col">{children}</main>
-              </SectionThemeProvider>
-              <GlobalReferenceEditor />
-            </NsfwProvider>
-          </CategoryCatalogProvider>
-        </AuthProvider>
+        <MotionProvider>
+          <AuthProvider>
+            <CategoryCatalogProvider>
+              <NsfwProvider>
+                <SectionThemeProvider>
+                  <Navbar />
+                  <main className="flex flex-1 flex-col">{children}</main>
+                </SectionThemeProvider>
+                <GlobalReferenceEditor />
+              </NsfwProvider>
+            </CategoryCatalogProvider>
+          </AuthProvider>
+        </MotionProvider>
         <Toaster
           theme="dark"
           position="bottom-center"

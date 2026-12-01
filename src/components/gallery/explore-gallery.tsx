@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronLeft, ChevronRight, Lock, Plus, RotateCcw, Sparkles } from "lucide-react";
+import { useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 import type {
   PromptItemDTO,
@@ -144,10 +145,84 @@ export function ExploreGallery() {
   const data = result?.data ?? null;
   const [tags, setTags] = React.useState<TagDTO[]>([]);
   const [loading, setLoading] = React.useState(true);
-  const [detailItem, setDetailItem] = React.useState<PromptItemDTO | null>(null);
+  const [detailState, setDetailState] = React.useState<{
+    item: PromptItemDTO;
+    sourceRect: DOMRect | null;
+  } | null>(null);
+  const [overlayActive, setOverlayActive] = React.useState(false);
+  const [hiddenCoverId, setHiddenCoverId] = React.useState<string | null>(null);
+  const [caughtId, setCaughtId] = React.useState<string | null>(null);
+  const galleryRef = React.useRef<HTMLDivElement>(null);
+  const cardElsRef = React.useRef<Map<string, HTMLElement>>(new Map());
+  const catchTimerRef = React.useRef<number | null>(null);
+  const prefersReduced = useReducedMotion();
   const [reloadKey, setReloadKey] = React.useState(0);
   const countScope = JSON.stringify([user?.id, showNsfw, filters.category, filters.q, filters.visibility, filters.tags, reloadKey]);
   const matchingTagCounts = result?.scope === countScope ? data?.tagCounts ?? null : null;
+
+  const registerCardRef = React.useCallback((id: string, el: HTMLElement | null) => {
+    if (el) cardElsRef.current.set(id, el);
+    else cardElsRef.current.delete(id);
+  }, []);
+
+  const getCardRect = React.useCallback((id: string, atRest = false): DOMRect | null => {
+    const rect = cardElsRef.current.get(id)?.getBoundingClientRect();
+    const gallery = galleryRef.current;
+    if (!rect || !atRest || !gallery) return rect ?? null;
+
+    // The gallery scales around its center while the detail is open.
+    const scale = Number.parseFloat(getComputedStyle(gallery).scale);
+    if (!scale || scale === 1) return rect;
+    const bounds = gallery.getBoundingClientRect();
+    const centerX = bounds.left + bounds.width / 2;
+    const centerY = bounds.top + bounds.height / 2;
+    return new DOMRect(
+      centerX + (rect.left - centerX) / scale,
+      centerY + (rect.top - centerY) / scale,
+      rect.width / scale,
+      rect.height / scale
+    );
+  }, []);
+
+  const handleOpenDetail = React.useCallback(
+    (item: PromptItemDTO) => {
+      const sourceRect = getCardRect(item.id);
+      setDetailState((current) => current ?? { item, sourceRect });
+    },
+    [getCardRect]
+  );
+
+  const handleSelectDetail = React.useCallback((item: PromptItemDTO) => {
+    setDetailState((current) => current && { ...current, item });
+  }, []);
+
+  const handleCloseDetail = React.useCallback((open: boolean) => {
+    if (!open) setDetailState(null);
+  }, []);
+
+  const restoreDetailFocus = React.useCallback((id: string) => {
+    const card = cardElsRef.current.get(id)?.closest<HTMLElement>("[data-card-id]");
+    (card ?? galleryRef.current)?.focus({ preventScroll: true });
+  }, []);
+
+  const handleCardLanded = React.useCallback((id: string) => {
+    if (catchTimerRef.current !== null) {
+      window.clearTimeout(catchTimerRef.current);
+    }
+    setCaughtId(id);
+    catchTimerRef.current = window.setTimeout(() => {
+      setCaughtId((cur) => (cur === id ? null : cur));
+      catchTimerRef.current = null;
+    }, 320);
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      if (catchTimerRef.current !== null) {
+        window.clearTimeout(catchTimerRef.current);
+      }
+    };
+  }, []);
 
   React.useEffect(() => {
     if (showNsfw) return;
@@ -190,7 +265,11 @@ export function ExploreGallery() {
     const onSaved = (e: Event) => {
       const detail = (e as CustomEvent<PromptSavedDetail>).detail;
       if (detail?.mode === "edit" && detail.item) {
-        setDetailItem((prev) => (prev?.id === detail.item.id ? detail.item : prev));
+        setDetailState((prev) =>
+          prev && prev.item.id === detail.item.id
+            ? { ...prev, item: detail.item }
+            : prev
+        );
       }
       setReloadKey((k) => k + 1);
     };
@@ -305,7 +384,11 @@ export function ExploreGallery() {
         ? { ...prev, data: { ...prev.data, items: prev.data.items.map((x) => (x.id === id ? { ...x, copyCount } : x)) } }
         : prev
     );
-    setDetailItem((cur) => (cur?.id === id ? { ...cur, copyCount } : cur));
+    setDetailState((cur) =>
+      cur && cur.item.id === id
+        ? { ...cur, item: { ...cur.item, copyCount } }
+        : cur
+    );
   });
 
   // Keep stale cards that miss the new selection out of view while the filtered request is pending.
@@ -466,8 +549,16 @@ export function ExploreGallery() {
     filters.tags.length > 0;
 
   return (
-    <div className="flex w-full flex-1 flex-col bg-g0">
-      <SectionHero
+    <>
+      <div
+        ref={galleryRef}
+        tabIndex={-1}
+        className={cn(
+          "flex w-full flex-1 flex-col origin-center bg-g0 outline-none transition-transform duration-[350ms] ease-[var(--ease-out-expo)]",
+          overlayActive && !prefersReduced && "scale-[0.98]"
+        )}
+      >
+        <SectionHero
         number="01"
         eyebrow="Reference Library / 参考库"
         title={
@@ -704,7 +795,10 @@ export function ExploreGallery() {
                 items={items}
                 density={density}
                 pageOffset={(page - 1) * pageSize}
-                onOpen={(item) => setDetailItem(item)}
+                registerCardRef={registerCardRef}
+                hiddenCoverId={hiddenCoverId}
+                caughtId={caughtId}
+                onOpen={handleOpenDetail}
                 onCopy={handleCopy}
               />
             </div>
@@ -746,12 +840,21 @@ export function ExploreGallery() {
           )}
         </div>
       </div>
+      </div>
 
       {/* Detail Modal */}
       <ReferenceDetailModal
-        item={detailItem}
-        open={Boolean(detailItem)}
-        onOpenChange={(o) => !o && setDetailItem(null)}
+        item={detailState?.item ?? null}
+        open={Boolean(detailState)}
+        items={items}
+        sourceRect={detailState?.sourceRect ?? null}
+        getCardRect={getCardRect}
+        onOpenChange={handleCloseDetail}
+        onSelectItem={handleSelectDetail}
+        onOverlayActiveChange={setOverlayActive}
+        onHiddenCoverChange={setHiddenCoverId}
+        onLanded={handleCardLanded}
+        onRestoreFocus={restoreDetailFocus}
         onCopy={handleCopy}
         onTagClick={(tag) => {
           setFilters((prev) => {
@@ -763,6 +866,6 @@ export function ExploreGallery() {
         onEdit={(item) => openCreateReference(item)}
         onDeleted={() => setReloadKey((k) => k + 1)}
       />
-    </div>
+    </>
   );
 }

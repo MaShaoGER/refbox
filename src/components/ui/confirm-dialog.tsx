@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 export function ConfirmDialog({
   open,
   onOpenChange,
+  onCloseAutoFocus,
   title,
   description,
   confirmLabel = "确认",
@@ -23,6 +24,7 @@ export function ConfirmDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus?: React.ComponentProps<typeof DialogContent>["onCloseAutoFocus"];
   title: React.ReactNode;
   description?: React.ReactNode;
   confirmLabel?: string;
@@ -46,7 +48,7 @@ export function ConfirmDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
-      <DialogContent size="sm" hideClose>
+      <DialogContent size="sm" hideClose onCloseAutoFocus={onCloseAutoFocus}>
         <div className="flex gap-4 px-6 pb-5 pt-6">
           <div
             className={

@@ -3,6 +3,7 @@
 import * as React from "react";
 import type { PromptItemDTO } from "@/types/api";
 import { cn } from "@/lib/utils";
+import { CARD_STAGGER_LIMIT } from "@/lib/motion";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ResizeHandle, usePersistedColumnWeights } from "@/components/ui/resizable-panel";
 import { ReferenceCard } from "./reference-card";
@@ -33,12 +34,18 @@ export function MasonryGrid({
   items,
   density,
   pageOffset = 0,
+  registerCardRef,
+  hiddenCoverId,
+  caughtId,
   onOpen,
   onCopy,
 }: {
   items: PromptItemDTO[];
   density: GalleryDensity;
   pageOffset?: number;
+  registerCardRef?: (id: string, el: HTMLElement | null) => void;
+  hiddenCoverId?: string | null;
+  caughtId?: string | null;
   onOpen: (item: PromptItemDTO) => void;
   onCopy: (item: PromptItemDTO, lang: CopyLang) => Promise<boolean>;
 }) {
@@ -81,11 +88,10 @@ export function MasonryGrid({
           index={index}
           displayNumber={pageOffset + index + 1}
           colIndex={index % colSpan}
-          staggerDelayMs={
-            pageOffset === 0 && index < 12
-              ? Math.min(index * 18, 180)
-              : undefined
-          }
+          shouldStagger={pageOffset === 0 && index < CARD_STAGGER_LIMIT}
+          registerCardRef={registerCardRef}
+          isCoverHidden={hiddenCoverId === item.id}
+          isCaught={caughtId === item.id}
           onOpen={onOpen}
           onCopy={onCopy}
         />

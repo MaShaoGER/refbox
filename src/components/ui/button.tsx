@@ -5,21 +5,21 @@ import { Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-none text-sm font-medium transition-[color,background-color,border-color,opacity,transform] duration-150 ease-[var(--ease-press)] outline-none focus-visible:outline-1 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-40 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+  "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-none text-sm font-medium transition-[color,background-color,border-color,opacity,transform,box-shadow,filter] duration-150 ease-[var(--ease-press)] outline-none focus-visible:outline-1 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-40 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
         primary:
-          "bg-accent text-black font-bold tracking-[0.02em] hover:opacity-90 active:scale-[0.98]",
+          "swiss-glow-accent bg-accent text-black font-bold tracking-[0.02em] hover:opacity-95 [@media(hover:hover)]:hover:-translate-y-[1px] active:scale-[0.97] active:brightness-95",
         accent:
-          "bg-accent text-black font-bold tracking-[0.02em] hover:opacity-90 active:scale-[0.98]",
+          "swiss-glow-accent bg-accent text-black font-bold tracking-[0.02em] hover:opacity-95 [@media(hover:hover)]:hover:-translate-y-[1px] active:scale-[0.97] active:brightness-95",
         secondary:
-          "border border-line bg-transparent text-fg hover:bg-g2 active:scale-[0.98]",
+          "swiss-bevel border border-line bg-transparent text-fg hover:bg-g2 active:scale-[0.97] active:brightness-95",
         outline:
-          "border border-line bg-transparent text-fg hover:bg-g2 active:scale-[0.98]",
-        ghost: "text-muted hover:bg-g2 hover:text-fg active:scale-[0.98]",
+          "swiss-bevel border border-line bg-transparent text-fg hover:bg-g2 active:scale-[0.97] active:brightness-95",
+        ghost: "text-muted hover:bg-g2 hover:text-fg active:scale-[0.97] active:brightness-95",
         danger:
-          "border border-danger/70 bg-transparent text-danger hover:bg-danger hover:text-black active:scale-[0.98]",
+          "border border-danger/70 bg-transparent text-danger hover:bg-danger hover:text-black active:scale-[0.97] active:brightness-95",
         link: "text-accent underline-offset-4 hover:underline px-0 h-auto",
       },
       size: {

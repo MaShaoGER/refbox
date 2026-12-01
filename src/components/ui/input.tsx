@@ -3,19 +3,31 @@ import * as LabelPrimitive from "@radix-ui/react-label";
 import { cn } from "@/lib/utils";
 
 export const fieldBase =
-  "w-full rounded-none border border-line bg-g1 text-sm text-fg placeholder:text-subtle transition-colors duration-150 outline-none hover:border-subtle focus:border-accent disabled:cursor-not-allowed disabled:opacity-45";
+  "w-full rounded-none border border-line bg-g1 text-sm text-fg placeholder:text-subtle transition-[border-color,box-shadow,background-color] duration-150 outline-none hover:border-subtle focus:border-accent focus:shadow-[inset_0_0_0_1px_var(--accent)] disabled:cursor-not-allowed disabled:opacity-45";
 
-export const Input = React.forwardRef<
-  HTMLInputElement,
-  React.InputHTMLAttributes<HTMLInputElement>
->(({ className, type = "text", ...props }, ref) => (
-  <input
-    ref={ref}
-    type={type}
-    className={cn(fieldBase, "h-10 px-3", className)}
-    {...props}
-  />
-));
+export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
+  error?: boolean;
+}
+
+export const Input = React.forwardRef<HTMLInputElement, InputProps>(
+  ({ className, type = "text", error, ...props }, ref) => {
+    const isError = error || props["aria-invalid"] === true || props["aria-invalid"] === "true";
+    return (
+      <input
+        ref={ref}
+        type={type}
+        aria-invalid={error ? true : props["aria-invalid"]}
+        className={cn(
+          fieldBase,
+          "h-10 px-3",
+          isError && "border-danger animate-input-shake focus:border-danger focus:shadow-[inset_0_0_0_1px_var(--color-danger)]",
+          className
+        )}
+        {...props}
+      />
+    );
+  }
+);
 Input.displayName = "Input";
 
 export const Label = React.forwardRef<
