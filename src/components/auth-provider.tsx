@@ -2,7 +2,14 @@
 
 import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
-import type { AuthMeResponse, PublicSiteSettings, SafeUser } from "@/types/api";
+import { AnimatePresence, motion } from "motion/react";
+import { FullScreenLoader } from "@/components/full-screen-loader";
+import {
+  DEFAULT_DAILY_AI_QUOTA,
+  type AuthMeResponse,
+  type PublicSiteSettings,
+  type SafeUser,
+} from "@/types/api";
 import { api } from "@/hooks/api";
 
 export const DEFAULT_SITE: PublicSiteSettings = {
@@ -11,6 +18,12 @@ export const DEFAULT_SITE: PublicSiteSettings = {
   registrationMode: "ADMIN_ONLY",
   allowGuestBrowse: true,
   defaultVisibility: "PUBLIC",
+  guestPermissions: {
+    browsePublic: true,
+    viewNsfw: false,
+  },
+  defaultUserDailyAiQuota: DEFAULT_DAILY_AI_QUOTA,
+  siteDailyAiQuota: 100,
 };
 
 export interface AuthContextValue {
@@ -104,7 +117,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthContext.Provider value={value}>
-      {redirecting ? <FullScreenLoader label="正在跳转…" /> : children}
+      <AnimatePresence mode="wait">
+        {redirecting ? (
+          <FullScreenLoader key="loader" label="正在跳转…" />
+        ) : (
+          <motion.div
+            key="content"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.14 }}
+            className="flex flex-1 flex-col"
+          >
+            {children}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </AuthContext.Provider>
   );
 }
@@ -115,13 +142,4 @@ export function useAuth() {
   return ctx;
 }
 
-export function FullScreenLoader({ label = "加载中…" }: { label?: string }) {
-  return (
-    <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 text-muted">
-      <div className="relative size-10 border border-line bg-g1">
-        <div className="absolute inset-0 animate-spin border-2 border-transparent border-t-accent" />
-      </div>
-      <span className="swiss-mono">{label}</span>
-    </div>
-  );
-}
+export { FullScreenLoader };

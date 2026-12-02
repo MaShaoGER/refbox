@@ -1,6 +1,6 @@
 import { eq, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db";
-import { prompts, promptTags, tags } from "@/db/schema";
+import { prompts, promptTags, tagAliases, tags } from "@/db/schema";
 
 export function buildPromptTagFilter(params: URLSearchParams): SQL | undefined {
   const legacyTag = params.get("tag")?.trim() ?? "";
@@ -29,6 +29,11 @@ export function buildPromptTagFilter(params: URLSearchParams): SQL | undefined {
       WHERE ${promptTags.promptId} = ${prompts.id}
         AND (${tags.name} = required_tag.value
           OR lower(${tags.name}) = required_tag.key
+          OR EXISTS (
+            SELECT 1 FROM ${tagAliases}
+            WHERE ${tagAliases.tagId} = ${tags.id}
+              AND ${tagAliases.aliasKey} = required_tag.key
+          )
           ${slugMatch})
     )
   )`;

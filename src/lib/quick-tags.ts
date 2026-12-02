@@ -5,6 +5,7 @@ import { getDb, getSqlite } from "@/db";
 import { prompts, promptTags, siteSettings, tags } from "@/db/schema";
 import { listCategories } from "@/lib/categories";
 import { buildPromptVisibilityWhere } from "@/lib/permissions";
+import { resolveCanonicalTagRow } from "@/lib/tags-service";
 import type { QuickTagConfigMap, QuickTagsConfigResponse, SafeUser } from "@/types/api";
 
 const SETTINGS_KEY = "quick_tags_config";
@@ -78,14 +79,16 @@ export function saveQuickTagsConfig(scopes: QuickTagConfigMap): QuickTagsConfigR
         ...(previous[key] ?? []),
       ].map((name) => name.toLowerCase()));
       const seen = new Set<string>();
-      const ordered = names.filter((name) => {
-        const normalized = name.toLowerCase();
+      const ordered = names.flatMap((name) => {
+        const canonical = resolveCanonicalTagRow(name);
+        const resolvedName = canonical ? canonical.name : name;
+        const normalized = resolvedName.toLowerCase();
         if (!tagNames.has(normalized) && !retainedNames.has(normalized)) {
           throw new QuickTagsConfigError(`标签不存在：${name}`);
         }
-        if (seen.has(normalized)) return false;
+        if (seen.has(normalized)) return [];
         seen.add(normalized);
-        return true;
+        return [resolvedName];
       });
       return [key, ordered];
     }));

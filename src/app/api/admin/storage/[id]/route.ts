@@ -13,11 +13,20 @@ import type {
 
 export const dynamic = "force-dynamic";
 
+const syncConfigSchema = z.object({
+  onlyTaggedSidecars: z.boolean().optional(),
+  autoSyncEnabled: z.boolean().optional(),
+  syncPaths: z.array(z.string().trim().min(1)).max(20).optional(),
+  recursive: z.boolean().optional(),
+  intervalMinutes: z.number().int().min(5).max(10080).optional(),
+});
+
 const updateStorageSchema = z.object({
   name: z.string().trim().min(1, "存储源名称不能为空").max(80).optional(),
   config: z.record(z.string(), z.unknown()).optional(),
   isDefault: z.boolean().optional(),
   isEnabled: z.boolean().optional(),
+  syncConfig: syncConfigSchema.optional(),
 });
 
 export async function PATCH(
@@ -42,6 +51,7 @@ export async function PATCH(
           | undefined,
         isDefault: parsed.isDefault,
         isEnabled: parsed.isEnabled,
+        syncConfig: parsed.syncConfig,
       });
     } catch (err) {
       if (err instanceof Error && err.message === "NOT_FOUND") {

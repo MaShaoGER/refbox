@@ -22,6 +22,8 @@ const v1ImportSchema = z.object({
   generateThumbs: z.boolean().optional().default(true),
   autoCaption: z.boolean().optional(),
   autoTagWithAi: z.boolean().optional(),
+  restoreSidecar: z.boolean().optional().default(true),
+  onlyWithSidecar: z.boolean().optional().default(false),
   maxFiles: z.number().int().min(1).max(200).optional(),
 });
 
@@ -57,6 +59,8 @@ export async function POST(request: Request) {
           skipExisting: parsed.skipExisting,
           generateThumbs: parsed.generateThumbs,
           autoTagWithAi,
+          restoreSidecar: parsed.restoreSidecar,
+          onlyWithSidecar: parsed.onlyWithSidecar,
           maxFiles: parsed.maxFiles,
           actorUserId: user.id,
         });

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { AiProviderTask } from "@/types/api";
 import { getClientIp, logAudit, requireUser } from "@/lib/auth";
+import { jsonError } from "@/lib/http";
 import {
   createAiProviderSchema,
   handleAiRouteError,
@@ -9,6 +10,7 @@ import {
   createAiProvider,
   getUserProvidersPayload,
 } from "@/lib/ai/service";
+import { hasPermission } from "@/lib/permissions";
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +36,9 @@ export async function POST(request: Request) {
   try {
     const auth = await requireUser();
     if (auth.error) return auth.error;
+    if (!hasPermission(auth.user, "aiPersonalProvider")) {
+      return jsonError("当前账号无权配置个人 AI 渠道", 403, "PERMISSION_DENIED");
+    }
 
     const body = await request.json();
     const parsed = createAiProviderSchema.parse(body);

@@ -108,9 +108,6 @@ function CreateInviteDialog({
  <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
           <DialogHeader>
             <DialogTitle>生成邀请码</DialogTitle>
-            <DialogDescription>
-              可用于「邀请码注册」模式；邀请链接会自动预填邀请码。
-            </DialogDescription>
           </DialogHeader>
  <DialogBody className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field

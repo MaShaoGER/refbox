@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, eq, or, inArray, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db";
 import { prompts, promptTags, tags } from "@/db/schema";
 import { NSFW_TAG_KEYWORDS } from "./nsfw";
@@ -15,7 +15,10 @@ export function buildNsfwExcludeWhere(): SQL {
       SELECT 1 FROM prompt_tags pt
       INNER JOIN tags t ON t.id = pt.tag_id
       WHERE pt.prompt_id = ${prompts.id}
-        AND lower(trim(t.name)) IN (${NSFW_TAG_SQL_LIST})
+        AND (
+          lower(trim(t.name)) IN (${NSFW_TAG_SQL_LIST})
+          OR (json_valid(t.meta_json) AND json_extract(t.meta_json, '$.isNsfw') = 1)
+        )
     )`
   )!;
 }
@@ -30,7 +33,10 @@ export function isPromptRowNsfw(promptId: string, isNsfwFlag: boolean): boolean 
     .where(
       and(
         eq(promptTags.promptId, promptId),
-        inArray(sql`lower(trim(${tags.name}))`, [...NSFW_TAG_KEYWORDS])
+        or(
+          inArray(sql`lower(trim(${tags.name}))`, [...NSFW_TAG_KEYWORDS]),
+          sql`(json_valid(${tags.metaJson}) AND json_extract(${tags.metaJson}, '$.isNsfw') = 1)`
+        )
       )
     )
     .get();

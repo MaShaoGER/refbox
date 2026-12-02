@@ -144,7 +144,7 @@ export function AiProvidersPanel() {
     <div>
       <PanelHeader
  title="AI 渠道管理"
- description="分别配置站点全局生图 API（工作台生成与改图）与对话/润色 API（AI 润色、互译与反推），也支持单个渠道兼用。"
+ description="配置全局生图与对话/润色 API 渠道。"
         actions={
           <>
  <Button variant="ghost" size="sm" onClick={() => void load()}>

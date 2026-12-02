@@ -11,6 +11,12 @@ import { generateId } from "@/lib/crypto";
 import { clevelandCreditSchema } from "@/lib/external-artworks/cleveland";
 import { canEditPrompt, canViewMedia, VISIBILITY_RANK } from "@/lib/permissions";
 import { getPublicSiteSettings } from "@/lib/settings";
+import {
+  parseTagMeta,
+  pickTagColor,
+  resolveCanonicalTagRow,
+  slugifyTag,
+} from "@/lib/tags-service";
 import type {
   MediaAssetDTO,
   PromptItemDTO,
@@ -36,41 +42,14 @@ export function toMediaAssetDTO(
   };
 }
 
-export function slugifyTag(name: string): string {
-  const trimmed = name.trim().toLowerCase();
-  const slug = trimmed
-    .replace(/[\s_]+/g, "-")
-    .replace(/[^\p{L}\p{N}-]+/gu, "")
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "");
-  return slug || `tag-${Date.now().toString(36)}`;
-}
-
-const TAG_PALETTE = [
-  "#8b5cf6",
-  "#ec4899",
-  "#06b6d4",
-  "#f59e0b",
-  "#10b981",
-  "#6366f1",
-  "#f43f5e",
-  "#14b8a6",
-];
-
-function pickTagColor(name: string): string {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = (hash * 31 + name.charCodeAt(i)) | 0;
-  }
-  return TAG_PALETTE[Math.abs(hash) % TAG_PALETTE.length];
-}
+export { slugifyTag };
 
 export function setPromptTags(promptId: string, rawTagNames: string[]): void {
   const db = getDb();
   const normalizedNames = Array.from(
     new Set(
       rawTagNames
-        .map((t) => t.trim())
+        .map((t) => t.trim().replace(/^#+/, ""))
         .filter((t) => t.length > 0 && t.length <= 40)
     )
   ).slice(0, 20);
@@ -80,18 +59,10 @@ export function setPromptTags(promptId: string, rawTagNames: string[]): void {
 
   const now = Date.now();
   for (const name of normalizedNames) {
-    const slug = slugifyTag(name);
-    let tagRow = db
-      .select()
-      .from(tags)
-      .where(eq(tags.name, name))
-      .get();
+    let tagRow = resolveCanonicalTagRow(name);
 
     if (!tagRow) {
-      tagRow = db.select().from(tags).where(eq(tags.slug, slug)).get();
-    }
-
-    if (!tagRow) {
+      const slug = slugifyTag(name);
       const id = generateId();
       try {
         db.insert(tags)
@@ -100,14 +71,14 @@ export function setPromptTags(promptId: string, rawTagNames: string[]): void {
             name,
             slug,
             color: pickTagColor(name),
+            metaJson: "{}",
             createdAt: now,
+            updatedAt: now,
           })
           .run();
-        tagRow = db.select().from(tags).where(eq(tags.id, id)).get();
+        tagRow = db.select().from(tags).where(eq(tags.id, id)).get() ?? null;
       } catch {
-        tagRow =
-          db.select().from(tags).where(eq(tags.name, name)).get() ??
-          db.select().from(tags).where(eq(tags.slug, slug)).get();
+        tagRow = resolveCanonicalTagRow(name);
       }
     }
 
@@ -187,6 +158,9 @@ export function hydratePrompts(
       name: tags.name,
       slug: tags.slug,
       color: tags.color,
+      namespace: tags.namespace,
+      parentId: tags.parentId,
+      metaJson: tags.metaJson,
     })
     .from(promptTags)
     .innerJoin(tags, eq(promptTags.tagId, tags.id))
@@ -201,6 +175,9 @@ export function hydratePrompts(
       name: tj.name,
       slug: tj.slug,
       color: tj.color ?? null,
+      namespace: tj.namespace ?? null,
+      parentId: tj.parentId ?? null,
+      meta: parseTagMeta(tj.metaJson),
     });
     tagsByPrompt.set(tj.promptId, list);
   }

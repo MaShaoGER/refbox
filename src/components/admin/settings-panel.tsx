@@ -16,6 +16,7 @@ import { REGISTRATION_META, VISIBILITY_META } from "@/components/labels";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -58,15 +59,20 @@ export function SettingsPanel() {
   const { refresh } = useAuth();
   const [initial, setInitial] = React.useState<PublicSiteSettings | null>(null);
   const [form, setForm] = React.useState<PublicSiteSettings | null>(null);
+  const [initialOriginsRaw, setInitialOriginsRaw] = React.useState("");
+  const [originsRaw, setOriginsRaw] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
 
   const load = React.useCallback(async () => {
     setError(null);
     try {
- const res = await api<{ site: PublicSiteSettings }>("/api/admin/settings");
+ const res = await api<{ site: PublicSiteSettings; aiAllowedOrigins?: string[] }>("/api/admin/settings");
       setInitial(res.site);
       setForm(res.site);
+      const joined = (res.aiAllowedOrigins ?? []).join("\n");
+      setInitialOriginsRaw(joined);
+      setOriginsRaw(joined);
     } catch (err) {
  setError(errorMessage(err, "加载站点设置失败"));
     }
@@ -77,7 +83,10 @@ export function SettingsPanel() {
   }, [load]);
 
   const dirty =
-    !!form && !!initial && JSON.stringify(form) !== JSON.stringify(initial);
+    !!form &&
+    !!initial &&
+    (JSON.stringify(form) !== JSON.stringify(initial) ||
+      originsRaw.trim() !== initialOriginsRaw.trim());
 
   const update = <K extends keyof PublicSiteSettings>(key: K, value: PublicSiteSettings[K]) =>
     setForm((f) => (f ? { ...f, [key]: value } : f));
@@ -91,19 +100,29 @@ export function SettingsPanel() {
     }
     setSaving(true);
     try {
+      const parsedOrigins = originsRaw
+        .split(/[\n,，]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
       const body: AdminUpdateSettingsRequest = {
         siteName: form.siteName.trim(),
         siteSubtitle: form.siteSubtitle.trim(),
         registrationMode: form.registrationMode,
         allowGuestBrowse: form.allowGuestBrowse,
         defaultVisibility: form.defaultVisibility,
+        defaultUserDailyAiQuota: form.defaultUserDailyAiQuota,
+        siteDailyAiQuota: form.siteDailyAiQuota,
+        aiAllowedOrigins: parsedOrigins,
       };
- const res = await api<{ site: PublicSiteSettings }>("/api/admin/settings", {
+ const res = await api<{ site: PublicSiteSettings; aiAllowedOrigins?: string[] }>("/api/admin/settings", {
  method: "PATCH",
         json: body,
       });
       setInitial(res.site);
       setForm(res.site);
+      const joined = (res.aiAllowedOrigins ?? []).join("\n");
+      setInitialOriginsRaw(joined);
+      setOriginsRaw(joined);
       await refresh();
  toast.success("站点设置已保存");
     } catch (err) {
@@ -145,7 +164,7 @@ export function SettingsPanel() {
         </div>
       ) : (
  <form onSubmit={save} className="flex flex-col gap-5">
- <Section title="品牌信息" description="显示在顶部导航、浏览器标题与登录页。">
+ <Section title="品牌信息">
  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
  <Field label="站点名称" htmlFor="siteName" required>
                 <Input
@@ -168,7 +187,7 @@ export function SettingsPanel() {
             </div>
           </Section>
 
- <Section title="注册策略" description="随时切换，立即对注册页生效。">
+ <Section title="注册策略">
  <div role="radiogroup" className="grid grid-cols-1 gap-3 md:grid-cols-3">
               {REGISTRATION_MODES.map((mode) => {
                 const active = form.registrationMode === mode;
@@ -218,7 +237,7 @@ export function SettingsPanel() {
             </div>
           </Section>
 
- <Section title="访问与可见性" description="控制访客边界与新建参考的默认可见范围。">
+ <Section title="访问与可见性">
  <div className="flex flex-col divide-y divide-white/[0.06]">
  <div className="flex items-start justify-between gap-6 pb-5">
  <div className="flex gap-3">
@@ -228,7 +247,7 @@ export function SettingsPanel() {
                       允许访客浏览公开参考
                     </label>
  <p className="mt-1 text-xs leading-relaxed text-muted">
-                      开启后，未登录访客可浏览、检索并复制「公开」参考；关闭后画廊需登录访问。
+                      关闭后画廊需登录访问。
                     </p>
                   </div>
                 </div>
@@ -244,7 +263,7 @@ export function SettingsPanel() {
                   <div>
  <div className="text-sm font-medium text-fg">默认可见性</div>
  <p className="mt-1 text-xs leading-relaxed text-muted">
-                      新建参考时预选的可见范围，作者仍可逐条修改。
+                      新建参考预选范围，作者可单独修改。
                     </p>
                   </div>
                 </div>
@@ -267,6 +286,72 @@ export function SettingsPanel() {
                 </div>
               </div>
             </div>
+          </Section>
+
+          <Section
+            title="AI 共享配额"
+            description="限制共享渠道每日调用次数，个人渠道不受限。"
+          >
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <Field
+                label="站点共享每日总配额"
+                htmlFor="siteDailyAiQuota"
+                hint="-1 为不限"
+              >
+                <Input
+                  id="siteDailyAiQuota"
+                  type="number"
+                  min={-1}
+                  max={1000000}
+                  value={form.siteDailyAiQuota}
+                  onChange={(e) => {
+                    const n = parseInt(e.target.value, 10);
+                    if (!Number.isNaN(n)) {
+                      update("siteDailyAiQuota", n === 0 ? -1 : n);
+                    }
+                  }}
+                />
+              </Field>
+              <Field
+                label="用户默认每日配额"
+                htmlFor="defaultUserDailyAiQuota"
+                hint="用户配额设为 0 时跟随此值；设为 -1 表示不限"
+              >
+                <Input
+                  id="defaultUserDailyAiQuota"
+                  type="number"
+                  min={-1}
+                  max={100000}
+                  value={form.defaultUserDailyAiQuota}
+                  onChange={(e) => {
+                    const n = parseInt(e.target.value, 10);
+                    if (!Number.isNaN(n)) {
+                      update("defaultUserDailyAiQuota", n === 0 ? -1 : n);
+                    }
+                  }}
+                />
+              </Field>
+            </div>
+          </Section>
+
+          <Section
+            title="AI 出站域名白名单（可选严格模式）"
+            description="默认放行所有公网 HTTPS 域名（自动拦截内网 IP 防 SSRF）；仅当下方填写了域名时，才限制为仅放行列表内域名。"
+          >
+            <Field
+              label="允许的 AI 渠道 Origin（每行或逗号分隔，留空不限制）"
+              htmlFor="aiAllowedOrigins"
+              hint="例如：https://api.openai.com"
+            >
+              <Textarea
+                id="aiAllowedOrigins"
+                rows={3}
+                value={originsRaw}
+                onChange={(e) => setOriginsRaw(e.target.value)}
+                placeholder="留空则允许任意公网 HTTPS 中转站（NewAPI / OneAPI 等）"
+                className="font-mono text-xs"
+              />
+            </Field>
           </Section>
         </form>
       )}

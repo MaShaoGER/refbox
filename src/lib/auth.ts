@@ -4,6 +4,7 @@ import { and, eq, gt } from "drizzle-orm";
 import { getDb } from "@/db";
 import { auditLogs, sessions, users } from "@/db/schema";
 import { generateId, generateToken, sha256Hex } from "@/lib/crypto";
+import { resolveUserPermissions } from "@/lib/permissions";
 import type { SafeUser } from "@/types/api";
 
 export const SESSION_COOKIE_NAME = "refbox_session";
@@ -18,6 +19,7 @@ export function toSafeUser(row: typeof users.$inferSelect): SafeUser {
     role: row.role,
     status: row.status,
     dailyQuota: row.dailyQuota,
+    permissions: resolveUserPermissions(row.role, row.permissionsJson),
     avatarUrl: row.avatarUrl ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

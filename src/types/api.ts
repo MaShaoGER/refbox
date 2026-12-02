@@ -40,6 +40,29 @@ export const REGISTRATION_MODES: readonly RegistrationMode[] = [
   "ADMIN_ONLY",
 ] as const;
 
+export interface UserPermissions {
+  browsePublic: boolean;
+  browseAuthOnly: boolean;
+  viewNsfw: boolean;
+  createPrivate: boolean;
+  publishAuthOnly: boolean;
+  publishPublic: boolean;
+  batchImport: boolean;
+  aiSharedProvider: boolean;
+  aiPersonalProvider: boolean;
+  aiGenerate: boolean;
+  aiAssist: boolean;
+  patManage: boolean;
+}
+
+export type PermissionKey = keyof UserPermissions;
+export type PermissionPresetId = "readonly" | "creator" | "contributor";
+
+export interface GuestPermissions {
+  browsePublic: boolean;
+  viewNsfw: boolean;
+}
+
 export interface SafeUser {
   id: string;
   username: string;
@@ -48,6 +71,7 @@ export interface SafeUser {
   role: UserRole;
   status: UserStatus;
   dailyQuota: number;
+  permissions: UserPermissions;
   avatarUrl: string | null;
   createdAt: number;
   updatedAt: number;
@@ -60,6 +84,9 @@ export interface PublicSiteSettings {
   registrationMode: RegistrationMode;
   allowGuestBrowse: boolean;
   defaultVisibility: Visibility;
+  guestPermissions: GuestPermissions;
+  defaultUserDailyAiQuota: number;
+  siteDailyAiQuota: number;
 }
 
 export interface MediaAssetDTO {
@@ -75,12 +102,74 @@ export interface MediaAssetDTO {
   createdAt: number;
 }
 
+export interface TagMeta {
+  description?: string;
+  weight?: number;
+  controlled?: boolean;
+  isNsfw?: boolean;
+  [key: string]: unknown;
+}
+
+export interface TagNamespacePreset {
+  key: string;
+  label: string;
+  color: string;
+}
+
+export const TAG_NAMESPACE_PRESETS: readonly TagNamespacePreset[] = [
+  { key: "composition", label: "构图", color: "#38bdf8" },
+  { key: "lighting", label: "光线", color: "#f59e0b" },
+  { key: "outfit", label: "服装", color: "#ec4899" },
+  { key: "pose", label: "姿势", color: "#8b5cf6" },
+  { key: "style", label: "风格", color: "#10b981" },
+  { key: "quality", label: "画质", color: "#6366f1" },
+  { key: "subject", label: "人物", color: "#f43f5e" },
+  { key: "scene", label: "场景", color: "#14b8a6" },
+  { key: "general", label: "通用", color: "#94a3b8" },
+] as const;
+
 export interface TagDTO {
   id: string;
   name: string;
   slug: string;
   color: string | null;
+  namespace?: string | null;
+  parentId?: string | null;
+  parentName?: string | null;
+  aliases?: string[];
+  meta?: TagMeta;
   promptCount?: number;
+  createdAt?: number;
+  updatedAt?: number | null;
+}
+
+export interface AdminTagsListResponse {
+  items: TagDTO[];
+  namespaces: TagNamespacePreset[];
+}
+
+export interface CreateTagRequest {
+  name: string;
+  color?: string | null;
+  namespace?: string | null;
+  parentId?: string | null;
+  aliases?: string[];
+  meta?: TagMeta;
+}
+
+export interface UpdateTagRequest {
+  name?: string;
+  color?: string | null;
+  namespace?: string | null;
+  parentId?: string | null;
+  aliases?: string[];
+  meta?: TagMeta;
+}
+
+export interface MergeTagsRequest {
+  sourceTagId: string;
+  targetTagId: string;
+  keepAsAlias?: boolean;
 }
 
 export interface PromptAuthorDTO {
@@ -314,6 +403,7 @@ export interface AdminCreateUserRequest {
   email?: string;
   role?: UserRole;
   dailyQuota?: number;
+  permissions?: Partial<UserPermissions>;
 }
 
 export interface AdminUpdateUserRequest {
@@ -323,6 +413,7 @@ export interface AdminUpdateUserRequest {
   status?: UserStatus;
   dailyQuota?: number;
   newPassword?: string;
+  permissions?: Partial<UserPermissions>;
 }
 
 export interface AdminInvitesListResponse {
@@ -348,6 +439,9 @@ export interface AdminUpdateSettingsRequest {
   registrationMode?: RegistrationMode;
   allowGuestBrowse?: boolean;
   defaultVisibility?: Visibility;
+  defaultUserDailyAiQuota?: number;
+  siteDailyAiQuota?: number;
+  aiAllowedOrigins?: string[];
 }
 
 // --- Phase 2: Multi-Storage Sources & WebDAV Import ---
@@ -383,6 +477,14 @@ export type StorageSourceConfigMasked =
   | S3StorageConfigMasked
   | WebDavStorageConfigMasked;
 
+export interface StorageSyncConfig {
+  onlyTaggedSidecars: boolean;
+  autoSyncEnabled: boolean;
+  syncPaths: string[];
+  recursive: boolean;
+  intervalMinutes: number;
+}
+
 export interface StorageSourceDTO {
   id: string;
   name: string;
@@ -390,6 +492,10 @@ export interface StorageSourceDTO {
   config: StorageSourceConfigMasked;
   isDefault: boolean;
   isEnabled: boolean;
+  syncConfig: StorageSyncConfig;
+  lastSyncedAt: number | null;
+  lastSyncStatus: "OK" | "ERROR" | null;
+  lastSyncSummary: string | null;
   lastTestedAt: number | null;
   lastTestStatus: "OK" | "ERROR" | null;
   lastTestMessage: string | null;
@@ -428,6 +534,7 @@ export interface AdminCreateStorageRequest {
   config: S3StorageConfigInput | WebDavStorageConfigInput;
   isDefault?: boolean;
   isEnabled?: boolean;
+  syncConfig?: Partial<StorageSyncConfig>;
 }
 
 export interface AdminUpdateStorageRequest {
@@ -435,6 +542,7 @@ export interface AdminUpdateStorageRequest {
   config?: S3StorageConfigInput | WebDavStorageConfigInput;
   isDefault?: boolean;
   isEnabled?: boolean;
+  syncConfig?: Partial<StorageSyncConfig>;
 }
 
 export interface AdminTestStorageConfigRequest {
@@ -478,6 +586,8 @@ export interface WebDavImportRequest {
   skipExisting?: boolean;
   generateThumbs?: boolean;
   autoTagWithAi?: boolean;
+  restoreSidecar?: boolean;
+  onlyWithSidecar?: boolean;
   maxFiles?: number;
 }
 
@@ -494,10 +604,13 @@ export interface WebDavImportResponse {
   sourceId: string;
   scannedCount: number;
   importedCount: number;
+  updatedCount?: number;
+  restoredCount?: number;
   skippedCount: number;
   failedCount: number;
   aiTagDeferred: boolean;
   imported: WebDavImportItemResult[];
+  updated?: WebDavImportItemResult[];
   skipped: WebDavImportItemResult[];
   failed: WebDavImportItemResult[];
 }
@@ -551,6 +664,7 @@ export interface UserQuotaSummary {
   dailyQuota: number;
   usedToday: number;
   remainingToday: number;
+  unlimited?: boolean;
 }
 
 export interface CreateAiProviderRequest {
@@ -805,7 +919,11 @@ export interface GenerationParamsFillResponse {
 export type PatScope =
   | "prompts:read"
   | "prompts:write"
+  | "media:read"
+  | "media:write"
   | "ai:generate"
+  | "ai:assist"
+  | "batch:write"
   | "storage:import";
 
 export interface PersonalAccessTokenDTO {
@@ -845,4 +963,138 @@ export interface QuickTagsConfigResponse {
 
 export interface UpdateQuickTagsConfigRequest {
   scopes: QuickTagConfigMap;
+}
+
+// --- Phase 6: Fine-grained RBAC & Session Governance ---
+
+export interface AdminPermissionUserDTO {
+  id: string;
+  username: string;
+  displayName: string;
+  email: string | null;
+  role: UserRole;
+  status: UserStatus;
+  dailyQuota: number;
+  permissions: UserPermissions;
+  activeSessionCount: number;
+  activePatCount: number;
+  lastLoginAt: number | null;
+}
+
+export interface AdminPermissionsResponse {
+  guestPermissions: GuestPermissions;
+  defaultUserPermissions: UserPermissions;
+  users: AdminPermissionUserDTO[];
+}
+
+export interface AdminUserSessionDTO {
+  id: string;
+  userAgent: string | null;
+  ipAddress: string | null;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface AdminUserAccessResponse {
+  userId: string;
+  sessions: AdminUserSessionDTO[];
+  tokens: PersonalAccessTokenDTO[];
+}
+
+// --- Phase 6 Stage 2 & 3: Batch Import Staging Queue & Sidecar ---
+
+export type BatchImportStatus =
+  | "PENDING"
+  | "GENERATING"
+  | "READY"
+  | "FAILED"
+  | "PUBLISHED";
+
+export interface BatchImportItemDTO {
+  id: string;
+  batchId: string;
+  batchName: string;
+  userId: string;
+  mediaId: string;
+  media: MediaAssetDTO | null;
+  sha256: string | null;
+  originalFilename: string;
+  relativePath: string | null;
+  status: BatchImportStatus;
+  title: string;
+  category: PromptCategory;
+  visibility: Visibility;
+  promptZh: string;
+  promptEn: string;
+  negativePrompt: string;
+  notes: string;
+  tags: string[];
+  isNsfw: boolean;
+  extractMode: TargetExtractMode;
+  aiModelId: string | null;
+  errorMessage: string | null;
+  publishedPromptId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface BatchImportListResponse {
+  items: BatchImportItemDTO[];
+  total: number;
+  counts: Record<BatchImportStatus | "ALL", number>;
+}
+
+// --- Sidecar Backfill & Auto-Sync ---
+
+export interface SidecarBackfillRequest {
+  paths?: string[];
+  recursive?: boolean;
+  matchBySha256?: boolean;
+  crossSource?: boolean;
+  overwriteExisting?: boolean;
+  maxFiles?: number;
+  mode: "preview" | "execute";
+}
+
+export type SidecarBackfillItemStatus =
+  | "NEED_BACKFILL"
+  | "OUTDATED_SIDECAR"
+  | "UP_TO_DATE"
+  | "UNMATCHED"
+  | "WRITTEN"
+  | "FAILED";
+
+export interface SidecarBackfillItemResult {
+  remotePath: string;
+  fileName: string;
+  status: SidecarBackfillItemStatus;
+  matchedBy?: "PATH" | "SHA256";
+  promptId?: string;
+  promptTitle?: string;
+  reason?: string;
+}
+
+export interface SidecarBackfillResponse {
+  sourceId: string;
+  mode: "preview" | "execute";
+  scannedCount: number;
+  matchedNeedWriteCount: number;
+  upToDateCount: number;
+  unmatchedCount: number;
+  writtenCount: number;
+  failedCount: number;
+  items: SidecarBackfillItemResult[];
+}
+
+export interface StorageSyncRequest {
+  paths?: string[];
+  recursive?: boolean;
+  onlyWithSidecar?: boolean;
+  generateThumbs?: boolean;
+  maxFiles?: number;
+}
+
+export interface StorageSyncResponse {
+  source: StorageSourceDTO;
+  result: WebDavImportResponse;
 }

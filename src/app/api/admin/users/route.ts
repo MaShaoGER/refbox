@@ -6,8 +6,30 @@ import { prompts, users } from "@/db/schema";
 import { getClientIp, logAudit, requireAdmin, toSafeUser } from "@/lib/auth";
 import { generateId, hashPassword } from "@/lib/crypto";
 import { handleRouteError, jsonError } from "@/lib/http";
+import {
+  ADMIN_ALL_PERMISSIONS,
+  normalizePermissionsPatch,
+} from "@/lib/permissions";
+import { getDefaultUserPermissions } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
+
+const permissionsPatchSchema = z
+  .object({
+    browsePublic: z.boolean().optional(),
+    browseAuthOnly: z.boolean().optional(),
+    viewNsfw: z.boolean().optional(),
+    createPrivate: z.boolean().optional(),
+    publishAuthOnly: z.boolean().optional(),
+    publishPublic: z.boolean().optional(),
+    batchImport: z.boolean().optional(),
+    aiSharedProvider: z.boolean().optional(),
+    aiPersonalProvider: z.boolean().optional(),
+    aiGenerate: z.boolean().optional(),
+    aiAssist: z.boolean().optional(),
+    patManage: z.boolean().optional(),
+  })
+  .optional();
 
 const createUserSchema = z.object({
   username: z
@@ -22,7 +44,8 @@ const createUserSchema = z.object({
     .union([z.string().trim().email("邮箱格式不正确"), z.literal("")])
     .optional(),
   role: z.enum(["ADMIN", "USER"]).optional().default("USER"),
-  dailyQuota: z.number().int().min(0).max(100000).optional().default(0),
+  dailyQuota: z.number().int().min(-1).max(100000).optional().default(0),
+  permissions: permissionsPatchSchema,
 });
 
 export async function GET() {
@@ -94,6 +117,12 @@ export async function POST(request: Request) {
     const id = generateId();
     const now = Date.now();
 
+    const defaultPerms =
+      data.role === "ADMIN" ? ADMIN_ALL_PERMISSIONS : getDefaultUserPermissions();
+    const resolvedPermissions = data.permissions
+      ? normalizePermissionsPatch(defaultPerms, data.permissions)
+      : defaultPerms;
+
     db.insert(users)
       .values({
         id,
@@ -104,6 +133,7 @@ export async function POST(request: Request) {
         role: data.role,
         status: "ACTIVE",
         dailyQuota: data.dailyQuota,
+        permissionsJson: JSON.stringify(resolvedPermissions),
         avatarUrl: null,
         createdAt: now,
         updatedAt: now,

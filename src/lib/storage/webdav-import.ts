@@ -10,6 +10,12 @@ import {
   tryAutoCaptionBufferForImport,
 } from "@/lib/ai/service";
 import { setPromptTags } from "@/lib/prompts-service";
+import {
+  getSidecarPath,
+  readPromptSidecar,
+  type RefBoxSidecarV1,
+} from "@/lib/storage/sidecar";
+import { applySidecarTagDetails } from "@/lib/tags-service";
 import type {
   PromptCategory,
   RemoteBrowseEntry,
@@ -127,11 +133,14 @@ export async function browseStorageDirectory(
   };
 }
 
-interface ScannedFile {
+export interface ScannedRemoteFile {
   remotePath: string;
   fileName: string;
   sizeBytes: number;
+  fromDirectoryScan: boolean;
 }
+
+const SIDECAR_SUFFIX = ".refbox.json";
 
 async function collectFilesFromDirectory(
   driver: StorageDriver,
@@ -139,21 +148,28 @@ async function collectFilesFromDirectory(
   recursive: boolean,
   maxFiles: number,
   depth: number,
-  collected: Map<string, ScannedFile>
+  collected: Map<string, ScannedRemoteFile>,
+  sidecarPaths: Set<string>
 ): Promise<void> {
   if (collected.size >= maxFiles || depth > MAX_RECURSIVE_DEPTH) return;
 
   const entries: DriverListEntry[] = await driver.listDirectory(dirPath);
   for (const entry of entries) {
-    if (collected.size >= maxFiles) break;
     if (entry.kind === "file") {
-      if (!isSupportedImageFilename(entry.name)) continue;
       const norm = normalizeSafeRelativePath(entry.path);
-      if (!norm || collected.has(norm)) continue;
+      if (!norm) continue;
+      if (norm.toLowerCase().endsWith(SIDECAR_SUFFIX)) {
+        sidecarPaths.add(norm);
+        continue;
+      }
+      if (collected.size >= maxFiles) continue;
+      if (!isSupportedImageFilename(entry.name)) continue;
+      if (collected.has(norm)) continue;
       collected.set(norm, {
         remotePath: norm,
         fileName: entry.name,
         sizeBytes: entry.sizeBytes,
+        fromDirectoryScan: true,
       });
     } else if (entry.kind === "directory" && recursive && depth < MAX_RECURSIVE_DEPTH) {
       await collectFilesFromDirectory(
@@ -162,50 +178,34 @@ async function collectFilesFromDirectory(
         recursive,
         maxFiles,
         depth + 1,
-        collected
+        collected,
+        sidecarPaths
       );
     }
   }
 }
 
-export async function importFromStorageSource(params: {
-  sourceId: string;
+export async function collectRemoteImagesForSource(params: {
+  driver: StorageDriver;
   paths: string[];
   recursive: boolean;
-  category: PromptCategory;
-  visibility: Visibility;
-  tags: string[];
-  skipExisting: boolean;
-  generateThumbs: boolean;
-  autoTagWithAi: boolean;
-  maxFiles?: number;
-  actorUserId: string;
-}): Promise<WebDavImportResponse> {
-  const sourceRow = getStorageSourceRow(params.sourceId);
-  if (!sourceRow) {
-    throw new Error("NOT_FOUND");
-  }
-  if (!sourceRow.isEnabled) {
-    throw new Error("该存储源已被停用，请先启用后再执行导入");
-  }
-
-  const maxFiles = Math.min(
-    HARD_MAX_FILES,
-    Math.max(1, params.maxFiles ?? DEFAULT_MAX_FILES)
-  );
-  const driver = await createDriverForSource(sourceRow);
-
-  // 1. Resolve all selected file and directory paths into a deduplicated file list
-  const collected = new Map<string, ScannedFile>();
+  maxFiles: number;
+}): Promise<{
+  files: ScannedRemoteFile[];
+  sidecarPaths: Set<string>;
+  failed: WebDavImportItemResult[];
+}> {
+  const collected = new Map<string, ScannedRemoteFile>();
+  const sidecarPaths = new Set<string>();
   const failed: WebDavImportItemResult[] = [];
 
   for (const rawPath of params.paths) {
-    if (collected.size >= maxFiles) break;
+    if (collected.size >= params.maxFiles) break;
     const trimmed = rawPath.trim();
     if (!trimmed) continue;
 
-    // Directory selection conventions: leading "/" or explicit trailing "/" or stat says not file
-    const looksLikeDir = trimmed === "/" || trimmed.startsWith("/") || trimmed.endsWith("/");
+    const looksLikeDir =
+      trimmed === "/" || trimmed.startsWith("/") || trimmed.endsWith("/");
     if (looksLikeDir) {
       const normDir = normalizeSafeDirPath(trimmed);
       if (!normDir) {
@@ -218,21 +218,22 @@ export async function importFromStorageSource(params: {
       }
       try {
         await collectFilesFromDirectory(
-          driver,
+          params.driver,
           normDir,
           params.recursive,
-          maxFiles,
+          params.maxFiles,
           0,
-          collected
+          collected,
+          sidecarPaths
         );
       } catch (err) {
-        // Might have been a file passed with a leading slash; try treating as file
         const asRel = normalizeSafeRelativePath(trimmed);
         if (asRel && isSupportedImageFilename(asRel)) {
           collected.set(asRel, {
             remotePath: asRel,
             fileName: path.posix.basename(asRel),
             sizeBytes: 0,
+            fromDirectoryScan: false,
           });
         } else {
           failed.push({
@@ -265,24 +266,142 @@ export async function importFromStorageSource(params: {
           remotePath: normFile,
           fileName: path.posix.basename(normFile),
           sizeBytes: 0,
+          fromDirectoryScan: false,
         });
       }
     }
   }
 
-  const candidateFiles = Array.from(collected.values());
+  return {
+    files: Array.from(collected.values()),
+    sidecarPaths,
+    failed,
+  };
+}
+
+function findLinkedPromptByMedia(
+  sourceId: string,
+  remotePath: string,
+  sha256?: string
+): { prompt: typeof prompts.$inferSelect; media: typeof mediaAssets.$inferSelect } | null {
+  const db = getDb();
+  const byPath = db
+    .select()
+    .from(mediaAssets)
+    .where(
+      and(
+        eq(mediaAssets.storageSourceId, sourceId),
+        eq(mediaAssets.remotePath, remotePath)
+      )
+    )
+    .get();
+  if (byPath) {
+    const p = db
+      .select()
+      .from(prompts)
+      .where(eq(prompts.coverMediaId, byPath.id))
+      .get();
+    if (p) return { prompt: p, media: byPath };
+  }
+
+  if (sha256) {
+    const bySha = db
+      .select({
+        prompt: prompts,
+        media: mediaAssets,
+      })
+      .from(mediaAssets)
+      .innerJoin(prompts, eq(prompts.coverMediaId, mediaAssets.id))
+      .where(eq(mediaAssets.sha256, sha256))
+      .limit(1)
+      .get();
+    if (bySha) return bySha;
+  }
+
+  return null;
+}
+
+function resolveExtraMediaIdsFromSidecar(
+  sourceId: string,
+  sidecar: RefBoxSidecarV1,
+  coverMediaId: string
+): string[] {
+  if (!sidecar.extraMedia || sidecar.extraMedia.length === 0) return [];
+  const db = getDb();
+  const paths = sidecar.extraMedia.map((e) => e.remotePath).filter(Boolean);
+  if (paths.length === 0) return [];
+  const rows = db
+    .select({ id: mediaAssets.id })
+    .from(mediaAssets)
+    .where(
+      and(
+        eq(mediaAssets.storageSourceId, sourceId),
+        inArray(mediaAssets.remotePath, paths)
+      )
+    )
+    .all();
+  return rows.map((r) => r.id).filter((id) => id !== coverMediaId);
+}
+
+export async function importFromStorageSource(params: {
+  sourceId: string;
+  paths: string[];
+  recursive: boolean;
+  category: PromptCategory;
+  visibility: Visibility;
+  tags: string[];
+  skipExisting: boolean;
+  generateThumbs: boolean;
+  autoTagWithAi: boolean;
+  restoreSidecar?: boolean;
+  onlyWithSidecar?: boolean;
+  maxFiles?: number;
+  actorUserId: string;
+}): Promise<WebDavImportResponse> {
+  const sourceRow = getStorageSourceRow(params.sourceId);
+  if (!sourceRow) {
+    throw new Error("NOT_FOUND");
+  }
+  if (!sourceRow.isEnabled) {
+    throw new Error("该存储源已被停用，请先启用后再执行导入");
+  }
+
+  const onlyWithSidecar = Boolean(params.onlyWithSidecar);
+  const restoreSidecar = onlyWithSidecar ? true : params.restoreSidecar !== false;
+  const maxFiles = Math.min(
+    HARD_MAX_FILES,
+    Math.max(1, params.maxFiles ?? DEFAULT_MAX_FILES)
+  );
+  const driver = await createDriverForSource(sourceRow);
+
+  // 1. Resolve all selected file and directory paths into a deduplicated file list
+  const {
+    files: candidateFiles,
+    sidecarPaths,
+    failed,
+  } = await collectRemoteImagesForSource({
+    driver,
+    paths: params.paths,
+    recursive: params.recursive,
+    maxFiles,
+  });
   const imported: WebDavImportItemResult[] = [];
+  const updated: WebDavImportItemResult[] = [];
   const skipped: WebDavImportItemResult[] = [];
+  let restoredCount = 0;
 
   if (candidateFiles.length === 0) {
     return {
       sourceId: params.sourceId,
       scannedCount: 0,
       importedCount: 0,
+      updatedCount: 0,
+      restoredCount: 0,
       skippedCount: 0,
       failedCount: failed.length,
       aiTagDeferred: params.autoTagWithAi,
       imported,
+      updated,
       skipped,
       failed,
     };
@@ -293,7 +412,6 @@ export async function importFromStorageSource(params: {
     params.autoTagWithAi && hasAvailableAiProviderForUser(params.actorUserId);
   const aiTagDeferred = params.autoTagWithAi && !canRunAiTag;
 
-  // Pre-query existing remote paths in this storage source
   const existingRows = db
     .select({
       remotePath: mediaAssets.remotePath,
@@ -312,7 +430,82 @@ export async function importFromStorageSource(params: {
   const existingPathSet = new Set(existingRows.map((r) => r.remotePath));
 
   for (const file of candidateFiles) {
+    const expectedSidecarPath = getSidecarPath(file.remotePath);
+    if (
+      onlyWithSidecar &&
+      file.fromDirectoryScan &&
+      !sidecarPaths.has(expectedSidecarPath)
+    ) {
+      skipped.push({
+        remotePath: file.remotePath,
+        fileName: file.fileName,
+        reason: "无 .refbox.json 伴生元数据，已跳过",
+      });
+      continue;
+    }
+
+    const sidecar = restoreSidecar
+      ? await readPromptSidecar(driver, file.remotePath)
+      : null;
+
+    if (onlyWithSidecar && !sidecar) {
+      skipped.push({
+        remotePath: file.remotePath,
+        fileName: file.fileName,
+        reason: "无 .refbox.json 伴生元数据，已跳过",
+      });
+      continue;
+    }
+
     if (params.skipExisting && existingPathSet.has(file.remotePath)) {
+      // Check if sidecar has newer updatedAt for incremental merge
+      if (sidecar) {
+        const linked = findLinkedPromptByMedia(params.sourceId, file.remotePath);
+        if (linked && sidecar.updatedAt > linked.prompt.updatedAt) {
+          const extraIds = resolveExtraMediaIdsFromSidecar(
+            params.sourceId,
+            sidecar,
+            linked.media.id
+          );
+          db.update(prompts)
+            .set({
+              title: sidecar.title,
+              category: resolveCategory(sidecar.category),
+              visibility: sidecar.visibility,
+              promptZh: sidecar.promptZh,
+              promptEn: sidecar.promptEn,
+              negativePrompt: sidecar.negativePrompt,
+              notes: sidecar.notes,
+              modelHint: sidecar.modelHint,
+              aspectRatio: sidecar.aspectRatio,
+              isNsfw: sidecar.isNsfw,
+              extraMediaIds:
+                extraIds.length > 0
+                  ? JSON.stringify(extraIds)
+                  : linked.prompt.extraMediaIds,
+              updatedAt: sidecar.updatedAt,
+            })
+            .where(eq(prompts.id, linked.prompt.id))
+            .run();
+          db.update(mediaAssets)
+            .set({ visibility: sidecar.visibility })
+            .where(eq(mediaAssets.id, linked.media.id))
+            .run();
+          setPromptTags(linked.prompt.id, sidecar.tags);
+          applySidecarTagDetails(sidecar.tagDetails);
+
+          updated.push({
+            remotePath: file.remotePath,
+            fileName: file.fileName,
+            promptId: linked.prompt.id,
+            mediaId: linked.media.id,
+            title: sidecar.title,
+            reason: "已按 .refbox.json 更新时间增量合并",
+          });
+          continue;
+        }
+      }
+
       skipped.push({
         remotePath: file.remotePath,
         fileName: file.fileName,
@@ -374,17 +567,94 @@ export async function importFromStorageSource(params: {
         continue;
       }
 
+      const fileSha256 = sha256Hex(data);
+
+      // Cross-instance sha256 deduplication / incremental merge
+      if (params.skipExisting) {
+        const matchedBySha = findLinkedPromptByMedia(
+          params.sourceId,
+          file.remotePath,
+          fileSha256
+        );
+        if (matchedBySha) {
+          if (sidecar && sidecar.updatedAt > matchedBySha.prompt.updatedAt) {
+            db.update(prompts)
+              .set({
+                title: sidecar.title,
+                category: resolveCategory(sidecar.category),
+                visibility: sidecar.visibility,
+                promptZh: sidecar.promptZh,
+                promptEn: sidecar.promptEn,
+                negativePrompt: sidecar.negativePrompt,
+                notes: sidecar.notes,
+                modelHint: sidecar.modelHint,
+                aspectRatio: sidecar.aspectRatio,
+                isNsfw: sidecar.isNsfw,
+                updatedAt: sidecar.updatedAt,
+              })
+              .where(eq(prompts.id, matchedBySha.prompt.id))
+              .run();
+            setPromptTags(matchedBySha.prompt.id, sidecar.tags);
+            applySidecarTagDetails(sidecar.tagDetails);
+            updated.push({
+              remotePath: file.remotePath,
+              fileName: file.fileName,
+              promptId: matchedBySha.prompt.id,
+              mediaId: matchedBySha.media.id,
+              title: sidecar.title,
+              reason: "按 SHA-256 匹配并增量合并 .refbox.json",
+            });
+          } else {
+            skipped.push({
+              remotePath: file.remotePath,
+              fileName: file.fileName,
+              reason: "相同 SHA-256 图片已在库中，已跳过",
+            });
+          }
+          continue;
+        }
+      }
+
       const now = Date.now();
       const mediaId = generateId();
       const promptId = generateId();
+
+      const width = meta.width ?? null;
+      const height = meta.height ?? null;
+      const computedAspectRatio =
+        width && height ? formatAspectRatio(width, height) : null;
+
       let title = deriveTitleFromFilename(file.remotePath);
+      let category = resolveCategory(params.category);
+      let visibility = params.visibility;
       let promptZh = "";
       let promptEn = "";
       let negativePrompt = "";
-      let aiTags: string[] = [];
+      let notes = `从「${sourceRow.name}」导入：${file.remotePath}`;
+      let modelHint: string | null = null;
+      let aspectRatio: string | null = computedAspectRatio;
+      let isNsfw = false;
+      let restoredTags: string[] = [];
       let aiTagged = false;
+      let createdAt = now;
+      let updatedAt = now;
 
-      if (canRunAiTag) {
+      if (sidecar) {
+        title = sidecar.title;
+        category = resolveCategory(sidecar.category);
+        visibility = sidecar.visibility;
+        promptZh = sidecar.promptZh;
+        promptEn = sidecar.promptEn;
+        negativePrompt = sidecar.negativePrompt;
+        notes = sidecar.notes || notes;
+        modelHint = sidecar.modelHint;
+        aspectRatio = sidecar.aspectRatio || computedAspectRatio;
+        isNsfw = sidecar.isNsfw;
+        restoredTags = sidecar.tags;
+        createdAt = sidecar.createdAt;
+        updatedAt = sidecar.updatedAt;
+        restoredCount += 1;
+      } else if (canRunAiTag) {
         const caption = await tryAutoCaptionBufferForImport({
           actorUserId: params.actorUserId,
           imageBuffer: data,
@@ -395,15 +665,10 @@ export async function importFromStorageSource(params: {
           promptZh = caption.promptZh;
           promptEn = caption.promptEn;
           negativePrompt = caption.negativePrompt ?? "";
-          aiTags = caption.tags ?? [];
+          restoredTags = caption.tags ?? [];
           aiTagged = true;
         }
       }
-
-      const width = meta.width ?? null;
-      const height = meta.height ?? null;
-      const aspectRatio =
-        width && height ? formatAspectRatio(width, height) : null;
 
       const assetRow = {
         id: mediaId,
@@ -414,10 +679,10 @@ export async function importFromStorageSource(params: {
         sizeBytes: data.length,
         width,
         height,
-        sha256: sha256Hex(data),
-        visibility: params.visibility,
+        sha256: fileSha256,
+        visibility,
         ownerId: params.actorUserId,
-        createdAt: now,
+        createdAt,
       };
 
       db.insert(mediaAssets).values(assetRow).run();
@@ -430,6 +695,10 @@ export async function importFromStorageSource(params: {
         }
       }
 
+      const extraIds = sidecar
+        ? resolveExtraMediaIdsFromSidecar(params.sourceId, sidecar, mediaId)
+        : [];
+
       const sourceMeta = JSON.stringify({
         storageSourceId: params.sourceId,
         storageSourceName: sourceRow.name,
@@ -437,7 +706,8 @@ export async function importFromStorageSource(params: {
         remotePath: file.remotePath,
         fileName: file.fileName,
         importedAt: now,
-        aiTagPending: params.autoTagWithAi && !aiTagged,
+        restoredFromSidecar: Boolean(sidecar),
+        aiTagPending: !sidecar && params.autoTagWithAi && !aiTagged,
         aiTagged,
       });
 
@@ -445,29 +715,33 @@ export async function importFromStorageSource(params: {
         .values({
           id: promptId,
           title,
-          category: resolveCategory(params.category),
-          visibility: params.visibility,
+          category,
+          visibility,
           promptZh,
           promptEn,
           negativePrompt,
-          notes: `从「${sourceRow.name}」导入：${file.remotePath}`,
-          modelHint: null,
+          notes,
+          modelHint,
           aspectRatio,
           coverMediaId: mediaId,
-          extraMediaIds: "[]",
+          extraMediaIds: JSON.stringify(extraIds),
           sourceType: "WEBDAV_IMPORT",
           sourceMeta,
           authorId: params.actorUserId,
           isFeatured: false,
+          isNsfw,
           copyCount: 0,
-          createdAt: now,
-          updatedAt: now,
+          createdAt,
+          updatedAt,
         })
         .run();
 
-      const mergedTags = Array.from(new Set([...params.tags, ...aiTags]));
+      const mergedTags = Array.from(new Set([...params.tags, ...restoredTags]));
       if (mergedTags.length > 0) {
         setPromptTags(promptId, mergedTags);
+      }
+      if (sidecar?.tagDetails) {
+        applySidecarTagDetails(sidecar.tagDetails);
       }
 
       existingPathSet.add(file.remotePath);
@@ -491,10 +765,13 @@ export async function importFromStorageSource(params: {
     sourceId: params.sourceId,
     scannedCount: candidateFiles.length,
     importedCount: imported.length,
+    updatedCount: updated.length,
+    restoredCount,
     skippedCount: skipped.length,
     failedCount: failed.length,
     aiTagDeferred,
     imported,
+    updated,
     skipped,
     failed,
   };

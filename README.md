@@ -53,6 +53,8 @@ pnpm build
 
 首次启动后访问 `http://localhost:3000` 即可进入初始化向导创建管理员账号。
 
+如果本机代理的 Fake-IP 导致 AI 渠道解析到 `198.18.0.0/15`，可在 `.env.development.local` 中设置 `REFBOX_AI_DEV_DOH=true` 后重启开发服务。RefBox 会通过 Cloudflare DNS over HTTPS 查询真实地址，并校验连接目标为公网地址。此设置仅在开发模式生效。
+
 ---
 
 ## Docker / VPS 部署

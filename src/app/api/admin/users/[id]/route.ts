@@ -6,6 +6,10 @@ import { prompts, sessions, users } from "@/db/schema";
 import { getClientIp, logAudit, requireAdmin, toSafeUser } from "@/lib/auth";
 import { hashPassword } from "@/lib/crypto";
 import { handleRouteError, jsonError } from "@/lib/http";
+import {
+  normalizePermissionsPatch,
+  resolveUserPermissions,
+} from "@/lib/permissions";
 
 export const dynamic = "force-dynamic";
 
@@ -16,8 +20,24 @@ const updateUserSchema = z.object({
     .optional(),
   role: z.enum(["ADMIN", "USER"]).optional(),
   status: z.enum(["ACTIVE", "DISABLED"]).optional(),
-  dailyQuota: z.number().int().min(0).max(100000).optional(),
+  dailyQuota: z.number().int().min(-1).max(100000).optional(),
   newPassword: z.string().min(12, "新密码至少 12 位").max(128).optional(),
+  permissions: z
+    .object({
+      browsePublic: z.boolean().optional(),
+      browseAuthOnly: z.boolean().optional(),
+      viewNsfw: z.boolean().optional(),
+      createPrivate: z.boolean().optional(),
+      publishAuthOnly: z.boolean().optional(),
+      publishPublic: z.boolean().optional(),
+      batchImport: z.boolean().optional(),
+      aiSharedProvider: z.boolean().optional(),
+      aiPersonalProvider: z.boolean().optional(),
+      aiGenerate: z.boolean().optional(),
+      aiAssist: z.boolean().optional(),
+      patManage: z.boolean().optional(),
+    })
+    .optional(),
 });
 
 function countActiveAdminsExcluding(excludeUserId: string): number {
@@ -86,6 +106,11 @@ export async function PATCH(
     if (data.role !== undefined) updates.role = data.role;
     if (data.status !== undefined) updates.status = data.status;
     if (data.dailyQuota !== undefined) updates.dailyQuota = data.dailyQuota;
+    if (data.permissions !== undefined && nextRole !== "ADMIN") {
+      const currentPerms = resolveUserPermissions(target.role, target.permissionsJson);
+      const nextPerms = normalizePermissionsPatch(currentPerms, data.permissions);
+      updates.permissionsJson = JSON.stringify(nextPerms);
+    }
 
     if (data.email !== undefined) {
       const email =
@@ -130,6 +155,7 @@ export async function PATCH(
         role: nextRole,
         status: nextStatus,
         dailyQuota: data.dailyQuota,
+        permissionsUpdated: Boolean(data.permissions),
         passwordReset: Boolean(data.newPassword),
       },
       ipAddress: getClientIp(request),

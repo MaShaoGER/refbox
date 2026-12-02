@@ -8,6 +8,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test scripts/test-*.ts",
+    "sync:folder": "tsx scripts/refbox-sync.ts",
     "db:generate": "drizzle-kit generate",
     "import:posewear": "tsx scripts/import-posewear.ts"
   },

@@ -622,7 +622,7 @@ export function AiProviderDialog({
  : `添加${scope === "GLOBAL" ? "全局" : "个人"} AI 渠道`}
           </DialogTitle>
           <DialogDescription>
-            可将生图 API 与对话/润色 API 分开配置，也支持单个中转站同时兼用；支持自动拉取远端模型清单并按需勾选。
+            支持配置生图、对话或兼用渠道，并拉取模型列表。
           </DialogDescription>
         </DialogHeader>
 
@@ -630,7 +630,6 @@ export function AiProviderDialog({
  <DialogBody className="flex flex-col gap-4">
             <Field
  label="渠道用途"
- hint="生图与对话润色各自维护独立默认渠道；兼用渠道可同时用于两者"
             >
  <div className="grid grid-cols-3 gap-2">
                 {(
@@ -755,8 +754,8 @@ export function AiProviderDialog({
  htmlFor="ai-base-url"
                 hint={
  providerType === "GEMINI"
- ? "默认使用 Google。自定义域名需由站点管理员加入白名单。"
- : "默认使用 OpenAI。自定义域名需由站点管理员加入白名单。"
+ ? "默认使用 Google 官方接口，也支持任意公网 HTTPS 中转站地址。"
+ : "默认使用 OpenAI 官方接口，也支持任意公网 HTTPS 中转站地址。"
                 }
               >
                 <Input

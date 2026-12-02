@@ -4,6 +4,7 @@ import * as React from "react";
 import {
   CheckCircle2,
   Cloud,
+  FileCode2,
   FolderSearch,
   FolderSync,
   HardDrive,
@@ -21,6 +22,7 @@ import type {
   LocalStorageConfigMasked,
   S3StorageConfigMasked,
   StorageSourceDTO,
+  StorageSyncResponse,
   StorageTestResponse,
   WebDavStorageConfigMasked,
 } from "@/types/api";
@@ -33,6 +35,7 @@ import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog, PanelError, PanelHeader } from "./shared";
 import { StorageSourceDialog } from "./storage-source-dialog";
+import { SidecarBackfillDialog } from "./sidecar-backfill-dialog";
 import { WebDavBrowserPanel } from "./webdav-browser-panel";
 import { cn } from "@/lib/utils";
 
@@ -95,6 +98,52 @@ export function StoragePanel() {
   );
   const [pending, setPending] = React.useState<Record<string, boolean>>({});
   const [testingId, setTestingId] = React.useState<string | null>(null);
+  const [syncingId, setSyncingId] = React.useState<string | null>(null);
+  const [backfillSource, setBackfillSource] = React.useState<StorageSourceDTO | null>(null);
+  const [orphanStats, setOrphanStats] = React.useState<{
+    orphanMediaCount: number;
+    orphanThumbCount: number;
+    reclaimableMediaBytes: number;
+    reclaimableThumbBytes: number;
+  } | null>(null);
+  const [scanningOrphans, setScanningOrphans] = React.useState(false);
+  const [cleaningOrphans, setCleaningOrphans] = React.useState(false);
+
+  const scanOrphans = React.useCallback(async () => {
+    setScanningOrphans(true);
+    try {
+      const res = await api<{
+        orphanMediaCount: number;
+        orphanThumbCount: number;
+        reclaimableMediaBytes: number;
+        reclaimableThumbBytes: number;
+      }>("/api/admin/storage/orphans");
+      setOrphanStats(res);
+    } catch (err) {
+      toast.error(errorMessage(err, "扫描孤立媒体失败"));
+    } finally {
+      setScanningOrphans(false);
+    }
+  }, []);
+
+  const cleanOrphans = async () => {
+    setCleaningOrphans(true);
+    try {
+      const res = await api<{
+        deletedMediaCount: number;
+        deletedThumbFilesCount: number;
+        reclaimedBytes: number;
+      }>("/api/admin/storage/orphans", { method: "POST" });
+      toast.success(
+        `已清理 ${res.deletedMediaCount} 个孤立媒体、${res.deletedThumbFilesCount} 个缩略图（释放 ${formatBytes(res.reclaimedBytes)}）`
+      );
+      await Promise.all([scanOrphans(), load()]);
+    } catch (err) {
+      toast.error(errorMessage(err, "清理失败"));
+    } finally {
+      setCleaningOrphans(false);
+    }
+  };
 
   const load = React.useCallback(async () => {
     setLoading(true);
@@ -172,6 +221,28 @@ export function StoragePanel() {
     }
   };
 
+  const handleSyncNow = async (src: StorageSourceDTO) => {
+    setSyncingId(src.id);
+    try {
+      const res = await api<StorageSyncResponse>(
+        `/api/admin/storage/${encodeURIComponent(src.id)}/sync`,
+        { method: "POST" }
+      );
+      setItems((list) =>
+        list?.map((x) => (x.id === src.id ? res.source : x)) ?? null
+      );
+      const updatedCount = res.result.updatedCount ?? 0;
+      toast.success(
+        `「${src.name}」同步完成：新增 ${res.result.importedCount}、更新 ${updatedCount}、跳过 ${res.result.skippedCount}`
+      );
+    } catch (err) {
+      toast.error(errorMessage(err, "同步失败"));
+      void load();
+    } finally {
+      setSyncingId(null);
+    }
+  };
+
   const handleDelete = async () => {
     if (!deleteTarget) return;
     try {
@@ -195,7 +266,7 @@ export function StoragePanel() {
     <div>
       <PanelHeader
  title="多存储源与批量导入"
- description="并行挂载本地磁盘、S3 兼容对象存储（R2 / MinIO / OSS）与 WebDAV（NAS / Alist），支持目录浏览与批量扫描入库。"
+ description="管理本地、S3 与 WebDAV 存储源及目录批量导入。"
         actions={
           <>
  <div className="inline-flex rounded-none border border-line bg-g0 p-0.5">
@@ -266,7 +337,8 @@ export function StoragePanel() {
           {items.map((src) => {
             const busy = Boolean(pending[src.id]);
             const testing = testingId === src.id;
- const isLocal = src.id === "local";
+            const syncing = syncingId === src.id;
+            const isLocal = src.id === "local";
             return (
               <Card
                 key={src.id}
@@ -298,6 +370,16 @@ export function StoragePanel() {
                         {!src.isEnabled && (
  <Badge variant="muted" size="sm">
                             已停用
+                          </Badge>
+                        )}
+                        {!isLocal && src.syncConfig?.onlyTaggedSidecars && (
+                          <Badge variant="info" size="sm">
+                            仅同步已打标
+                          </Badge>
+                        )}
+                        {!isLocal && src.syncConfig?.autoSyncEnabled && (
+                          <Badge variant="success" size="sm">
+                            自动同步 · {src.syncConfig.intervalMinutes}m
                           </Badge>
                         )}
                       </div>
@@ -343,6 +425,20 @@ export function StoragePanel() {
                           {src.lastTestMessage}
                         </p>
                       )}
+                      {!isLocal && src.lastSyncedAt && (
+                        <p className="mt-2 font-mono text-[11px] text-muted">
+                          上次同步（{formatRelative(src.lastSyncedAt)}）：
+                          <span
+                            className={
+                              src.lastSyncStatus === "ERROR"
+                                ? "text-red-300"
+                                : "text-fg"
+                            }
+                          >
+                            {src.lastSyncSummary ?? "已完成"}
+                          </span>
+                        </p>
+                      )}
                     </div>
                   </div>
 
@@ -369,6 +465,30 @@ export function StoragePanel() {
                         <FolderSearch />
                         浏览导入
                       </Button>
+                    )}
+
+                    {!isLocal && src.isEnabled && (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          loading={syncing}
+                          disabled={busy}
+                          onClick={() => void handleSyncNow(src)}
+                        >
+                          <RefreshCw className={cn(syncing && "animate-spin")} />
+                          一键同步
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={busy || syncing}
+                          onClick={() => setBackfillSource(src)}
+                        >
+                          <FileCode2 />
+                          补写打标
+                        </Button>
+                      </>
                     )}
 
                     {!src.isDefault && src.isEnabled && (
@@ -422,6 +542,43 @@ export function StoragePanel() {
               </Card>
             );
           })}
+
+          <Card className="p-5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <div className="text-sm font-semibold text-fg">孤立媒体与缩略图清理</div>
+                <p className="mt-1 text-xs text-muted">
+                  {orphanStats
+                    ? `未引用媒体 ${orphanStats.orphanMediaCount} 个（${formatBytes(orphanStats.reclaimableMediaBytes)}） · 孤立缩略图 ${orphanStats.orphanThumbCount} 个（${formatBytes(orphanStats.reclaimableThumbBytes)}）`
+                    : "扫描未关联任何卡片、生图记录或暂存队列的媒体与缩略图"}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={scanningOrphans}
+                  onClick={() => void scanOrphans()}
+                >
+                  <RefreshCw className="size-3.5" />
+                  扫描
+                </Button>
+                {orphanStats &&
+                  (orphanStats.orphanMediaCount > 0 ||
+                    orphanStats.orphanThumbCount > 0) && (
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      loading={cleaningOrphans}
+                      onClick={() => void cleanOrphans()}
+                    >
+                      <Trash2 className="size-3.5" />
+                      一键清理
+                    </Button>
+                  )}
+              </div>
+            </div>
+          </Card>
         </div>
       )}
 
@@ -432,11 +589,18 @@ export function StoragePanel() {
         onSaved={() => void load()}
       />
 
+      <SidecarBackfillDialog
+        open={Boolean(backfillSource)}
+        onOpenChange={(o) => !o && setBackfillSource(null)}
+        source={backfillSource}
+        onCompleted={() => void load()}
+      />
+
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         onOpenChange={(o) => !o && setDeleteTarget(null)}
  title={`删除存储源「${deleteTarget?.name ?? ""}」？`}
- description="仅删除站点中的存储源配置（不会删除远端文件）；若该源下仍有关联媒体资源则无法删除。"
+ description="仅删除存储源配置，不影响远端文件；有关联媒体时无法删除。"
  confirmLabel="删除存储源"
         onConfirm={handleDelete}
       />

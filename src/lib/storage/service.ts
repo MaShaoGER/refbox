@@ -11,6 +11,7 @@ import type {
   StorageSourceConfigMasked,
   StorageSourceDTO,
   StorageSourceType,
+  StorageSyncConfig,
   WebDavAuthType,
   WebDavStorageConfigInput,
 } from "@/types/api";
@@ -19,6 +20,7 @@ import { openLocalFile } from "./open-local-file";
 import {
   formatStorageError,
   normalizePrefix,
+  normalizeSafeDirPath,
   normalizeSafeRelativePath,
 } from "./path-utils";
 import {
@@ -43,6 +45,71 @@ const VALID_WEBDAV_AUTH = new Set<WebDavAuthType>([
   "digest",
   "none",
 ]);
+
+export const DEFAULT_STORAGE_SYNC_CONFIG: StorageSyncConfig = {
+  onlyTaggedSidecars: false,
+  autoSyncEnabled: false,
+  syncPaths: ["/"],
+  recursive: true,
+  intervalMinutes: 60,
+};
+
+export function parseStorageSyncConfig(raw: string | null | undefined): StorageSyncConfig {
+  if (!raw) return { ...DEFAULT_STORAGE_SYNC_CONFIG, syncPaths: ["/"] };
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { ...DEFAULT_STORAGE_SYNC_CONFIG, syncPaths: ["/"] };
+    }
+    const rec = parsed as Record<string, unknown>;
+    const rawPaths = Array.isArray(rec.syncPaths)
+      ? rec.syncPaths
+          .filter((p): p is string => typeof p === "string")
+          .map((p) => normalizeSafeDirPath(p))
+          .filter((p): p is string => Boolean(p))
+      : [];
+    const syncPaths = Array.from(new Set(rawPaths)).slice(0, 20);
+    const interval =
+      typeof rec.intervalMinutes === "number" && Number.isFinite(rec.intervalMinutes)
+        ? Math.max(5, Math.min(10080, Math.round(rec.intervalMinutes)))
+        : 60;
+    return {
+      onlyTaggedSidecars: Boolean(rec.onlyTaggedSidecars),
+      autoSyncEnabled: Boolean(rec.autoSyncEnabled),
+      syncPaths: syncPaths.length > 0 ? syncPaths : ["/"],
+      recursive: rec.recursive !== false,
+      intervalMinutes: interval,
+    };
+  } catch {
+    return { ...DEFAULT_STORAGE_SYNC_CONFIG, syncPaths: ["/"] };
+  }
+}
+
+export function normalizeStorageSyncConfig(
+  input: Partial<StorageSyncConfig> | undefined,
+  existing?: StorageSyncConfig
+): StorageSyncConfig {
+  const base = existing ?? DEFAULT_STORAGE_SYNC_CONFIG;
+  if (!input) return { ...base, syncPaths: [...base.syncPaths] };
+  const rawPaths =
+    input.syncPaths !== undefined
+      ? input.syncPaths
+          .map((p) => normalizeSafeDirPath(p))
+          .filter((p): p is string => Boolean(p))
+      : base.syncPaths;
+  const syncPaths = Array.from(new Set(rawPaths)).slice(0, 20);
+  const rawInterval = input.intervalMinutes ?? base.intervalMinutes;
+  const intervalMinutes = Number.isFinite(rawInterval)
+    ? Math.max(5, Math.min(10080, Math.round(rawInterval)))
+    : 60;
+  return {
+    onlyTaggedSidecars: input.onlyTaggedSidecars ?? base.onlyTaggedSidecars,
+    autoSyncEnabled: input.autoSyncEnabled ?? base.autoSyncEnabled,
+    syncPaths: syncPaths.length > 0 ? syncPaths : ["/"],
+    recursive: input.recursive ?? base.recursive,
+    intervalMinutes,
+  };
+}
 
 function normalizeHttpUrl(raw: string, label: string): string {
   const trimmed = raw.trim();
@@ -235,6 +302,13 @@ export function toStorageSourceDTO(
     config: masked,
     isDefault: row.isDefault,
     isEnabled: row.isEnabled,
+    syncConfig: parseStorageSyncConfig(row.syncConfigJson),
+    lastSyncedAt: row.lastSyncedAt ?? null,
+    lastSyncStatus:
+      row.lastSyncStatus === "OK" || row.lastSyncStatus === "ERROR"
+        ? row.lastSyncStatus
+        : null,
+    lastSyncSummary: row.lastSyncSummary ?? null,
     lastTestedAt: row.lastTestedAt ?? null,
     lastTestStatus:
       row.lastTestStatus === "OK" || row.lastTestStatus === "ERROR"
@@ -249,6 +323,11 @@ export function toStorageSourceDTO(
 }
 
 export function listStorageSources(): StorageSourceDTO[] {
+  if (process.env.REFBOX_DISABLE_AUTO_SYNC !== "1") {
+    void import("./sidecar-sync")
+      .then((m) => m.ensureStorageAutoSyncScheduler())
+      .catch(() => {});
+  }
   const db = getDb();
   const rows = db
     .select()
@@ -305,6 +384,7 @@ export function createStorageSource(params: {
   config: S3StorageConfigInput | WebDavStorageConfigInput;
   isDefault?: boolean;
   isEnabled?: boolean;
+  syncConfig?: Partial<StorageSyncConfig>;
 }): StorageSourceDTO {
   const name = params.name.trim();
   if (!name || name.length > 80) {
@@ -317,6 +397,7 @@ export function createStorageSource(params: {
       : normalizeWebDavConfig(params.config as WebDavStorageConfigInput);
 
   const encrypted = encryptSecret(JSON.stringify(normalized));
+  const syncConfig = normalizeStorageSyncConfig(params.syncConfig);
   const id = generateId();
   const now = Date.now();
   const isDefault = Boolean(params.isDefault);
@@ -338,6 +419,7 @@ export function createStorageSource(params: {
         configEncrypted: encrypted,
         isDefault,
         isEnabled,
+        syncConfigJson: JSON.stringify(syncConfig),
         createdAt: now,
         updatedAt: now,
       })
@@ -357,6 +439,7 @@ export function updateStorageSource(
     config?: S3StorageConfigInput | WebDavStorageConfigInput;
     isDefault?: boolean;
     isEnabled?: boolean;
+    syncConfig?: Partial<StorageSyncConfig>;
   }
 ): StorageSourceDTO {
   const existing = getStorageSourceRow(id);
@@ -405,6 +488,12 @@ export function updateStorageSource(
     throw new Error("内置本地存储需保持启用状态作为系统兜底");
   }
 
+  const currentSync = parseStorageSyncConfig(existing.syncConfigJson);
+  const nextSync =
+    params.syncConfig !== undefined
+      ? normalizeStorageSyncConfig(params.syncConfig, currentSync)
+      : currentSync;
+
   const sqlite = getSqlite();
   const tx = sqlite.transaction(() => {
     const db = getDb();
@@ -419,6 +508,7 @@ export function updateStorageSource(
         configEncrypted: nextEncrypted,
         isDefault: nextIsDefault,
         isEnabled: nextIsDefault ? true : nextIsEnabled,
+        syncConfigJson: JSON.stringify(nextSync),
         updatedAt: now,
       })
       .where(eq(storageSources.id, id))

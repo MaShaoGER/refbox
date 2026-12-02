@@ -105,6 +105,8 @@ export function WebDavBrowserPanel({
   const [skipExisting, setSkipExisting] = React.useState(true);
   const [generateThumbs, setGenerateThumbs] = React.useState(true);
   const [autoTagWithAi, setAutoTagWithAi] = React.useState(false);
+  const [restoreSidecar, setRestoreSidecar] = React.useState(true);
+  const [onlyWithSidecar, setOnlyWithSidecar] = React.useState(false);
   const [importing, setImporting] = React.useState(false);
   const [lastResult, setLastResult] = React.useState<WebDavImportResponse | null>(
     null
@@ -219,6 +221,8 @@ export function WebDavBrowserPanel({
         skipExisting,
         generateThumbs,
         autoTagWithAi,
+        restoreSidecar,
+        onlyWithSidecar,
       };
       const res = await api<WebDavImportResponse>(
         `/api/admin/storage/${encodeURIComponent(sourceId)}/import`,
@@ -229,9 +233,10 @@ export function WebDavBrowserPanel({
       );
       setLastResult(res);
       setSelectedPaths(new Set());
-      if (res.importedCount > 0) {
+      const updatedCount = res.updatedCount ?? 0;
+      if (res.importedCount > 0 || updatedCount > 0) {
         toast.success(
- `成功导入 ${res.importedCount} 张参考图${res.skippedCount > 0 ? `，跳过 ${res.skippedCount} 张` : ""}`
+          `导入 ${res.importedCount} 张${updatedCount > 0 ? `，增量更新 ${updatedCount} 张` : ""}${res.skippedCount > 0 ? `，跳过 ${res.skippedCount} 张` : ""}`
         );
       } else if (res.skippedCount > 0) {
         toast.info(`扫描 ${res.scannedCount} 张，均已导入过（跳过 ${res.skippedCount} 张）`);
@@ -602,6 +607,40 @@ export function WebDavBrowserPanel({
                   </div>
                 </div>
                 <Switch checked={autoTagWithAi} onCheckedChange={setAutoTagWithAi} />
+              </div>
+
+              <div className="flex items-center justify-between gap-2 border-t border-line pt-2.5">
+                <div>
+                  <div className="text-xs font-medium text-fg">
+                    识别 .refbox.json 伴生元数据
+                  </div>
+                  <div className="text-[11px] text-muted">
+                    自动无损还原标题/提示词/标签，并按更新时间增量合并
+                  </div>
+                </div>
+                <Switch
+                  checked={onlyWithSidecar ? true : restoreSidecar}
+                  disabled={onlyWithSidecar}
+                  onCheckedChange={setRestoreSidecar}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2 border-t border-line pt-2.5">
+                <div>
+                  <div className="text-xs font-medium text-fg">
+                    仅导入带 .refbox.json 的图片
+                  </div>
+                  <div className="text-[11px] text-muted">
+                    自动跳过未打标的杂图，只同步已标记资产
+                  </div>
+                </div>
+                <Switch
+                  checked={onlyWithSidecar}
+                  onCheckedChange={(v) => {
+                    setOnlyWithSidecar(v);
+                    if (v) setRestoreSidecar(true);
+                  }}
+                />
               </div>
             </div>
 

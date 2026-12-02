@@ -17,6 +17,7 @@ import {
   saveQuickTagsConfig,
 } from "@/lib/quick-tags-client";
 import { getCategoryMeta } from "@/components/labels";
+import { TagTaxonomyPanel } from "./tag-taxonomy-panel";
 import { cn } from "@/lib/utils";
 
 type DragPayload =
@@ -24,6 +25,7 @@ type DragPayload =
  | { source: "pool"; tag: string };
 
 export function TagsPanel() {
+  const [subTab, setSubTab] = React.useState<"quick" | "taxonomy">("quick");
  const [scope, setScope] = React.useState<string>("ALL");
   const [extraCategories, setExtraCategories] = React.useState<string[]>([]);
   const [draft, setDraft] = React.useState<QuickTagConfigMap>(() => getDefaultQuickTagsConfig());
@@ -256,6 +258,44 @@ export function TagsPanel() {
 
   return (
  <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border border-[#1f2735] bg-[#0c0f14] px-3.5 py-2.5">
+        <div className="inline-flex border border-[#2d384b] bg-[#07080b] p-0.5">
+          <button
+            type="button"
+            onClick={() => setSubTab("quick")}
+            className={cn(
+              "px-3 py-1.5 text-xs font-medium transition-colors",
+              subTab === "quick"
+                ? "bg-[#e8be6a]/[0.14] text-[#e8be6a]"
+                : "text-[#8c98ab] hover:text-[#eef2f7]"
+            )}
+          >
+            快速标签栏
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab("taxonomy")}
+            className={cn(
+              "px-3 py-1.5 text-xs font-medium transition-colors",
+              subTab === "taxonomy"
+                ? "bg-[#e8be6a]/[0.14] text-[#e8be6a]"
+                : "text-[#8c98ab] hover:text-[#eef2f7]"
+            )}
+          >
+            标签体系与同义词
+          </button>
+        </div>
+        <span className="font-mono text-[11px] text-[#566173]">
+          {subTab === "quick"
+            ? "配置画廊次级快速标签栏顺序"
+            : "管理命名空间、父子层级、同义词别名与受控词表"}
+        </span>
+      </div>
+
+      {subTab === "taxonomy" ? (
+        <TagTaxonomyPanel />
+      ) : (
+        <>
       {/* Scope bar + Actions */}
  <div className="flex flex-wrap items-center justify-between gap-3 border border-[#1f2735] bg-[#0c0f14] p-3 rounded-none">
  <div className="flex flex-wrap items-center gap-1.5">
@@ -518,6 +558,8 @@ export function TagsPanel() {
           </div>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

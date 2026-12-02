@@ -88,10 +88,10 @@ export default function SetupPage() {
           <span className="swiss-mono">First-Run Studio Setup</span>
         </div>
         <h1 className="text-3xl font-bold tracking-[-0.03em] text-fg sm:text-4xl">
-          初始化你的视觉参考库
+          初始化站点
         </h1>
         <p className="mt-2 text-sm text-muted">
-          配置站点信息与注册策略，并创建首位管理员账号。所有设置稍后均可在管理后台调整。
+          设置站点信息与首位管理员，稍后可在后台修改。
         </p>
       </div>
 
@@ -99,7 +99,7 @@ export default function SetupPage() {
         <Card>
           <CardHeader>
             <CardTitle>站点配置</CardTitle>
-            <CardDescription>定义站点标识、新用户注册方式与初始示例数据</CardDescription>
+            <CardDescription>名称、注册策略与示例数据</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -158,9 +158,9 @@ export default function SetupPage() {
               <div className="flex items-start gap-3">
                 <Sparkles className="mt-0.5 size-4 shrink-0 text-accent" />
                 <div>
-                  <div className="text-sm font-medium text-fg">导入 Posewear 风格示例合集</div>
+                  <div className="text-sm font-medium text-fg">导入示例参考库</div>
                   <p className="text-xs text-muted">
-                    内置 12 张离线精绘参考图与中英双语提示词，覆盖姿势/服装/人物/场景/完整提示词
+                    内置 12 张参考图与双语提示词
                   </p>
                 </div>
               </div>
@@ -172,7 +172,6 @@ export default function SetupPage() {
         <Card>
           <CardHeader>
             <CardTitle>管理员账号</CardTitle>
-            <CardDescription>首位管理员拥有站点配置、用户与内容管理全部权限</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

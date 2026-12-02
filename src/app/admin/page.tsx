@@ -8,6 +8,7 @@ import {
   HardDrive,
   LayoutDashboard,
   ListTree,
+  Shield,
   Sliders,
   Sparkles,
   Tags,
@@ -24,6 +25,7 @@ import { StoragePanel } from "@/components/admin/storage-panel";
 import { ExternalArtworksPanel } from "@/components/admin/external-artworks-panel";
 import { AiProvidersPanel } from "@/components/admin/ai-providers-panel";
 import { UsersPanel } from "@/components/admin/users-panel";
+import { PermissionsPanel } from "@/components/admin/permissions-panel";
 import { InvitesPanel } from "@/components/admin/invites-panel";
 import { RoadmapPanel } from "@/components/admin/roadmap-panel";
 import { cn } from "@/lib/utils";
@@ -38,6 +40,7 @@ type AdminTab =
   | "tags"
   | "settings"
   | "users"
+  | "permissions"
   | "invites"
   | "roadmap";
 
@@ -55,6 +58,7 @@ const NAV_ITEMS: Array<{
   { id: "tags", label: "标签管理", sub: "Quick Tags", icon: Tags },
   { id: "settings", label: "站点设置", sub: "Settings", icon: Sliders },
   { id: "users", label: "用户管理", sub: "Users", icon: Users },
+  { id: "permissions", label: "权限管理", sub: "RBAC / PAT", icon: Shield },
   { id: "invites", label: "邀请码", sub: "Invites", icon: Ticket },
   { id: "roadmap", label: "路线预览", sub: "Phase 4", icon: Compass },
 ];
@@ -89,7 +93,7 @@ function AdminConsoleInner() {
     );
   }
   if (!isAdmin) {
-    return <ForbiddenGate description="当前账号为普通用户，无法访问站点管理后台。" />;
+    return <ForbiddenGate description="当前账号无管理后台权限。" />;
   }
 
   const STEP_BG = ["bg-g1", "bg-g2", "bg-g3", "bg-g4", "bg-g5"] as const;
@@ -185,6 +189,7 @@ function AdminConsoleInner() {
           {tab === "tags" && <TagsPanel />}
           {tab === "settings" && <SettingsPanel />}
           {tab === "users" && <UsersPanel />}
+          {tab === "permissions" && <PermissionsPanel />}
           {tab === "invites" && <InvitesPanel />}
           {tab === "roadmap" && <RoadmapPanel />}
         </section>

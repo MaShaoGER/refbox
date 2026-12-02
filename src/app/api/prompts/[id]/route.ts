@@ -8,6 +8,8 @@ import { getClientIp, getCurrentUser, logAudit, requireUser } from "@/lib/auth";
 import { handleRouteError, jsonError } from "@/lib/http";
 import {
   canEditPrompt,
+  canPublishWithVisibility,
+  canViewNsfw,
   canViewPrompt,
   syncMediaVisibility,
 } from "@/lib/permissions";
@@ -19,6 +21,7 @@ import {
   verifyMediaForPrompt,
 } from "@/lib/prompts-service";
 import { getPublicSiteSettings } from "@/lib/settings";
+import { deletePromptSidecar, syncPromptSidecar } from "@/lib/storage/sidecar";
 import { isPromptRowNsfw } from "@/lib/nsfw-query";
 
 export const dynamic = "force-dynamic";
@@ -62,10 +65,13 @@ export async function GET(
       );
     }
 
-    const includeNsfw = new URL(request.url).searchParams.get("includeNsfw") === "1";
+    const allowNsfw = canViewNsfw(user, site);
+    const includeNsfw = new URL(request.url).searchParams.get("includeNsfw") === "1" && allowNsfw;
     if (!includeNsfw && isPromptRowNsfw(row.id, Boolean(row.isNsfw))) {
       return jsonError(
-        "该参考包含 NSFW 内容，请开启全局 NSFW 显示开关后查看",
+        allowNsfw
+          ? "该参考包含 NSFW 内容，请开启全局 NSFW 显示开关后查看"
+          : "当前账号无权查看 NSFW 参考内容",
         403,
         "NSFW_HIDDEN"
       );
@@ -126,6 +132,9 @@ export async function PATCH(
       ];
 
       const nextVisibility = data.visibility ?? existing.visibility;
+      if (nextVisibility !== existing.visibility && !canPublishWithVisibility(user, nextVisibility)) {
+        return jsonError("当前账号无权将卡片设为该可见性", 403, "PERMISSION_DENIED");
+      }
       if (nextVisibility !== existing.visibility || data.coverMediaId !== undefined || data.extraMediaIds !== undefined) {
         const check = verifyMediaForPrompt(nextMediaIds, user, nextVisibility);
         if (!check.valid) {
@@ -182,6 +191,8 @@ export async function PATCH(
       ipAddress: getClientIp(request),
     });
 
+    await syncPromptSidecar(id);
+
     const item = getPromptByIdHydrated(id, auth.user);
     return NextResponse.json({ item });
   } catch (err) {
@@ -227,6 +238,8 @@ export async function DELETE(
       detail: { title: existing.title },
       ipAddress: getClientIp(request),
     });
+
+    await deletePromptSidecar(existing.coverMediaId, id);
 
     return NextResponse.json({ ok: true, id });
   } catch (err) {

@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { mediaAssets } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
+import { requirePatAuth } from "@/lib/pat";
 import {
   acquireOperationSlot,
   handleRouteError,
@@ -51,7 +52,15 @@ export async function GET(
       return jsonError("媒体资源不存在", 404, "NOT_FOUND");
     }
 
-    const user = await getCurrentUser();
+    let user = null;
+    const authHeader = request.headers.get("authorization");
+    if (authHeader && /^Bearer\s+/i.test(authHeader.trim())) {
+      const patAuth = await requirePatAuth(request, "media:read");
+      if (patAuth.error) return patAuth.error;
+      user = patAuth.user;
+    } else {
+      user = await getCurrentUser();
+    }
     const site = getPublicSiteSettings();
     if (!canViewMedia(user, asset, site)) {
       return jsonError(

@@ -4,6 +4,7 @@ import { getDb } from "@/db";
 import { personalAccessTokens, users } from "@/db/schema";
 import { toSafeUser } from "@/lib/auth";
 import { generateId, generateToken, sha256Hex } from "@/lib/crypto";
+import { hasPermission } from "@/lib/permissions";
 import type {
   PatScope,
   PersonalAccessTokenDTO,
@@ -13,7 +14,11 @@ import type {
 export const PAT_SCOPES: readonly PatScope[] = [
   "prompts:read",
   "prompts:write",
+  "media:read",
+  "media:write",
   "ai:generate",
+  "ai:assist",
+  "batch:write",
   "storage:import",
 ] as const;
 
@@ -29,15 +34,55 @@ export const PAT_SCOPE_LABELS: Record<
     label: "编辑参考库",
     description: "创建、修改与删除自己权限范围内的提示词卡片",
   },
+  "media:read": {
+    label: "读取媒体资源",
+    description: "通过 Bearer Token 访问权限范围内的原图与缩略图",
+  },
+  "media:write": {
+    label: "上传媒体资源",
+    description: "上传参考图片至存储源并生成缩略图",
+  },
   "ai:generate": {
-    label: "调用 AI 生图与辅助",
-    description: "发起生图任务、查询历史记录以及执行润色/反推/翻译",
+    label: "调用 AI 生图",
+    description: "发起生图任务与查询生图历史记录",
+  },
+  "ai:assist": {
+    label: "调用 AI 辅助",
+    description: "执行提示词润色、翻译、反推与识图整理",
+  },
+  "batch:write": {
+    label: "写入批量队列",
+    description: "向暂存审核队列推送批量采集与识图结果",
   },
   "storage:import": {
     label: "触发存储导入（仅管理员）",
     description: "通过 REST API 触发 S3 / WebDAV 批量扫描导入",
   },
 };
+
+export function canUserUsePatScope(user: SafeUser, scope: PatScope): boolean {
+  if (user.role === "ADMIN") return true;
+  if (!hasPermission(user, "patManage")) return false;
+  switch (scope) {
+    case "prompts:read":
+    case "media:read":
+      return hasPermission(user, "browsePublic") || hasPermission(user, "browseAuthOnly");
+    case "prompts:write":
+      return hasPermission(user, "createPrivate");
+    case "media:write":
+      return hasPermission(user, "createPrivate") || hasPermission(user, "batchImport");
+    case "ai:generate":
+      return hasPermission(user, "aiGenerate");
+    case "ai:assist":
+      return hasPermission(user, "aiAssist");
+    case "batch:write":
+      return hasPermission(user, "batchImport");
+    case "storage:import":
+      return false;
+    default:
+      return false;
+  }
+}
 
 const VALID_SCOPES = new Set<string>(PAT_SCOPES);
 
@@ -246,6 +291,16 @@ export async function requirePatAuth(
     };
   }
 
+  const safeUser = toSafeUser(row.user);
+  if (!hasPermission(safeUser, "patManage")) {
+    return {
+      error: NextResponse.json(
+        { error: "当前账号无权使用 PAT 令牌", code: "PERMISSION_DENIED" },
+        { status: 403 }
+      ),
+    };
+  }
+
   const scopes = parseScopesJson(row.pat.scopesJson);
   if (requiredScope && !scopes.includes(requiredScope)) {
     return {
@@ -258,6 +313,17 @@ export async function requirePatAuth(
       ),
     };
   }
+  if (requiredScope && !canUserUsePatScope(safeUser, requiredScope)) {
+    return {
+      error: NextResponse.json(
+        {
+          error: `当前账号权限不允许执行作用域操作：${requiredScope}`,
+          code: "PERMISSION_DENIED",
+        },
+        { status: 403 }
+      ),
+    };
+  }
 
   db.update(personalAccessTokens)
     .set({ lastUsedAt: now })
@@ -265,7 +331,7 @@ export async function requirePatAuth(
     .run();
 
   return {
-    user: toSafeUser(row.user),
+    user: safeUser,
     pat: toPatDTO({ ...row.pat, lastUsedAt: now }),
     scopes,
   };

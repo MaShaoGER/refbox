@@ -23,7 +23,8 @@ import {
   sha256Hex,
 } from "@/lib/crypto";
 import { ensureDataDirs, getThumbsDir, safeResolveUnder } from "@/lib/paths";
-import { canViewMedia, canViewPrompt } from "@/lib/permissions";
+import { canViewMedia, canViewPrompt, resolveUserPermissions } from "@/lib/permissions";
+import { getPublicSiteSettings } from "@/lib/settings";
 import { toMediaAssetDTO } from "@/lib/prompts-service";
 import {
   createDriverForSource,
@@ -318,30 +319,64 @@ export function listPersonalAiProviders(
   return rows.map((r) => toAiProviderDTO(r, usageMap.get(r.id) ?? 0));
 }
 
+function getUserAiAccessFlags(userId: string): {
+  allowShared: boolean;
+  allowPersonal: boolean;
+} {
+  const row = getDb()
+    .select({ role: users.role, permissionsJson: users.permissionsJson })
+    .from(users)
+    .where(eq(users.id, userId))
+    .get();
+  if (!row) {
+    return { allowShared: false, allowPersonal: false };
+  }
+  const perms = resolveUserPermissions(row.role, row.permissionsJson);
+  return {
+    allowShared: perms.aiSharedProvider,
+    allowPersonal: perms.aiPersonalProvider,
+  };
+}
+
+export function resolveEffectiveUserDailyQuota(
+  rawQuota: number,
+  siteDefault: number
+): number {
+  if (rawQuota < 0) return -1;
+  if (rawQuota > 0) return rawQuota;
+  return siteDefault < 0 ? -1 : siteDefault > 0 ? siteDefault : DEFAULT_DAILY_AI_QUOTA;
+}
+
 export function listAvailableProvidersForUser(
   userId: string,
-  task?: AiProviderTask
+  task?: AiProviderTask,
+  access?: { allowShared: boolean; allowPersonal: boolean }
 ): AvailableAiProviderOption[] {
   const db = getDb();
-  const personal = db
-    .select()
-    .from(aiProviders)
-    .where(
-      and(
-        eq(aiProviders.scope, "USER"),
-        eq(aiProviders.ownerId, userId),
-        eq(aiProviders.isEnabled, true)
-      )
-    )
-    .orderBy(desc(aiProviders.isDefault), aiProviders.createdAt)
-    .all();
+  const flags = access ?? getUserAiAccessFlags(userId);
+  const personal = flags.allowPersonal
+    ? db
+        .select()
+        .from(aiProviders)
+        .where(
+          and(
+            eq(aiProviders.scope, "USER"),
+            eq(aiProviders.ownerId, userId),
+            eq(aiProviders.isEnabled, true)
+          )
+        )
+        .orderBy(desc(aiProviders.isDefault), aiProviders.createdAt)
+        .all()
+    : [];
 
-  const globals = db
-    .select()
-    .from(aiProviders)
-    .where(and(eq(aiProviders.scope, "GLOBAL"), eq(aiProviders.isEnabled, true)))
-    .orderBy(desc(aiProviders.isDefault), aiProviders.createdAt)
-    .all();
+  const globals = flags.allowShared
+    ? db
+        .select()
+        .from(aiProviders)
+        .where(and(eq(aiProviders.scope, "GLOBAL"), eq(aiProviders.isEnabled, true)))
+        .orderBy(desc(aiProviders.isDefault), aiProviders.createdAt)
+        .all()
+    : [];
 
   const combined = [...personal, ...globals].filter((row) =>
     task ? providerMatchesTask(row.capability ?? "BOTH", task) : true
@@ -376,9 +411,25 @@ function getUsageToday(now: number, userId?: string): number {
 }
 
 export function getUserQuotaSummary(user: SafeUser): UserQuotaSummary {
-  const dailyQuota = user.dailyQuota || DEFAULT_DAILY_AI_QUOTA;
+  const site = getPublicSiteSettings();
+  const dailyQuota = resolveEffectiveUserDailyQuota(
+    user.dailyQuota,
+    site.defaultUserDailyAiQuota
+  );
   const usedToday = getUsageToday(Date.now(), user.id);
-  return { dailyQuota, usedToday, remainingToday: Math.max(0, dailyQuota - usedToday) };
+  if (dailyQuota < 0) {
+    return {
+      dailyQuota: -1,
+      usedToday,
+      remainingToday: -1,
+      unlimited: true,
+    };
+  }
+  return {
+    dailyQuota,
+    usedToday,
+    remainingToday: Math.max(0, dailyQuota - usedToday),
+  };
 }
 
 // Call inside an immediate write transaction so parallel requests share the same quota.
@@ -392,15 +443,16 @@ function reserveAiUsage(userId: string, id: string, now: number): void {
   if (current?.status !== "ACTIVE") {
     throw new AiServiceError("账号已停用", 403, "ACCOUNT_DISABLED");
   }
-  const limit = current.dailyQuota || DEFAULT_DAILY_AI_QUOTA;
-  if (getUsageToday(now, userId) >= limit) {
+  const site = getPublicSiteSettings();
+  const limit = resolveEffectiveUserDailyQuota(
+    current.dailyQuota,
+    site.defaultUserDailyAiQuota
+  );
+  if (limit > 0 && getUsageToday(now, userId) >= limit) {
     throw new AiServiceError(`今日共享 AI 配额（${limit} 次）已用完`, 429, "QUOTA_EXCEEDED");
   }
-  const configuredSiteLimit = Number(process.env.REFBOX_AI_DAILY_LIMIT);
-  const siteLimit = Number.isSafeInteger(configuredSiteLimit) && configuredSiteLimit > 0
-    ? configuredSiteLimit
-    : 100;
-  if (getUsageToday(now) >= siteLimit) {
+  const siteLimit = site.siteDailyAiQuota;
+  if (siteLimit > 0 && getUsageToday(now) >= siteLimit) {
     throw new AiServiceError("今日站点共享 AI 配额已用完", 429, "SITE_AI_QUOTA_EXCEEDED");
   }
   db.insert(aiUsage).values({ id, userId, createdAt: now }).run();
@@ -410,9 +462,13 @@ export function getUserProvidersPayload(
   user: SafeUser,
   task?: AiProviderTask
 ): AiProvidersResponse {
+  const access = {
+    allowShared: user.role === "ADMIN" || Boolean(user.permissions?.aiSharedProvider),
+    allowPersonal: user.role === "ADMIN" || Boolean(user.permissions?.aiPersonalProvider),
+  };
   return {
-    available: listAvailableProvidersForUser(user.id, task),
-    personal: listPersonalAiProviders(user.id),
+    available: listAvailableProvidersForUser(user.id, task, access),
+    personal: access.allowPersonal ? listPersonalAiProviders(user.id) : [],
     quota: getUserQuotaSummary(user),
   };
 }
@@ -756,6 +812,7 @@ export function resolveProviderForUser(
   requestedProviderId?: string
 ): DecryptedAiProvider {
   const db = getDb();
+  const access = getUserAiAccessFlags(userId);
 
   if (requestedProviderId) {
     const row = getAiProviderRow(requestedProviderId);
@@ -764,6 +821,12 @@ export function resolveProviderForUser(
     }
     if (row.scope === "USER" && row.ownerId !== userId) {
       throw new AiServiceError("无权使用该个人 AI 渠道", 403, "FORBIDDEN");
+    }
+    if (row.scope === "USER" && !access.allowPersonal) {
+      throw new AiServiceError("当前账号无权使用个人 AI 渠道", 403, "PERMISSION_DENIED");
+    }
+    if (row.scope === "GLOBAL" && !access.allowShared) {
+      throw new AiServiceError("当前账号无权使用站点共享 AI 渠道", 403, "PERMISSION_DENIED");
     }
     const capability = row.capability ?? "BOTH";
     if (!providerMatchesTask(capability, task)) {
@@ -779,34 +842,38 @@ export function resolveProviderForUser(
   }
 
   // Prefer user's personal providers (dedicated default > dedicated > BOTH default > BOTH), then global
-  const personalRows = db
-    .select()
-    .from(aiProviders)
-    .where(
-      and(
-        eq(aiProviders.scope, "USER"),
-        eq(aiProviders.ownerId, userId),
-        eq(aiProviders.isEnabled, true)
+  if (access.allowPersonal) {
+    const personalRows = db
+      .select()
+      .from(aiProviders)
+      .where(
+        and(
+          eq(aiProviders.scope, "USER"),
+          eq(aiProviders.ownerId, userId),
+          eq(aiProviders.isEnabled, true)
+        )
       )
-    )
-    .orderBy(desc(aiProviders.isDefault), aiProviders.createdAt)
-    .all();
+      .orderBy(desc(aiProviders.isDefault), aiProviders.createdAt)
+      .all();
 
-  const personalMatch = pickBestProviderForTask(personalRows, task);
-  if (personalMatch) {
-    return personalMatch;
+    const personalMatch = pickBestProviderForTask(personalRows, task);
+    if (personalMatch) {
+      return personalMatch;
+    }
   }
 
-  const globalRows = db
-    .select()
-    .from(aiProviders)
-    .where(and(eq(aiProviders.scope, "GLOBAL"), eq(aiProviders.isEnabled, true)))
-    .orderBy(desc(aiProviders.isDefault), aiProviders.createdAt)
-    .all();
+  if (access.allowShared) {
+    const globalRows = db
+      .select()
+      .from(aiProviders)
+      .where(and(eq(aiProviders.scope, "GLOBAL"), eq(aiProviders.isEnabled, true)))
+      .orderBy(desc(aiProviders.isDefault), aiProviders.createdAt)
+      .all();
 
-  const globalMatch = pickBestProviderForTask(globalRows, task);
-  if (globalMatch) {
-    return globalMatch;
+    const globalMatch = pickBestProviderForTask(globalRows, task);
+    if (globalMatch) {
+      return globalMatch;
+    }
   }
 
   throw new AiServiceError(
@@ -1755,6 +1822,80 @@ export function hasAvailableAiProviderForUser(
   task: AiProviderTask = "CHAT"
 ): boolean {
   return listAvailableProvidersForUser(userId, task).length > 0;
+}
+
+export async function captionBufferForBatch(params: {
+  actorUserId: string;
+  imageBuffer: Buffer;
+  mimeType: string;
+  providerId?: string;
+  modelId?: string;
+  extractMode?: "FULL" | "PERSON" | "OBJECT";
+  availableCategories?: Array<{ key: string; label: string }>;
+  preferredTags?: string[];
+  extraInstruction?: string;
+}): Promise<DriverAssistResult> {
+  return await withOperationLimit("ai", async () => {
+    const provider = resolveProviderForUser(
+      params.actorUserId,
+      "CHAT",
+      params.providerId
+    );
+    const modelId =
+      params.modelId?.trim() ||
+      provider.defaultModel ||
+      provider.models[0] ||
+      (provider.providerType === "GEMINI" ? "gemini-2.5-flash" : "gpt-4o-mini");
+    checkProviderModel(provider, modelId);
+
+    let prepared = params.imageBuffer;
+    let preparedMime = params.mimeType;
+    try {
+      const resized = await sharp(params.imageBuffer, {
+        limitInputPixels: MAX_IMAGE_PIXELS,
+      })
+        .rotate()
+        .resize({
+          width: 1280,
+          height: 1280,
+          fit: "inside",
+          withoutEnlargement: true,
+        })
+        .jpeg({ quality: 86 })
+        .toBuffer();
+      prepared = resized;
+      preparedMime = "image/jpeg";
+    } catch {
+      // keep original
+    }
+
+    if (provider.scope === "GLOBAL") {
+      getSqlite()
+        .transaction(() =>
+          reserveAiUsage(params.actorUserId, generateId(), Date.now())
+        )
+        .immediate();
+    }
+
+    const driverInput = {
+      action: "caption" as const,
+      modelId,
+      image: { buffer: prepared, mimeType: preparedMime },
+      extractMode: params.extractMode ?? "FULL",
+      availableCategories: params.availableCategories,
+      preferredTags: params.preferredTags,
+      extraInstruction: params.extraInstruction,
+    };
+
+    try {
+      if (provider.providerType === "GEMINI") {
+        return await assistWithGemini(provider, driverInput);
+      }
+      return await assistWithOpenAi(provider, driverInput);
+    } catch (err) {
+      throw new AiServiceError(formatAiError(err), 502, "AI_ASSIST_FAILED");
+    }
+  });
 }
 
 export async function tryAutoCaptionBufferForImport(params: {

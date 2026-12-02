@@ -535,8 +535,8 @@ export function ExploreGallery() {
   if (guestBlocked) {
     return (
       <LoginRequiredGate
-        title={`欢迎来到 ${site?.siteName ?? "RefBox"}`}
-        description="当前站点已开启私有浏览模式，请登录后探索参考库与提示词。"
+        title={site?.siteName ?? "RefBox"}
+        description="已开启私有模式，请登录后浏览。"
       />
     );
   }
@@ -578,7 +578,7 @@ export function ExploreGallery() {
             <span className="inline-flex size-6 items-center justify-center border border-line bg-g2 text-accent">
               <Lock className="size-3.5" />
             </span>
-            <span>公开参考免登录浏览 · 登录后可使用私有库与上传管理</span>
+            <span>公开参考免登录浏览 · 登录后可管理私有库</span>
           </div>
           <div className="flex items-center gap-2">
             <Button asChild variant="secondary" size="sm" className="h-8 text-xs">

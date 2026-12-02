@@ -1,3 +1,33 @@
+export function resolvePublicOrigin(request: Request): string {
+  const configured = process.env.REFBOX_PUBLIC_URL?.trim().replace(/\/+$/, "");
+  if (configured) {
+    return configured;
+  }
+
+  const forwardedHost = request.headers
+    .get("x-forwarded-host")
+    ?.split(",")[0]
+    ?.trim();
+  const host =
+    forwardedHost || request.headers.get("host")?.split(",")[0]?.trim();
+
+  const forwardedProto = request.headers
+    .get("x-forwarded-proto")
+    ?.split(",")[0]
+    ?.trim()
+    ?.toLowerCase();
+
+  if (host) {
+    const proto =
+      forwardedProto === "http" || forwardedProto === "https"
+        ? forwardedProto
+        : new URL(request.url).protocol.replace(/:$/, "") || "https";
+    return `${proto}://${host}`;
+  }
+
+  return new URL(request.url).origin;
+}
+
 export function buildOpenApiSpec(serverUrl: string) {
   return {
     openapi: "3.1.0",
@@ -12,7 +42,9 @@ export function buildOpenApiSpec(serverUrl: string) {
     tags: [
       { name: "Identity", description: "当前 Token 身份与配额查询" },
       { name: "Prompts", description: "提示词与参考卡片读写" },
-      { name: "Tags", description: "标签目录查询" },
+      { name: "Media", description: "媒体上传与鉴权读取" },
+      { name: "Batch", description: "批量暂存审核队列" },
+      { name: "Tags", description: "标签与分类目录查询" },
       { name: "AI", description: "AI 生图任务与提示词辅助" },
       { name: "Storage", description: "S3 / WebDAV 批量导入（管理员）" },
     ],
@@ -60,6 +92,7 @@ export function buildOpenApiSpec(serverUrl: string) {
             extraMediaIds: { type: "array", items: { type: "string" } },
             tags: { type: "array", items: { type: "string" } },
             isFeatured: { type: "boolean" },
+            isNsfw: { type: "boolean" },
           },
         },
         UpdatePromptBody: {
@@ -78,6 +111,29 @@ export function buildOpenApiSpec(serverUrl: string) {
             extraMediaIds: { type: "array", items: { type: "string" } },
             tags: { type: "array", items: { type: "string" } },
             isFeatured: { type: "boolean" },
+            isNsfw: { type: "boolean" },
+          },
+        },
+        BatchItemInput: {
+          type: "object",
+          required: ["mediaId"],
+          properties: {
+            mediaId: { type: "string" },
+            filename: { type: "string" },
+            relativePath: { type: ["string", "null"] },
+            batchId: { type: "string" },
+            batchName: { type: "string" },
+            category: { type: "string" },
+            visibility: { $ref: "#/components/schemas/Visibility" },
+            title: { type: "string" },
+            promptZh: { type: "string" },
+            promptEn: { type: "string" },
+            negativePrompt: { type: "string" },
+            notes: { type: "string" },
+            tags: { type: "array", items: { type: "string" } },
+            isNsfw: { type: "boolean" },
+            extractMode: { type: "string", enum: ["FULL", "PERSON", "OBJECT"] },
+            skipDuplicate: { type: "boolean", default: true },
           },
         },
         GenerateImageBody: {
@@ -166,6 +222,8 @@ export function buildOpenApiSpec(serverUrl: string) {
               schema: { $ref: "#/components/schemas/Visibility" },
             },
             { name: "mine", in: "query", schema: { type: "boolean" } },
+            { name: "includeNsfw", in: "query", schema: { type: "string", enum: ["0", "1"] } },
+            { name: "nsfwOnly", in: "query", schema: { type: "string", enum: ["0", "1"] } },
             {
               name: "sort",
               in: "query",
@@ -327,7 +385,7 @@ export function buildOpenApiSpec(serverUrl: string) {
       "/api/v1/ai/assist": {
         post: {
           tags: ["AI"],
-          summary: "AI 提示词润色、翻译或参考图反推（需要 ai:generate）",
+          summary: "AI 提示词润色、翻译或参考图反推（需要 ai:assist）",
           requestBody: {
             required: true,
             content: {
@@ -338,7 +396,114 @@ export function buildOpenApiSpec(serverUrl: string) {
           },
           responses: {
             "200": { description: "AI 辅助结果" },
+            "403": { description: "缺少 ai:assist 作用域或对应权限" },
             "429": { description: "超出每日共享 AI 配额或并发上限" },
+          },
+        },
+      },
+      "/api/v1/categories": {
+        get: {
+          tags: ["Tags"],
+          summary: "获取动态分类、热门标签与快捷标签目录（需要 prompts:read）",
+          responses: {
+            "200": { description: "分类与标签目录" },
+          },
+        },
+      },
+      "/api/v1/media/upload": {
+        post: {
+          tags: ["Media"],
+          summary: "上传单张图片并返回 mediaId（需要 media:write，支持 SHA-256 去重）",
+          requestBody: {
+            required: true,
+            content: {
+              "multipart/form-data": {
+                schema: {
+                  type: "object",
+                  required: ["file"],
+                  properties: {
+                    file: { type: "string", format: "binary" },
+                    visibility: { $ref: "#/components/schemas/Visibility" },
+                    deduplicate: { type: "boolean", default: true },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            "200": { description: "命中去重返回已有媒体资源" },
+            "201": { description: "上传成功" },
+          },
+        },
+      },
+      "/api/media/{id}": {
+        get: {
+          tags: ["Media"],
+          summary: "读取原图或缩略图（支持 Cookie 会话或 Bearer PAT media:read）",
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "string" } },
+            {
+              name: "variant",
+              in: "query",
+              schema: { type: "string", enum: ["original", "thumb"], default: "original" },
+            },
+          ],
+          responses: {
+            "200": { description: "图片二进制流" },
+            "401": { description: "未授权" },
+            "403": { description: "无权访问或缺少 media:read 作用域" },
+          },
+        },
+      },
+      "/api/v1/batch/items": {
+        get: {
+          tags: ["Batch"],
+          summary: "查询当前用户的暂存审核队列（需要 batch:write）",
+          parameters: [
+            {
+              name: "status",
+              in: "query",
+              schema: {
+                type: "string",
+                enum: ["ALL", "PENDING", "GENERATING", "READY", "FAILED", "PUBLISHED"],
+              },
+            },
+            { name: "page", in: "query", schema: { type: "integer", default: 1 } },
+            { name: "pageSize", in: "query", schema: { type: "integer", default: 60 } },
+          ],
+          responses: {
+            "200": { description: "暂存队列条目列表" },
+          },
+        },
+        post: {
+          tags: ["Batch"],
+          summary: "推送单条或小批次（<=20）图片/草稿至暂存审核队列（需要 batch:write）",
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  oneOf: [
+                    { $ref: "#/components/schemas/BatchItemInput" },
+                    {
+                      type: "object",
+                      required: ["items"],
+                      properties: {
+                        items: {
+                          type: "array",
+                          maxItems: 20,
+                          items: { $ref: "#/components/schemas/BatchItemInput" },
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+          responses: {
+            "201": { description: "写入暂存队列成功" },
+            "403": { description: "缺少 batch:write 作用域" },
           },
         },
       },

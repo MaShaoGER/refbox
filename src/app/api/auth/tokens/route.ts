@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getClientIp, logAudit, requireUser } from "@/lib/auth";
 import { handleRouteError, jsonError } from "@/lib/http";
-import { createUserPat, listUserPats } from "@/lib/pat";
+import { canUserUsePatScope, createUserPat, listUserPats, PAT_SCOPES } from "@/lib/pat";
+import { hasPermission } from "@/lib/permissions";
+import type { PatScope } from "@/types/api";
 
 export const dynamic = "force-dynamic";
 
@@ -13,14 +15,7 @@ const createPatSchema = z.object({
     .min(1, "请填写 Token 名称")
     .max(64, "Token 名称最多 64 字"),
   scopes: z
-    .array(
-      z.enum([
-        "prompts:read",
-        "prompts:write",
-        "ai:generate",
-        "storage:import",
-      ])
-    )
+    .array(z.enum(PAT_SCOPES as [PatScope, ...PatScope[]]))
     .min(1, "请至少选择一个权限作用域")
     .max(10),
   expiresInDays: z
@@ -36,6 +31,9 @@ export async function GET() {
   try {
     const auth = await requireUser();
     if (auth.error) return auth.error;
+    if (!hasPermission(auth.user, "patManage")) {
+      return jsonError("当前账号无权管理 Personal Access Token", 403, "PERMISSION_DENIED");
+    }
 
     const tokens = listUserPats(auth.user.id);
     return NextResponse.json({ tokens });
@@ -48,16 +46,19 @@ export async function POST(request: Request) {
   try {
     const auth = await requireUser();
     if (auth.error) return auth.error;
+    if (!hasPermission(auth.user, "patManage")) {
+      return jsonError("当前账号无权创建 Personal Access Token", 403, "PERMISSION_DENIED");
+    }
 
     const body = await request.json();
     const parsed = createPatSchema.parse(body);
 
-    if (
-      parsed.scopes.includes("storage:import") &&
-      auth.user.role !== "ADMIN"
-    ) {
+    const disallowedScope = parsed.scopes.find(
+      (scope) => !canUserUsePatScope(auth.user, scope)
+    );
+    if (disallowedScope) {
       return jsonError(
-        "仅管理员可签发包含 storage:import 作用域的 Token",
+        `当前账号权限不支持签发作用域：${disallowedScope}`,
         403,
         "FORBIDDEN"
       );

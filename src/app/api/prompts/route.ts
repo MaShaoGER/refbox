@@ -9,6 +9,8 @@ import { generateId } from "@/lib/crypto";
 import { handleRouteError, jsonError } from "@/lib/http";
 import {
   buildPromptVisibilityWhere,
+  canPublishWithVisibility,
+  canViewNsfw,
   syncMediaVisibility,
 } from "@/lib/permissions";
 import { buildPromptTagFilter, countMatchingPromptTags } from "@/lib/prompt-tag-filter";
@@ -19,6 +21,7 @@ import {
   verifyMediaForPrompt,
 } from "@/lib/prompts-service";
 import { getPublicSiteSettings } from "@/lib/settings";
+import { syncPromptSidecar } from "@/lib/storage/sidecar";
 import { buildNsfwExcludeWhere } from "@/lib/nsfw-query";
 import {
   VISIBILITIES,
@@ -68,7 +71,7 @@ export async function GET(request: Request) {
     const baseConditions: SQL[] = [];
     const visWhere = buildPromptVisibilityWhere(user, site);
     if (visWhere) baseConditions.push(visWhere);
-    const includeNsfw = url.searchParams.get("includeNsfw") === "1";
+    const includeNsfw = url.searchParams.get("includeNsfw") === "1" && canViewNsfw(user, site);
     if (!includeNsfw) {
       baseConditions.push(buildNsfwExcludeWhere());
     }
@@ -203,6 +206,17 @@ export async function POST(request: Request) {
 
     const site = getPublicSiteSettings();
     const visibility: Visibility = data.visibility ?? site.defaultVisibility;
+    if (!canPublishWithVisibility(auth.user, visibility)) {
+      return jsonError(
+        visibility === "PUBLIC"
+          ? "当前账号无权直接发布公开参考"
+          : visibility === "AUTH_ONLY"
+            ? "当前账号无权发布仅登录可见参考"
+            : "当前账号无权新建参考",
+        403,
+        "PERMISSION_DENIED"
+      );
+    }
 
     const coverMediaId = data.coverMediaId || null;
     const extraMediaIds = Array.from(
@@ -295,6 +309,8 @@ export async function POST(request: Request) {
       detail: { title: data.title, category: data.category, visibility },
       ipAddress: getClientIp(request),
     });
+
+    await syncPromptSidecar(id);
 
     const item = getPromptByIdHydrated(id, auth.user);
     return NextResponse.json({ item }, { status: 201 });

@@ -16,6 +16,7 @@ import type {
   CreatePatResponse,
   PatListResponse,
   PatScope,
+  PermissionKey,
   PersonalAccessTokenDTO,
 } from "@/types/api";
 import { api, errorMessage } from "@/hooks/api";
@@ -47,39 +48,78 @@ const SCOPE_OPTIONS: Array<{
   label: string;
   description: string;
   adminOnly?: boolean;
+  requiredPerms?: PermissionKey[];
 }> = [
   {
- value: "prompts:read",
- label: "prompts:read",
- description: "浏览、检索提示词卡片与标签目录",
+    value: "prompts:read",
+    label: "prompts:read",
+    description: "浏览、检索提示词卡片与标签目录",
+    requiredPerms: ["browsePublic", "browseAuthOnly"],
   },
   {
- value: "prompts:write",
- label: "prompts:write",
- description: "新建、编辑或删除自己的参考卡片",
+    value: "prompts:write",
+    label: "prompts:write",
+    description: "新建、编辑或删除自己的参考卡片",
+    requiredPerms: ["createPrivate"],
   },
   {
- value: "ai:generate",
- label: "ai:generate",
- description: "调用 AI 生图、润色/反推与查询历史任务",
+    value: "media:read",
+    label: "media:read",
+    description: "通过 Bearer Token 访问权限范围内的原图与缩略图",
+    requiredPerms: ["browsePublic", "browseAuthOnly"],
   },
   {
- value: "storage:import",
- label: "storage:import",
- description: "触发 S3 / WebDAV 批量扫描导入（仅管理员）",
+    value: "media:write",
+    label: "media:write",
+    description: "上传参考图片至存储源并生成缩略图",
+    requiredPerms: ["createPrivate", "batchImport"],
+  },
+  {
+    value: "ai:generate",
+    label: "ai:generate",
+    description: "调用 AI 生图并查询生图历史任务",
+    requiredPerms: ["aiGenerate"],
+  },
+  {
+    value: "ai:assist",
+    label: "ai:assist",
+    description: "调用 AI 润色、翻译、反推与识图整理",
+    requiredPerms: ["aiAssist"],
+  },
+  {
+    value: "batch:write",
+    label: "batch:write",
+    description: "推送本地采集图片与识图结果至暂存审核队列",
+    requiredPerms: ["batchImport"],
+  },
+  {
+    value: "storage:import",
+    label: "storage:import",
+    description: "触发 S3 / WebDAV 批量扫描导入（仅管理员）",
     adminOnly: true,
   },
 ];
 
 const EXPIRY_OPTIONS: Array<{ value: string; label: string }> = [
- { value: "30", label: "30 天" },
- { value: "90", label: "90 天" },
- { value: "365", label: "365 天" },
- { value: "never", label: "永不过期" },
+  { value: "30", label: "30 天" },
+  { value: "90", label: "90 天" },
+  { value: "365", label: "365 天" },
+  { value: "never", label: "永不过期" },
 ];
 
 export function PersonalAccessTokensSection() {
-  const { isAdmin } = useAuth();
+  const { user, isAdmin } = useAuth();
+  const canManagePat = isAdmin || Boolean(user?.permissions?.patManage ?? true);
+  const canSelectScope = React.useCallback(
+    (opt: (typeof SCOPE_OPTIONS)[number]) => {
+      if (isAdmin) return true;
+      if (opt.adminOnly) return false;
+      if (!canManagePat) return false;
+      if (!opt.requiredPerms || opt.requiredPerms.length === 0) return true;
+      return opt.requiredPerms.some((k) => Boolean(user?.permissions?.[k]));
+    },
+    [isAdmin, canManagePat, user]
+  );
   const [tokens, setTokens] = React.useState<PersonalAccessTokenDTO[]>([]);
   const [loading, setLoading] = React.useState(true);
 
@@ -184,14 +224,14 @@ export function PersonalAccessTokensSection() {
         <div>
  <CardTitle className="flex items-center gap-2">
  <Bot className="size-4 text-accent" />
-            外部 AI Agent 访问令牌（PAT）
+            访问令牌（PAT）
           </CardTitle>
           <CardDescription>
- 签发 Personal Access Token 以供外部脚本或 AI Agent 通过{" "}
- <code className="rounded-none bg-g2 px-1 py-0.5 text-[11px] text-fg">
+            外部脚本或 Agent 通过{" "}
+            <code className="rounded-none bg-g2 px-1 py-0.5 text-[11px] text-fg">
               /api/v1/*
- </code>{" "}
-            安全访问参考库与生图能力。
+            </code>{" "}
+            调用参考库与生图。
           </CardDescription>
         </div>
  <div className="flex flex-wrap items-center gap-2">
@@ -202,11 +242,13 @@ export function PersonalAccessTokensSection() {
             </a>
           </Button>
           <Button
- variant="accent"
- size="sm"
+            variant="accent"
+            size="sm"
+            disabled={!canManagePat}
             onClick={() => setCreateOpen(true)}
+            title={canManagePat ? undefined : "当前账号无权创建 PAT 令牌"}
           >
- <Plus className="size-3.5" />
+            <Plus className="size-3.5" />
             新建 Token
           </Button>
         </div>
@@ -218,7 +260,7 @@ export function PersonalAccessTokensSection() {
  <div className="flex items-start justify-between gap-3">
  <div className="flex items-center gap-2 text-xs font-medium text-accent">
  <ShieldAlert className="size-4 shrink-0" />
-                <span>请立即保存此令牌，关闭或刷新页面后将无法再次查看完整明文</span>
+                <span>请立即保存令牌，关闭后无法再次查看明文</span>
               </div>
               <button
  type="button"
@@ -248,14 +290,18 @@ export function PersonalAccessTokensSection() {
           </div>
         )}
 
-        {loading ? (
+        {!canManagePat ? (
+          <div className="rounded-none border border-dashed border-line bg-white/[0.015] px-4 py-7 text-center text-xs text-muted">
+            无 PAT 权限，请联系管理员开启。
+          </div>
+        ) : loading ? (
  <div className="flex flex-col gap-2.5">
  <Skeleton className="h-16 w-full rounded-none" />
  <Skeleton className="h-16 w-full rounded-none" />
           </div>
         ) : tokens.length === 0 ? (
  <div className="rounded-none border border-dashed border-line bg-white/[0.015] px-4 py-7 text-center text-xs text-muted">
-            尚未创建任何外部访问令牌。点击右上角「新建 Token」为你的 AI Agent 授权。
+            暂无访问令牌
           </div>
         ) : (
  <div className="flex flex-col gap-2.5">
@@ -333,9 +379,9 @@ export function PersonalAccessTokensSection() {
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
  <DialogContent size="md">
           <DialogHeader>
-            <DialogTitle>新建 Personal Access Token</DialogTitle>
+            <DialogTitle>新建访问令牌</DialogTitle>
             <DialogDescription>
-              为外部 AI Agent 或自动化脚本分配最小必要权限作用域。
+              按需勾选最小权限作用域。
             </DialogDescription>
           </DialogHeader>
 
@@ -371,23 +417,34 @@ export function PersonalAccessTokensSection() {
  <div className="flex flex-col gap-2">
                 {SCOPE_OPTIONS.filter((opt) => !opt.adminOnly || isAdmin).map(
                   (opt) => {
-                    const checked = selectedScopes.includes(opt.value);
+                    const allowed = canSelectScope(opt);
+                    const checked = allowed && selectedScopes.includes(opt.value);
                     return (
                       <label
                         key={opt.value}
- className="flex cursor-pointer items-start gap-3 rounded-none border border-line bg-g0 p-3 transition hover:border-line"
+                        className={`flex items-start gap-3 rounded-none border border-line bg-g0 p-3 transition ${
+                          allowed
+                            ? "cursor-pointer hover:border-line"
+                            : "cursor-not-allowed opacity-50"
+                        }`}
                       >
                         <input
- type="checkbox"
+                          type="checkbox"
                           checked={checked}
+                          disabled={!allowed}
                           onChange={() => toggleScope(opt.value)}
- className="mt-0.5 size-4 accent-accent-400"
+                          className="mt-0.5 size-4 accent-accent-400"
                         />
- <div className="min-w-0 flex-1">
- <div className="font-mono text-xs font-medium text-fg">
+                        <div className="min-w-0 flex-1">
+                          <div className="font-mono text-xs font-medium text-fg">
                             {opt.label}
+                            {!allowed && (
+                              <span className="ml-2 text-[10px] text-danger">
+                                （账号无此权限）
+                              </span>
+                            )}
                           </div>
- <div className="mt-0.5 text-[11px] text-muted">
+                          <div className="mt-0.5 text-[11px] text-muted">
                             {opt.description}
                           </div>
                         </div>

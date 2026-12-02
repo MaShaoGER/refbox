@@ -19,6 +19,8 @@ const importSchema = z.object({
   skipExisting: z.boolean().optional().default(true),
   generateThumbs: z.boolean().optional().default(true),
   autoTagWithAi: z.boolean().optional().default(false),
+  restoreSidecar: z.boolean().optional().default(true),
+  onlyWithSidecar: z.boolean().optional().default(false),
   maxFiles: z.number().int().min(1).max(200).optional(),
 });
 
@@ -48,6 +50,8 @@ export async function POST(
           skipExisting: parsed.skipExisting,
           generateThumbs: parsed.generateThumbs,
           autoTagWithAi: parsed.autoTagWithAi,
+          restoreSidecar: parsed.restoreSidecar,
+          onlyWithSidecar: parsed.onlyWithSidecar,
           maxFiles: parsed.maxFiles,
           actorUserId: user.id,
         });

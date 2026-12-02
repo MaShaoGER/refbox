@@ -181,9 +181,9 @@ export function ReferencePickerModal({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="xl" className="h-[min(84dvh,760px)]">
         <DialogHeader>
-          <DialogTitle>为「{slotLabel}」选择或上传参考图</DialogTitle>
+          <DialogTitle>选择参考图 · {slotLabel}</DialogTitle>
           <DialogDescription>
-            可从参考库直接选用，也可点击右上角「本地上传」直接传图添加。
+            从参考库选择，或直接本地上传。
           </DialogDescription>
         </DialogHeader>
 

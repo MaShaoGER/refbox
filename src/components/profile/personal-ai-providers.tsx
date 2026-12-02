@@ -143,10 +143,10 @@ export function PersonalAiProvidersSection() {
         <div>
  <CardTitle className="flex items-center gap-2">
  <Sparkles className="size-4 text-accent" />
-            共享 AI 配额与个人渠道
+            AI 配额与个人渠道
           </CardTitle>
           <CardDescription>
-            共享渠道的生图和 AI 辅助共用每日配额。个人渠道使用自己的密钥。
+            共享渠道计入每日配额，个人渠道不计配额。
           </CardDescription>
         </div>
  <div className="flex flex-wrap items-center gap-2">
@@ -182,7 +182,9 @@ export function PersonalAiProvidersSection() {
               <div>
  <span className="text-muted">今日全局配额：</span>
  <span className="font-medium text-fg tabular-nums">
-                  {quota.usedToday} / {quota.dailyQuota} 次（剩余 {quota.remainingToday} 次）
+                  {quota.unlimited || quota.dailyQuota < 0
+                    ? `今日已用 ${quota.usedToday} 次 · 不限`
+                    : `${quota.usedToday} / ${quota.dailyQuota} 次（剩余 ${quota.remainingToday} 次）`}
                 </span>
               </div>
               <div>
@@ -233,8 +235,8 @@ export function PersonalAiProvidersSection() {
  <div className="flex flex-col items-center gap-2 rounded-none border border-dashed border-line bg-white/[0.015] px-4 py-8 text-center">
  <p className="text-xs text-muted">
               {globalCount > 0
- ? "你尚未添加个人专属 API 渠道，当前默认可直接使用站点全局 AI 渠道。"
- : "尚未配置任何个人渠道。添加自己的 Gemini 或 OpenAI API Key 后即可随时生图与反推提示词。"}
+                ? "未添加个人渠道，当前使用站点默认渠道。"
+                : "暂无个人渠道，添加 Gemini 或 OpenAI Key 后即可生图与反推。"}
             </p>
             <Button
  size="sm"

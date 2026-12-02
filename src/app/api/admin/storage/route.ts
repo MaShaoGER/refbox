@@ -28,6 +28,14 @@ const webdavConfigSchema = z.object({
   basePath: z.string().trim().optional(),
 });
 
+const syncConfigSchema = z.object({
+  onlyTaggedSidecars: z.boolean().optional(),
+  autoSyncEnabled: z.boolean().optional(),
+  syncPaths: z.array(z.string().trim().min(1)).max(20).optional(),
+  recursive: z.boolean().optional(),
+  intervalMinutes: z.number().int().min(5).max(10080).optional(),
+});
+
 const createStorageSchema = z.discriminatedUnion("type", [
   z.object({
     name: z.string().trim().min(1, "请填写存储源名称").max(80),
@@ -35,6 +43,7 @@ const createStorageSchema = z.discriminatedUnion("type", [
     config: s3ConfigSchema,
     isDefault: z.boolean().optional(),
     isEnabled: z.boolean().optional(),
+    syncConfig: syncConfigSchema.optional(),
   }),
   z.object({
     name: z.string().trim().min(1, "请填写存储源名称").max(80),
@@ -42,6 +51,7 @@ const createStorageSchema = z.discriminatedUnion("type", [
     config: webdavConfigSchema,
     isDefault: z.boolean().optional(),
     isEnabled: z.boolean().optional(),
+    syncConfig: syncConfigSchema.optional(),
   }),
 ]);
 

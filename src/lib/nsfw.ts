@@ -1,4 +1,4 @@
-import type { QuickTagConfigMap } from "@/types/api";
+import type { QuickTagConfigMap, TagMeta } from "@/types/api";
 
 export const NSFW_TAG_KEYWORDS = [
   "nsfw",
@@ -33,14 +33,16 @@ export function isNsfwTagName(name: string): boolean {
 
 export function isPromptNsfw(item: {
   isNsfw?: boolean | null;
-  tags?: Array<{ name: string }>;
+  tags?: Array<{ name: string; meta?: TagMeta }>;
 }): boolean {
   if (item.isNsfw) return true;
-  return Boolean(item.tags?.some((tag) => isNsfwTagName(tag.name)));
+  return Boolean(
+    item.tags?.some((tag) => isNsfwTagName(tag.name) || Boolean(tag.meta?.isNsfw))
+  );
 }
 
-export function filterNsfwTags<T extends { name: string }>(list: T[]): T[] {
-  return list.filter((tag) => !isNsfwTagName(tag.name));
+export function filterNsfwTags<T extends { name: string; meta?: TagMeta }>(list: T[]): T[] {
+  return list.filter((tag) => !isNsfwTagName(tag.name) && !tag.meta?.isNsfw);
 }
 
 export function filterQuickTagsForNsfw(

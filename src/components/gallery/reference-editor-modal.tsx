@@ -575,7 +575,7 @@ export function ReferenceEditorModal({
                 : "新建视觉参考"}
           </DialogTitle>
           <DialogDescription>
-            上传参考图并整理中英双语提示词，支持调用 AI 反推提示词、润色与双语互译。
+            上传参考图并填写提示词，支持 AI 反推、润色与互译。
           </DialogDescription>
         </DialogHeader>
 

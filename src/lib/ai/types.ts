@@ -46,6 +46,9 @@ export interface DriverAssistInput {
   targetHint?: string;
   existingFields?: AssistExistingFields;
   contextFragments?: AssistContextFragment[];
+  availableCategories?: Array<{ key: string; label: string }>;
+  preferredTags?: string[];
+  extraInstruction?: string;
 }
 
 export interface DriverAssistResult {

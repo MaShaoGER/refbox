@@ -12,7 +12,11 @@ import {
 } from "@/lib/auth";
 import { generateId, hashPassword } from "@/lib/crypto";
 import { handleRouteError, jsonError } from "@/lib/http";
-import { getPublicSiteSettings, isInitialized } from "@/lib/settings";
+import {
+  getDefaultUserPermissions,
+  getPublicSiteSettings,
+  isInitialized,
+} from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
 
@@ -162,6 +166,7 @@ export async function POST(request: Request) {
         consumedInviteId = inviteRow.id;
       }
 
+      const defaultPermissionsJson = JSON.stringify(getDefaultUserPermissions());
       db.insert(users)
         .values({
           id: userId,
@@ -172,6 +177,7 @@ export async function POST(request: Request) {
           role: "USER",
           status: "ACTIVE",
           dailyQuota: 0,
+          permissionsJson: defaultPermissionsJson,
           avatarUrl: null,
           createdAt: now,
           updatedAt: now,

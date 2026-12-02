@@ -8,6 +8,7 @@ import {
   Eye,
   EyeOff,
   FolderHeart,
+  Layers,
   LogIn,
   LogOut,
   Menu,
@@ -98,7 +99,9 @@ export function Navbar() {
       code: "02",
       label: "工作台",
       color: "#FFC400",
-      active: pathname === "/workbench",
+      active:
+        pathname === "/workbench" ||
+        Boolean(pathname?.startsWith("/workbench/batch")),
     },
     {
       href: "/workbench/materials",
@@ -255,6 +258,14 @@ export function Navbar() {
                       我的参考
                     </Link>
                   </DropdownMenuItem>
+                  {(isAdmin || user.permissions?.batchImport) && (
+                    <DropdownMenuItem asChild>
+                      <Link href="/workbench/batch">
+                        <Layers />
+                        批量暂存
+                      </Link>
+                    </DropdownMenuItem>
+                  )}
                   {isAdmin && (
                     <DropdownMenuItem asChild>
                       <Link href="/admin">

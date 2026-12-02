@@ -10,8 +10,11 @@ import { handleRouteError, jsonError } from "@/lib/http";
 import { requirePatAuth } from "@/lib/pat";
 import {
   buildPromptVisibilityWhere,
+  canPublishWithVisibility,
+  canViewNsfw,
   syncMediaVisibility,
 } from "@/lib/permissions";
+import { buildNsfwExcludeWhere } from "@/lib/nsfw-query";
 import { buildPromptTagFilter } from "@/lib/prompt-tag-filter";
 import {
   getPromptByIdHydrated,
@@ -20,6 +23,7 @@ import {
   verifyMediaForPrompt,
 } from "@/lib/prompts-service";
 import { getPublicSiteSettings } from "@/lib/settings";
+import { syncPromptSidecar } from "@/lib/storage/sidecar";
 import {
   VISIBILITIES,
   type Visibility,
@@ -41,6 +45,7 @@ const createV1PromptSchema = z.object({
   extraMediaIds: z.array(z.string().trim()).max(12).optional().default([]),
   tags: z.array(z.string().trim()).max(20).optional().default([]),
   isFeatured: z.boolean().optional(),
+  isNsfw: z.boolean().optional(),
 });
 
 export async function GET(request: Request) {
@@ -66,6 +71,13 @@ export async function GET(request: Request) {
     const conditions: SQL[] = [];
     const visWhere = buildPromptVisibilityWhere(auth.user, site);
     if (visWhere) conditions.push(visWhere);
+    const includeNsfw = url.searchParams.get("includeNsfw") === "1" && canViewNsfw(auth.user, site);
+    const nsfwOnly = url.searchParams.get("nsfwOnly") === "1" && canViewNsfw(auth.user, site);
+    if (nsfwOnly) {
+      conditions.push(eq(prompts.isNsfw, true));
+    } else if (!includeNsfw) {
+      conditions.push(buildNsfwExcludeWhere());
+    }
 
     if (mineParam === "true" || mineParam === "1") {
       conditions.push(eq(prompts.authorId, auth.user.id));
@@ -155,6 +167,9 @@ export async function POST(request: Request) {
 
     const site = getPublicSiteSettings();
     const visibility: Visibility = data.visibility ?? site.defaultVisibility;
+    if (!canPublishWithVisibility(auth.user, visibility)) {
+      return jsonError("当前账号无权以此可见性发布参考卡片", 403, "PERMISSION_DENIED");
+    }
 
     const coverMediaId = data.coverMediaId || null;
     const extraMediaIds = Array.from(
@@ -201,6 +216,7 @@ export async function POST(request: Request) {
           sourceMeta: JSON.stringify({ patId: auth.pat.id }),
           authorId: auth.user.id,
           isFeatured,
+          isNsfw: Boolean(data.isNsfw),
           copyCount: 0,
           createdAt: now,
           updatedAt: now,
@@ -226,6 +242,8 @@ export async function POST(request: Request) {
       },
       ipAddress: getClientIp(request),
     });
+
+    await syncPromptSidecar(id);
 
     const item = getPromptByIdHydrated(id, auth.user);
     return NextResponse.json({ item }, { status: 201 });

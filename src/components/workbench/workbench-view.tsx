@@ -19,7 +19,6 @@ import {
   ImageIcon,
   Languages,
   Layers,
-  Loader2,
   Maximize2,
   Plus,
   RefreshCw,
@@ -79,6 +78,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { cn } from "@/lib/utils";
 import { DURATION, EASE_EXIT, EASE_INDUSTRIAL } from "@/lib/motion";
 import { BeforeAfterSlider } from "./before-after-slider";
+import { GeneratingStage } from "./generating-stage";
 import { ReferencePickerModal } from "./reference-picker-modal";
 
 const MAX_FRAGMENTS = 12;
@@ -404,7 +404,7 @@ export function WorkbenchView() {
     return (
       <LoginRequiredGate
         title="AI 生图工作台"
-        description="登录后即可组合标签式提示词片段与可选参考图，配合画面提示词完成生成、改图与前后对比。"
+        description="登录后可使用多槽位参考组合生图、改图与前后对比。"
         next="/workbench"
       />
     );
@@ -796,16 +796,28 @@ export function WorkbenchView() {
         title="组合参考，生成画面。"
         actions={
           <div className="flex flex-wrap items-center gap-3">
+            {(user.role === "ADMIN" || user.permissions?.batchImport) && (
+              <Button asChild variant="secondary">
+                <Link href="/workbench/batch">
+                  <Layers />
+                  批量暂存
+                </Link>
+              </Button>
+            )}
             {quota && (
               <div className="flex h-11 items-center gap-2.5 border border-line bg-g1 px-4">
                 <span className="swiss-mono">Quota</span>
                 <span
                   className={cn(
                     "font-mono text-xs font-bold tabular-nums",
-                    quota.remainingToday === 0 ? "text-danger" : "text-accent"
+                    !quota.unlimited && quota.remainingToday === 0
+                      ? "text-danger"
+                      : "text-accent"
                   )}
                 >
-                  {quota.usedToday} / {quota.dailyQuota}
+                  {quota.unlimited || quota.dailyQuota < 0
+                    ? `${quota.usedToday} / ∞`
+                    : `${quota.usedToday} / ${quota.dailyQuota}`}
                 </span>
               </div>
             )}
@@ -1332,19 +1344,14 @@ export function WorkbenchView() {
               <span aria-hidden="true" className="pointer-events-none absolute -bottom-px -right-px z-10 size-[14px] border-b-2 border-r-2 border-accent" />
 
               {generating ? (
-                <div className="flex flex-col items-center gap-3 text-center">
-                  <div className="flex size-14 items-center justify-center border border-accent bg-g0 text-accent">
-                    <Loader2 className="size-6 animate-spin" />
-                  </div>
-                  <div>
-                    <p className="text-sm font-semibold text-fg">
-                      正在调用 {modelId || "AI 模型"} 生成图像…
-                    </p>
-                    <p className="mt-1 font-mono text-xs text-muted tabular-nums">
-                      ELAPSED {elapsedSec}S
-                    </p>
-                  </div>
-                </div>
+                <GeneratingStage
+                  modelId={modelId}
+                  modeLabel={modeBadgeLabel}
+                  aspectRatio={aspectRatio}
+                  elapsedSec={elapsedSec}
+                  progressPercent={progressPercent}
+                  refCount={attachedImageFragments.length}
+                />
               ) : activeJob?.status === "FAILED" ? (
                 <div className="flex max-w-md flex-col items-center gap-3 border border-danger bg-g0 p-6 text-center">
                   <AlertCircle className="size-7 text-danger" />

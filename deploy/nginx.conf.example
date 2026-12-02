@@ -41,7 +41,8 @@ server {
         proxy_pass http://127.0.0.1:3000;
     }
 
-    location = /api/media/upload {
+    # Cloudflare / CDN: bypass Bot/WAF challenges for /api/v1/* (PAT-authenticated API calls).
+    location ~ ^/api/(v1/)?(media/upload|batch/items)/?$ {
         client_max_body_size 16m;
         proxy_pass http://127.0.0.1:3000;
     }

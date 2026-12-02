@@ -141,6 +141,9 @@ export function buildAssistPrompts(input: {
   targetHint?: string;
   existingFields?: AssistExistingFields;
   contextFragments?: AssistContextFragment[];
+  availableCategories?: Array<{ key: string; label: string }>;
+  preferredTags?: string[];
+  extraInstruction?: string;
 }): { system: string; user: string } {
   const system =
     "You are an expert AI photography & visual prompt engineer for RefBox. Always reply with a single valid JSON object only (no markdown explanation outside JSON).";
@@ -150,6 +153,18 @@ export function buildAssistPrompts(input: {
       .map((part) => part?.trim())
       .filter(Boolean)
       .join("\n");
+    const categorySpec =
+      input.availableCategories && input.availableCategories.length > 0
+        ? `- category: choose the best matching key from [${input.availableCategories
+            .map((c) => `"${c.key}" (${c.label})`)
+            .join(", ")}]`
+        : '- category: one of "POSE", "OUTFIT", "SUBJECT", "EXPRESSION", "HAIR", "SCENE", "FULL"';
+    const tagGuidance =
+      input.preferredTags && input.preferredTags.length > 0
+        ? `- tags: array of 3-6 concise tags (without #); prefer matching existing site tags when appropriate: [${input.preferredTags
+            .slice(0, 40)
+            .join(", ")}]`
+        : "- tags: array of 3-6 concise Chinese/English tags (without #)";
     return {
       system,
       user: [
@@ -157,6 +172,9 @@ export function buildAssistPrompts(input: {
           ? "Analyze the attached reference image for an AI visual prompt library."
           : "Prepare an image generation draft for a visual prompt library. Prioritize the creator's description and use the attached image, when present, for visual context.",
         input.action === "prepare" && idea ? `Creator description: ${idea}` : "",
+        input.extraInstruction?.trim()
+          ? `Additional user instruction: ${input.extraInstruction.trim()}`
+          : "",
         ...buildTargetExtractDirective(input),
         ...buildExistingFieldsDirective(input.existingFields),
         "Return a JSON object with exact keys:",
@@ -165,11 +183,11 @@ export function buildAssistPrompts(input: {
         "- clarificationQuestion: optional string in Chinese when needsClarification is true",
         "- clarificationCandidates: optional array of 2-4 concise Chinese target descriptions when needsClarification is true",
         "- title: concise Chinese title (4-18 chars) summarizing the shot or target",
-        '- category: one of "POSE", "OUTFIT", "SUBJECT", "EXPRESSION", "HAIR", "SCENE", "FULL"',
+        categorySpec,
         "- promptZh: rich, natural Chinese image generation prompt strictly respecting the extraction scope",
         "- promptEn: accurate English image generation prompt matching promptZh",
         "- negativePrompt: concise English negative prompt (e.g. lowres, blurry, extra fingers, watermark)",
-        "- tags: array of 3-6 concise Chinese/English tags (without #)",
+        tagGuidance,
       ]
         .filter(Boolean)
         .join("\n"),
@@ -269,9 +287,19 @@ export function extractJsonFromText(raw: string): Record<string, unknown> {
   throw new Error("无法从 AI 响应中解析结构化 JSON");
 }
 
-export function sanitizeCategory(val: unknown): PromptCategory | undefined {
+export function sanitizeCategory(
+  val: unknown,
+  allowedKeys?: readonly string[]
+): PromptCategory | undefined {
   if (typeof val === "string") {
-    const upper = val.trim().toUpperCase() as PromptCategory;
+    const trimmed = val.trim();
+    const upper = trimmed.toUpperCase() as PromptCategory;
+    if (allowedKeys && allowedKeys.length > 0) {
+      const exact = allowedKeys.find(
+        (k) => k === trimmed || k.toUpperCase() === upper
+      );
+      if (exact) return exact;
+    }
     if (VALID_CATEGORIES.has(upper)) return upper;
   }
   return undefined;
@@ -292,7 +320,11 @@ export function sanitizeTags(val: unknown): string[] | undefined {
 
 export function parseAssistResultPayload(
   rawText: string,
-  fallback: { promptZh?: string; promptEn?: string },
+  fallback: {
+    promptZh?: string;
+    promptEn?: string;
+    availableCategories?: Array<{ key: string; label: string }>;
+  },
   modelId: string
 ): DriverAssistResult {
   const parsed = extractJsonFromText(rawText);
@@ -302,13 +334,14 @@ export function parseAssistResultPayload(
         .map((x) => x.trim().slice(0, 60))
         .slice(0, 4)
     : undefined;
+  const allowedKeys = fallback.availableCategories?.map((c) => c.key);
 
   return {
     title:
       typeof parsed.title === "string"
         ? parsed.title.trim().slice(0, 100)
         : undefined,
-    category: sanitizeCategory(parsed.category),
+    category: sanitizeCategory(parsed.category, allowedKeys),
     promptZh:
       typeof parsed.promptZh === "string"
         ? parsed.promptZh.trim()

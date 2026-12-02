@@ -43,8 +43,8 @@ function RegisterForm() {
       <StudioGate
         icon={<Lock />}
         eyebrow="Registration Closed"
-        title="暂未开放自助注册"
-        description="当前站点仅允许管理员创建账号。如需加入，请联系站点管理员为您开通。"
+        title="暂未开放注册"
+        description="仅管理员可创建账号。"
         actions={
           <>
             <Button asChild variant="primary">
@@ -113,7 +113,7 @@ function RegisterForm() {
           注册 {site.siteName}
         </h1>
         <p className="mt-1.5 text-sm text-muted">
-          {needsInvite ? "受邀加入，请填写有效邀请码完成注册" : "创建账号以管理私有参考库与上传灵感"}
+          {needsInvite ? "需有效邀请码" : "创建账号"}
         </p>
       </div>
 

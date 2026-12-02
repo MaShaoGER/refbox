@@ -8,7 +8,7 @@ import { encryptSecret } from "@/lib/crypto";
 
 export type RefBoxDb = BetterSQLite3Database<typeof schema>;
 
-const CURRENT_SCHEMA_VERSION = 8;
+const CURRENT_SCHEMA_VERSION = 11;
 
 interface DbContainer {
   dbPath: string;
@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS users (
   role TEXT NOT NULL DEFAULT 'USER',
   status TEXT NOT NULL DEFAULT 'ACTIVE',
   daily_quota INTEGER NOT NULL DEFAULT 0,
+  permissions_json TEXT,
   avatar_url TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
@@ -73,6 +74,10 @@ CREATE TABLE IF NOT EXISTS storage_sources (
   config_encrypted TEXT NOT NULL,
   is_default INTEGER NOT NULL DEFAULT 0,
   is_enabled INTEGER NOT NULL DEFAULT 1,
+  sync_config_json TEXT NOT NULL DEFAULT '{}',
+  last_synced_at INTEGER,
+  last_sync_status TEXT,
+  last_sync_summary TEXT,
   last_tested_at INTEGER,
   last_test_status TEXT,
   last_test_message TEXT,
@@ -96,6 +101,7 @@ CREATE TABLE IF NOT EXISTS media_assets (
 );
 CREATE INDEX IF NOT EXISTS idx_media_owner ON media_assets(owner_id);
 CREATE INDEX IF NOT EXISTS idx_media_visibility ON media_assets(visibility);
+CREATE INDEX IF NOT EXISTS idx_media_sha256 ON media_assets(sha256);
 
 CREATE TABLE IF NOT EXISTS prompts (
   id TEXT PRIMARY KEY NOT NULL,
@@ -122,6 +128,7 @@ CREATE TABLE IF NOT EXISTS prompts (
 CREATE INDEX IF NOT EXISTS idx_prompts_category ON prompts(category);
 CREATE INDEX IF NOT EXISTS idx_prompts_visibility ON prompts(visibility);
 CREATE INDEX IF NOT EXISTS idx_prompts_author ON prompts(author_id);
+CREATE INDEX IF NOT EXISTS idx_prompts_cover_media ON prompts(cover_media_id);
 CREATE INDEX IF NOT EXISTS idx_prompts_created_at ON prompts(created_at);
 
 CREATE TABLE IF NOT EXISTS tags (
@@ -129,8 +136,20 @@ CREATE TABLE IF NOT EXISTS tags (
   name TEXT NOT NULL UNIQUE,
   slug TEXT NOT NULL UNIQUE,
   color TEXT,
+  namespace TEXT,
+  parent_id TEXT REFERENCES tags(id) ON DELETE SET NULL,
+  meta_json TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS tag_aliases (
+  alias_key TEXT PRIMARY KEY NOT NULL,
+  alias TEXT NOT NULL,
+  tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
   created_at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_tag_aliases_tag_id ON tag_aliases(tag_id);
 
 CREATE TABLE IF NOT EXISTS prompt_tags (
   prompt_id TEXT NOT NULL REFERENCES prompts(id) ON DELETE CASCADE,
@@ -229,6 +248,38 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at);
+
+CREATE TABLE IF NOT EXISTS batch_import_items (
+  id TEXT PRIMARY KEY NOT NULL,
+  batch_id TEXT NOT NULL,
+  batch_name TEXT NOT NULL DEFAULT '',
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  media_id TEXT NOT NULL REFERENCES media_assets(id) ON DELETE CASCADE,
+  sha256 TEXT,
+  original_filename TEXT NOT NULL DEFAULT '',
+  relative_path TEXT,
+  status TEXT NOT NULL DEFAULT 'PENDING',
+  title TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT 'FULL',
+  visibility TEXT NOT NULL DEFAULT 'PRIVATE',
+  prompt_zh TEXT NOT NULL DEFAULT '',
+  prompt_en TEXT NOT NULL DEFAULT '',
+  negative_prompt TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  is_nsfw INTEGER NOT NULL DEFAULT 0,
+  extract_mode TEXT NOT NULL DEFAULT 'FULL',
+  ai_model_id TEXT,
+  error_message TEXT,
+  source_meta TEXT,
+  published_prompt_id TEXT REFERENCES prompts(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_batch_items_user_status ON batch_import_items(user_id, status, created_at);
+CREATE INDEX IF NOT EXISTS idx_batch_items_batch ON batch_import_items(batch_id);
+CREATE INDEX IF NOT EXISTS idx_batch_items_sha256 ON batch_import_items(sha256);
+CREATE INDEX IF NOT EXISTS idx_batch_items_media ON batch_import_items(media_id);
 `;
 
 function ensureDefaultLocalStorage(sqlite: Database.Database): void {
@@ -356,6 +407,97 @@ function ensureSchemaMigrations(sqlite: Database.Database): void {
       sqlite.exec(`
         CREATE INDEX IF NOT EXISTS idx_prompts_is_nsfw ON prompts(is_nsfw);
         PRAGMA user_version = 8;
+      `);
+    }
+    if (Number(sqlite.pragma("user_version", { simple: true })) < 9) {
+      const userColumns = sqlite.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>;
+      if (!userColumns.some(({ name }) => name === "permissions_json")) {
+        sqlite.exec("ALTER TABLE users ADD COLUMN permissions_json TEXT");
+      }
+      sqlite.exec(`PRAGMA user_version = 9;`);
+    }
+    if (Number(sqlite.pragma("user_version", { simple: true })) < 10) {
+      sqlite.exec(`
+        CREATE INDEX IF NOT EXISTS idx_media_sha256 ON media_assets(sha256);
+        CREATE INDEX IF NOT EXISTS idx_prompts_cover_media ON prompts(cover_media_id);
+        CREATE TABLE IF NOT EXISTS batch_import_items (
+          id TEXT PRIMARY KEY NOT NULL,
+          batch_id TEXT NOT NULL,
+          batch_name TEXT NOT NULL DEFAULT '',
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          media_id TEXT NOT NULL REFERENCES media_assets(id) ON DELETE CASCADE,
+          sha256 TEXT,
+          original_filename TEXT NOT NULL DEFAULT '',
+          relative_path TEXT,
+          status TEXT NOT NULL DEFAULT 'PENDING',
+          title TEXT NOT NULL DEFAULT '',
+          category TEXT NOT NULL DEFAULT 'FULL',
+          visibility TEXT NOT NULL DEFAULT 'PRIVATE',
+          prompt_zh TEXT NOT NULL DEFAULT '',
+          prompt_en TEXT NOT NULL DEFAULT '',
+          negative_prompt TEXT NOT NULL DEFAULT '',
+          notes TEXT NOT NULL DEFAULT '',
+          tags_json TEXT NOT NULL DEFAULT '[]',
+          is_nsfw INTEGER NOT NULL DEFAULT 0,
+          extract_mode TEXT NOT NULL DEFAULT 'FULL',
+          ai_model_id TEXT,
+          error_message TEXT,
+          source_meta TEXT,
+          published_prompt_id TEXT REFERENCES prompts(id) ON DELETE SET NULL,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_batch_items_user_status ON batch_import_items(user_id, status, created_at);
+        CREATE INDEX IF NOT EXISTS idx_batch_items_batch ON batch_import_items(batch_id);
+        CREATE INDEX IF NOT EXISTS idx_batch_items_sha256 ON batch_import_items(sha256);
+        CREATE INDEX IF NOT EXISTS idx_batch_items_media ON batch_import_items(media_id);
+        PRAGMA user_version = 10;
+      `);
+    }
+    if (Number(sqlite.pragma("user_version", { simple: true })) < 11) {
+      const tagColumns = sqlite
+        .prepare("PRAGMA table_info(tags)")
+        .all() as Array<{ name: string }>;
+      if (!tagColumns.some((c) => c.name === "namespace")) {
+        sqlite.exec("ALTER TABLE tags ADD COLUMN namespace TEXT");
+      }
+      if (!tagColumns.some((c) => c.name === "parent_id")) {
+        sqlite.exec("ALTER TABLE tags ADD COLUMN parent_id TEXT REFERENCES tags(id) ON DELETE SET NULL");
+      }
+      if (!tagColumns.some((c) => c.name === "meta_json")) {
+        sqlite.exec("ALTER TABLE tags ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'");
+      }
+      if (!tagColumns.some((c) => c.name === "updated_at")) {
+        sqlite.exec("ALTER TABLE tags ADD COLUMN updated_at INTEGER");
+      }
+
+      const sourceColumns = sqlite
+        .prepare("PRAGMA table_info(storage_sources)")
+        .all() as Array<{ name: string }>;
+      if (!sourceColumns.some((c) => c.name === "sync_config_json")) {
+        sqlite.exec("ALTER TABLE storage_sources ADD COLUMN sync_config_json TEXT NOT NULL DEFAULT '{}'");
+      }
+      if (!sourceColumns.some((c) => c.name === "last_synced_at")) {
+        sqlite.exec("ALTER TABLE storage_sources ADD COLUMN last_synced_at INTEGER");
+      }
+      if (!sourceColumns.some((c) => c.name === "last_sync_status")) {
+        sqlite.exec("ALTER TABLE storage_sources ADD COLUMN last_sync_status TEXT");
+      }
+      if (!sourceColumns.some((c) => c.name === "last_sync_summary")) {
+        sqlite.exec("ALTER TABLE storage_sources ADD COLUMN last_sync_summary TEXT");
+      }
+
+      sqlite.exec(`
+        CREATE INDEX IF NOT EXISTS idx_tags_namespace ON tags(namespace);
+        CREATE INDEX IF NOT EXISTS idx_tags_parent ON tags(parent_id);
+        CREATE TABLE IF NOT EXISTS tag_aliases (
+          alias_key TEXT PRIMARY KEY NOT NULL,
+          alias TEXT NOT NULL,
+          tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_tag_aliases_tag_id ON tag_aliases(tag_id);
+        PRAGMA user_version = 11;
       `);
     }
   }).immediate();

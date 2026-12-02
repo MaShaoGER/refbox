@@ -21,6 +21,7 @@ export const users = sqliteTable("users", {
     .notNull()
     .default("ACTIVE"),
   dailyQuota: integer("daily_quota").notNull().default(0),
+  permissionsJson: text("permissions_json"),
   avatarUrl: text("avatar_url"),
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
@@ -70,6 +71,10 @@ export const storageSources = sqliteTable("storage_sources", {
   configEncrypted: text("config_encrypted").notNull(),
   isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
   isEnabled: integer("is_enabled", { mode: "boolean" }).notNull().default(true),
+  syncConfigJson: text("sync_config_json").notNull().default("{}"),
+  lastSyncedAt: integer("last_synced_at"),
+  lastSyncStatus: text("last_sync_status"),
+  lastSyncSummary: text("last_sync_summary"),
   lastTestedAt: integer("last_tested_at"),
   lastTestStatus: text("last_test_status"),
   lastTestMessage: text("last_test_message"),
@@ -104,6 +109,7 @@ export const mediaAssets = sqliteTable(
   (table) => [
     index("idx_media_owner").on(table.ownerId),
     index("idx_media_visibility").on(table.visibility),
+    index("idx_media_sha256").on(table.sha256),
   ]
 );
 
@@ -154,6 +160,7 @@ export const prompts = sqliteTable(
       .where(sql`${table.sourceType} = 'GENERATED'`),
     index("idx_prompts_visibility").on(table.visibility),
     index("idx_prompts_author").on(table.authorId),
+    index("idx_prompts_cover_media").on(table.coverMediaId),
     index("idx_prompts_created_at").on(table.createdAt),
     index("idx_prompts_is_nsfw").on(table.isNsfw),
     uniqueIndex("idx_prompts_external_source_key").on(table.externalSourceKey),
@@ -175,13 +182,37 @@ export const promptCategories = sqliteTable("prompt_categories", {
   mergedInto: text("merged_into"),
 });
 
-export const tags = sqliteTable("tags", {
-  id: text("id").primaryKey(),
-  name: text("name").notNull().unique(),
-  slug: text("slug").notNull().unique(),
-  color: text("color"),
-  createdAt: integer("created_at").notNull(),
-});
+export const tags = sqliteTable(
+  "tags",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull().unique(),
+    slug: text("slug").notNull().unique(),
+    color: text("color"),
+    namespace: text("namespace"),
+    parentId: text("parent_id"),
+    metaJson: text("meta_json").notNull().default("{}"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at"),
+  },
+  (table) => [
+    index("idx_tags_namespace").on(table.namespace),
+    index("idx_tags_parent").on(table.parentId),
+  ]
+);
+
+export const tagAliases = sqliteTable(
+  "tag_aliases",
+  {
+    aliasKey: text("alias_key").primaryKey(),
+    alias: text("alias").notNull(),
+    tagId: text("tag_id")
+      .notNull()
+      .references(() => tags.id, { onDelete: "cascade" }),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [index("idx_tag_aliases_tag_id").on(table.tagId)]
+);
 
 export const promptTags = sqliteTable(
   "prompt_tags",
@@ -375,4 +406,64 @@ export const auditLogs = sqliteTable(
     createdAt: integer("created_at").notNull(),
   },
   (table) => [index("idx_audit_logs_created").on(table.createdAt)]
+);
+
+// Phase 6: Independent batch import staging queue
+export const batchImportItems = sqliteTable(
+  "batch_import_items",
+  {
+    id: text("id").primaryKey(),
+    batchId: text("batch_id").notNull(),
+    batchName: text("batch_name").notNull().default(""),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    mediaId: text("media_id")
+      .notNull()
+      .references(() => mediaAssets.id, { onDelete: "cascade" }),
+    sha256: text("sha256"),
+    originalFilename: text("original_filename").notNull().default(""),
+    relativePath: text("relative_path"),
+    status: text("status", {
+      enum: ["PENDING", "GENERATING", "READY", "FAILED", "PUBLISHED"],
+    })
+      .notNull()
+      .default("PENDING"),
+    title: text("title").notNull().default(""),
+    category: text("category").notNull().default("FULL"),
+    visibility: text("visibility", {
+      enum: ["PUBLIC", "AUTH_ONLY", "PRIVATE"],
+    })
+      .notNull()
+      .default("PRIVATE"),
+    promptZh: text("prompt_zh").notNull().default(""),
+    promptEn: text("prompt_en").notNull().default(""),
+    negativePrompt: text("negative_prompt").notNull().default(""),
+    notes: text("notes").notNull().default(""),
+    tagsJson: text("tags_json").notNull().default("[]"),
+    isNsfw: integer("is_nsfw", { mode: "boolean" }).notNull().default(false),
+    extractMode: text("extract_mode", {
+      enum: ["FULL", "PERSON", "OBJECT"],
+    })
+      .notNull()
+      .default("FULL"),
+    aiModelId: text("ai_model_id"),
+    errorMessage: text("error_message"),
+    sourceMeta: text("source_meta"),
+    publishedPromptId: text("published_prompt_id").references(() => prompts.id, {
+      onDelete: "set null",
+    }),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    index("idx_batch_items_user_status").on(
+      table.userId,
+      table.status,
+      table.createdAt
+    ),
+    index("idx_batch_items_batch").on(table.batchId),
+    index("idx_batch_items_sha256").on(table.sha256),
+    index("idx_batch_items_media").on(table.mediaId),
+  ]
 );

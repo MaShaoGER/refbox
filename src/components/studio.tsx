@@ -185,7 +185,7 @@ export function ForbiddenGate({ description }: { description?: string }) {
       icon={<ShieldAlert />}
       eyebrow="403 · Forbidden"
       title="无权访问"
-      description={description ?? "该区域仅对管理员开放。如需权限，请联系站点管理员。"}
+      description={description ?? "仅管理员可访问。"}
       actions={
         <Button asChild variant="secondary">
           <Link href="/">返回画廊</Link>

@@ -10,6 +10,7 @@ import type {
   S3StorageConfigInput,
   S3StorageConfigMasked,
   StorageSourceDTO,
+  StorageSyncConfig,
   StorageTestResponse,
   WebDavAuthType,
   WebDavStorageConfigInput,
@@ -140,6 +141,11 @@ export function StorageSourceDialog({
  const [name, setName] = React.useState("");
   const [isDefault, setIsDefault] = React.useState(false);
   const [isEnabled, setIsEnabled] = React.useState(true);
+  const [onlyTaggedSidecars, setOnlyTaggedSidecars] = React.useState(false);
+  const [autoSyncEnabled, setAutoSyncEnabled] = React.useState(false);
+  const [syncPathsRaw, setSyncPathsRaw] = React.useState("/");
+  const [syncRecursive, setSyncRecursive] = React.useState(true);
+  const [syncIntervalMinutes, setSyncIntervalMinutes] = React.useState(60);
   const [s3, setS3] = React.useState<S3FormState>(EMPTY_S3);
   const [dav, setDav] = React.useState<WebDavFormState>(EMPTY_WEBDAV);
   const [endpointHint, setEndpointHint] = React.useState(S3_PRESETS[0].placeholder);
@@ -158,6 +164,11 @@ export function StorageSourceDialog({
       setName(editing.name);
       setIsDefault(editing.isDefault);
       setIsEnabled(editing.isEnabled);
+      setOnlyTaggedSidecars(Boolean(editing.syncConfig?.onlyTaggedSidecars));
+      setAutoSyncEnabled(Boolean(editing.syncConfig?.autoSyncEnabled));
+      setSyncPathsRaw((editing.syncConfig?.syncPaths ?? ["/"]).join(", "));
+      setSyncRecursive(editing.syncConfig?.recursive !== false);
+      setSyncIntervalMinutes(editing.syncConfig?.intervalMinutes ?? 60);
  if (editing.type === "S3") {
         const cfg = editing.config as S3StorageConfigMasked;
         setS3({
@@ -187,6 +198,11 @@ export function StorageSourceDialog({
  setName("");
       setIsDefault(false);
       setIsEnabled(true);
+      setOnlyTaggedSidecars(false);
+      setAutoSyncEnabled(false);
+      setSyncPathsRaw("/");
+      setSyncRecursive(true);
+      setSyncIntervalMinutes(60);
       setS3(EMPTY_S3);
       setDav(EMPTY_WEBDAV);
     }
@@ -271,6 +287,23 @@ export function StorageSourceDialog({
       return;
     }
 
+    const buildSyncConfigPayload = (): StorageSyncConfig => {
+      const parsedPaths = syncPathsRaw
+        .split(/[,，\n]/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      const interval = Number.isFinite(syncIntervalMinutes)
+        ? Math.max(5, Math.min(10080, Math.round(syncIntervalMinutes)))
+        : 60;
+      return {
+        onlyTaggedSidecars,
+        autoSyncEnabled,
+        syncPaths: parsedPaths.length > 0 ? parsedPaths : ["/"],
+        recursive: syncRecursive,
+        intervalMinutes: interval,
+      };
+    };
+
     setBusy(true);
     try {
       if (editing) {
@@ -279,6 +312,7 @@ export function StorageSourceDialog({
           config: buildConfigPayload(),
           isDefault: isDefault || undefined,
           isEnabled: isDefault ? true : isEnabled,
+          syncConfig: buildSyncConfigPayload(),
         };
         const res = await api<{ source: StorageSourceDTO }>(
           `/api/admin/storage/${editing.id}`,
@@ -293,6 +327,7 @@ export function StorageSourceDialog({
           config: buildConfigPayload(),
           isDefault,
           isEnabled: isDefault ? true : isEnabled,
+          syncConfig: buildSyncConfigPayload(),
         };
         const res = await api<{ source: StorageSourceDTO }>(
  "/api/admin/storage",
@@ -316,7 +351,7 @@ export function StorageSourceDialog({
           <DialogHeader>
  <DialogTitle>{isEdit ? "编辑存储源" : "新增存储源"}</DialogTitle>
             <DialogDescription>
-              所有密钥与密码均采用 AES-256-GCM 加密落库，客户端代理访问绝不暴露后端凭证。
+              密钥加密保存，通过服务端代理访问。
             </DialogDescription>
           </DialogHeader>
 
@@ -617,6 +652,83 @@ export function StorageSourceDialog({
                   disabled={isDefault}
                   onCheckedChange={setIsEnabled}
                 />
+              </div>
+            </div>
+
+            {/* Sidecar Auto-Sync Settings */}
+            <div className="flex flex-col gap-3 rounded-none border border-line bg-g0 p-3.5">
+              <div className="text-xs font-semibold text-fg">
+                伴生元数据同步（.refbox.json）
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-medium text-fg">
+                      仅同步带 .refbox.json 的图片
+                    </div>
+                    <div className="text-[11px] text-muted">
+                      自动跳过未打标的散图
+                    </div>
+                  </div>
+                  <Switch
+                    checked={onlyTaggedSidecars}
+                    onCheckedChange={setOnlyTaggedSidecars}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-medium text-fg">
+                      开启定时自动同步
+                    </div>
+                    <div className="text-[11px] text-muted">
+                      按间隔自动拉取并增量合并
+                    </div>
+                  </div>
+                  <Switch
+                    checked={autoSyncEnabled}
+                    onCheckedChange={setAutoSyncEnabled}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field
+                  label="同步目录"
+                  htmlFor="ss-sync-paths"
+                  hint="逗号分隔，默认 /"
+                >
+                  <Input
+                    id="ss-sync-paths"
+                    value={syncPathsRaw}
+                    onChange={(e) => setSyncPathsRaw(e.target.value)}
+                    placeholder="/"
+                    className="font-mono text-xs"
+                  />
+                </Field>
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between rounded-none border border-line bg-g1 px-3 py-2">
+                    <span className="text-xs text-fg">递归子目录</span>
+                    <Switch
+                      checked={syncRecursive}
+                      onCheckedChange={setSyncRecursive}
+                    />
+                  </div>
+                  {autoSyncEnabled && (
+                    <Field label="同步间隔（分钟）" htmlFor="ss-sync-interval">
+                      <Input
+                        id="ss-sync-interval"
+                        type="number"
+                        min={5}
+                        max={10080}
+                        value={syncIntervalMinutes}
+                        onChange={(e) =>
+                          setSyncIntervalMinutes(Number(e.target.value) || 60)
+                        }
+                        className="font-mono text-xs"
+                      />
+                    </Field>
+                  )}
+                </div>
               </div>
             </div>
 

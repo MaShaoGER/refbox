@@ -19,6 +19,7 @@ import {
   runGenerationJob,
 } from "../src/lib/ai/service";
 import { toSafeUser } from "../src/lib/auth";
+import { updateAiAllowedOrigins } from "../src/lib/settings";
 import { getUploadsDir } from "../src/lib/paths";
 import { syncMediaVisibility } from "../src/lib/permissions";
 import { hydratePrompts, verifyMediaForPrompt } from "../src/lib/prompts-service";
@@ -51,8 +52,23 @@ function createUser(id: string, dailyQuota = 0) {
 
 it("checks provider origins and bounds AI responses", async (t) => {
   assert.equal(parseAiProviderUrl("https://api.openai.com/v1").origin, "https://api.openai.com");
+  assert.equal(parseAiProviderUrl("https://relay.example.test/v1").origin, "https://relay.example.test");
   assert.throws(() => parseAiProviderUrl("http://api.openai.com/v1"));
-  assert.throws(() => parseAiProviderUrl("https://unauthorized.example.test/v1"));
+  assert.throws(() => parseAiProviderUrl("https://127.0.0.1/v1"));
+  assert.throws(() => parseAiProviderUrl("https://relay.example.test/v1?foo=bar"));
+
+  // Strict whitelist mode via admin site setting
+  updateAiAllowedOrigins(["https://site-allowed.example.test"]);
+  try {
+    assert.equal(
+      parseAiProviderUrl("https://site-allowed.example.test/v1").origin,
+      "https://site-allowed.example.test"
+    );
+    assert.throws(() => parseAiProviderUrl("https://unauthorized.example.test/v1"), /出站白名单/);
+  } finally {
+    updateAiAllowedOrigins([]);
+  }
+
   process.env.REFBOX_AI_ALLOWED_ORIGINS = "https://provider.example.test";
   try {
     assert.equal(
@@ -63,7 +79,9 @@ it("checks provider origins and bounds AI responses", async (t) => {
     const mock = t.mock.method(globalThis, "fetch", async () =>
       new Response("fixture", { headers: { "Content-Length": String(25 * 1024 * 1024) } })
     );
-    await assert.rejects(fetchAiResponse("https://provider.example.test/v1/models", {}), /大小限制/);
+    const streamUrl = "https://provider.example.test/v1beta/models/gemini:streamGenerateContent?alt=sse";
+    await assert.rejects(fetchAiResponse(streamUrl, {}), /大小限制/);
+    assert.equal(String(mock.mock.calls[0]?.arguments[0]), streamUrl);
     assert.equal(mock.mock.calls[0]?.arguments[1]?.redirect, "error");
   } finally {
     delete process.env.REFBOX_AI_ALLOWED_ORIGINS;

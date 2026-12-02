@@ -9,9 +9,12 @@ import { handleRouteError, jsonError } from "@/lib/http";
 import { requirePatAuth } from "@/lib/pat";
 import {
   canEditPrompt,
+  canPublishWithVisibility,
+  canViewNsfw,
   canViewPrompt,
   syncMediaVisibility,
 } from "@/lib/permissions";
+import { isPromptRowNsfw } from "@/lib/nsfw-query";
 import {
   getPromptByIdHydrated,
   hydratePrompts,
@@ -20,6 +23,7 @@ import {
   verifyMediaForPrompt,
 } from "@/lib/prompts-service";
 import { getPublicSiteSettings } from "@/lib/settings";
+import { deletePromptSidecar, syncPromptSidecar } from "@/lib/storage/sidecar";
 
 export const dynamic = "force-dynamic";
 
@@ -37,6 +41,7 @@ const updateV1PromptSchema = z.object({
   extraMediaIds: z.array(z.string().trim()).max(12).optional(),
   tags: z.array(z.string().trim()).max(20).optional(),
   isFeatured: z.boolean().optional(),
+  isNsfw: z.boolean().optional(),
 });
 
 export async function GET(
@@ -57,6 +62,14 @@ export async function GET(
     const site = getPublicSiteSettings();
     if (!canViewPrompt(auth.user, row, site)) {
       return jsonError("无权查看该参考卡片", 403, "FORBIDDEN");
+    }
+    const allowNsfw = canViewNsfw(auth.user, site);
+    const includeNsfw = new URL(request.url).searchParams.get("includeNsfw") === "1" && allowNsfw;
+    if (isPromptRowNsfw(row.id, Boolean(row.isNsfw)) && !includeNsfw && !allowNsfw) {
+      return jsonError("当前账号无权查看 NSFW 参考内容", 403, "NSFW_HIDDEN");
+    }
+    if (isPromptRowNsfw(row.id, Boolean(row.isNsfw)) && !includeNsfw) {
+      return jsonError("该参考包含 NSFW 内容，请传入 includeNsfw=1 查看", 403, "NSFW_HIDDEN");
     }
 
     const item = hydratePrompts([row], auth.user)[0];
@@ -114,6 +127,9 @@ export async function PATCH(
       ];
 
       const nextVisibility = data.visibility ?? existing.visibility;
+      if (nextVisibility !== existing.visibility && !canPublishWithVisibility(user, nextVisibility)) {
+        return jsonError("当前账号无权将卡片设为该可见性", 403, "PERMISSION_DENIED");
+      }
       if (nextVisibility !== existing.visibility || data.coverMediaId !== undefined || data.extraMediaIds !== undefined) {
         const check = verifyMediaForPrompt(nextMediaIds, user, nextVisibility);
         if (!check.valid) {
@@ -143,6 +159,9 @@ export async function PATCH(
       if (data.isFeatured !== undefined && user.role === "ADMIN") {
         updates.isFeatured = data.isFeatured;
       }
+      if (data.isNsfw !== undefined) {
+        updates.isNsfw = data.isNsfw;
+      }
 
       db.update(prompts).set(updates).where(eq(prompts.id, id)).run();
 
@@ -166,6 +185,8 @@ export async function PATCH(
       detail: { visibility: nextVisibility, patId: auth.pat.id },
       ipAddress: getClientIp(request),
     });
+
+    await syncPromptSidecar(id);
 
     const item = getPromptByIdHydrated(id, auth.user);
     return NextResponse.json({ item });
@@ -212,6 +233,8 @@ export async function DELETE(
       detail: { title: existing.title, patId: auth.pat.id },
       ipAddress: getClientIp(request),
     });
+
+    await deletePromptSidecar(existing.coverMediaId, id);
 
     return NextResponse.json({ ok: true, id });
   } catch (err) {

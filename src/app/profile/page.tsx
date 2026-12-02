@@ -18,7 +18,7 @@ import { PersonalAiProvidersSection } from "@/components/profile/personal-ai-pro
 import { PersonalAccessTokensSection } from "@/components/profile/personal-access-tokens";
 
 export default function ProfilePage() {
-  const { user, loading, isAdmin, setUser, refresh } = useAuth();
+  const { user, site, loading, isAdmin, setUser, refresh } = useAuth();
 
   const [displayName, setDisplayName] = React.useState("");
   const [email, setEmail] = React.useState("");
@@ -41,7 +41,7 @@ export default function ProfilePage() {
     return (
       <LoginRequiredGate
         title="个人中心"
-        description="登录后可编辑个人资料、修改密码并管理自己的参考库。"
+        description="登录后管理资料与密钥。"
         next="/profile"
       />
     );
@@ -146,7 +146,13 @@ export default function ProfilePage() {
               <div>
                 <div className="swiss-mono">每日配额</div>
                 <div className="mt-1 font-mono font-semibold text-fg">
-                  {user.dailyQuota > 0 ? `${user.dailyQuota} 次/日` : "不限制"}
+                  {user.dailyQuota < 0
+                    ? "不限制"
+                    : user.dailyQuota > 0
+                      ? `${user.dailyQuota} 次/日`
+                      : site && site.defaultUserDailyAiQuota < 0
+                        ? "跟随站点默认（不限）"
+                        : `跟随站点默认（${site?.defaultUserDailyAiQuota ?? 20} 次/日）`}
                 </div>
               </div>
               <div>
@@ -169,7 +175,6 @@ export default function ProfilePage() {
                 <UserRound className="size-4 text-accent" />
                 基本信息
               </CardTitle>
-              <CardDescription>更新公开显示的昵称与登录邮箱</CardDescription>
             </CardHeader>
             <CardContent>
               <form onSubmit={handleSaveProfile} className="flex flex-col gap-4">
@@ -208,7 +213,6 @@ export default function ProfilePage() {
                 <KeyRound className="size-4 text-accent" />
                 修改密码
               </CardTitle>
-              <CardDescription>建议定期更换高强度密码保护私有参考库</CardDescription>
             </CardHeader>
             <CardContent>
               <form onSubmit={handleChangePassword} className="flex flex-col gap-4">

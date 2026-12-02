@@ -50,7 +50,7 @@ export function RoadmapPanel() {
     <div>
       <PanelHeader
  title="路线预览"
- description="Phase 2–4 已全部交付：多存储源、三槽位生图工作台与外部 Agent REST API 均已上线。"
+ description="当前版本功能交付状态。"
       />
 
  <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">

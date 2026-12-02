@@ -94,13 +94,16 @@ function CreateUserDialog({
     }
     setBusy(true);
     try {
+      const parsedQuota = parseInt(form.dailyQuota, 10);
       const body: AdminCreateUserRequest = {
         username: form.username.trim(),
         password: form.password,
         displayName: form.displayName.trim() || undefined,
         email: form.email.trim() || undefined,
         role: form.role,
-        dailyQuota: Math.max(0, parseInt(form.dailyQuota, 10) || 0),
+        dailyQuota: Number.isNaN(parsedQuota)
+          ? 0
+          : Math.max(-1, Math.min(100000, parsedQuota)),
       };
  const res = await api<{ user: AdminUserDTO | null }>("/api/admin/users", {
  method: "POST",
@@ -122,7 +125,7 @@ function CreateUserDialog({
  <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
           <DialogHeader>
             <DialogTitle>新建用户</DialogTitle>
-            <DialogDescription>由管理员直接开通账号，适用于「仅管理员开号」模式。</DialogDescription>
+            <DialogDescription>由管理员直接创建账号。</DialogDescription>
           </DialogHeader>
  <DialogBody className="grid grid-cols-1 gap-4 sm:grid-cols-2">
  <Field label="用户名" htmlFor="cu-username" required hint="3–32 位字母 / 数字 / _ / -">
@@ -172,11 +175,11 @@ function CreateUserDialog({
                 </SelectContent>
               </Select>
             </Field>
- <Field label="每日共享 AI 配额" htmlFor="cu-quota" hint={`0 使用站点默认值（${DEFAULT_DAILY_AI_QUOTA} 次/日）`}>
+ <Field label="每日共享 AI 配额" htmlFor="cu-quota" hint={`0 跟随站点默认（当前 ${DEFAULT_DAILY_AI_QUOTA} 次/日），-1 表示不限`}>
               <Input
  id="cu-quota"
  type="number"
-                min={0}
+                min={-1}
                 value={form.dailyQuota}
                 onChange={(e) => setForm({ ...form, dailyQuota: e.target.value })}
               />
@@ -297,7 +300,8 @@ function QuotaInput({
   React.useEffect(() => setDraft(String(value)), [value]);
 
   const commit = () => {
-    const n = Math.max(0, Math.min(100000, parseInt(draft, 10) || 0));
+    const parsed = parseInt(draft, 10);
+    const n = Number.isNaN(parsed) ? 0 : Math.max(-1, Math.min(100000, parsed));
     setDraft(String(n));
     if (n !== value) onCommit(n);
   };
@@ -306,7 +310,7 @@ function QuotaInput({
  <div className="relative w-24">
       <Input
  type="number"
-        min={0}
+        min={-1}
  aria-label="每日配额"
  className="h-8 pr-8 text-xs tabular-nums"
         value={draft}
@@ -535,7 +539,15 @@ export function UsersPanel() {
                             value={u.dailyQuota}
                             disabled={busy}
                             onCommit={(n) =>
-                              patchUser(u, { dailyQuota: n }, `已更新 ${u.username} 的配额为 ${n || DEFAULT_DAILY_AI_QUOTA} 次/日`)
+                              patchUser(
+                                u,
+                                { dailyQuota: n },
+                                n === -1
+                                  ? `已将 ${u.username} 的配额设为不限`
+                                  : n === 0
+                                    ? `已将 ${u.username} 的配额设为跟随站点默认`
+                                    : `已更新 ${u.username} 的配额为 ${n} 次/日`
+                              )
                             }
                           />
                         </td>
