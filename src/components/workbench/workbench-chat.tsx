@@ -12,7 +12,7 @@ import { workbenchReferenceKey } from "@/lib/ai/workbench-reference";
 import { cn } from "@/lib/utils";
 import type {
   AiAssistResponse, AssistContextFragment, AssistExistingFields, GenerationJobDTO,
-  GenerationJobsListResponse, MediaAssetDTO, WorkbenchAssistContext,
+  GenerationJobsListResponse, MediaAssetDTO, WorkbenchAssistContext, WorkbenchFragmentPatch,
 } from "@/types/api";
 
 const PAGE_SIZE = 20;
@@ -25,8 +25,10 @@ export interface ChatGeneration {
 
 export interface WorkbenchChatDraft {
   text: string;
+  language: "zh" | "en";
   negativePrompt?: string;
   references: NonNullable<AiAssistResponse["workbenchReferences"]>;
+  fragmentPatches?: WorkbenchFragmentPatch[];
   target?: GenerationJobDTO;
 }
 
@@ -86,14 +88,19 @@ function Suggestion({ turn, preview, adopted, disabled, onAdopt }: {
 }) {
   const [language, setLanguage] = React.useState<"zh" | "en">("zh");
   const result = turn.result;
-  if (!result || (!result.promptZh && !result.promptEn)) return null;
+  const patches = result?.fragmentPatches ?? [];
+  if (!result || (!result.promptZh && !result.promptEn && patches.length === 0)) return null;
   const draft: WorkbenchChatDraft = {
     text: (language === "zh" ? result.promptZh || result.promptEn : result.promptEn || result.promptZh).trim(),
+    language,
     negativePrompt: result.negativePrompt,
     references: result.workbenchReferences ?? [],
+    fragmentPatches: patches.length > 0 ? patches : undefined,
     target: turn.target,
   };
   const submission = preview(draft);
+  const hasBilingualScene = Boolean(result.promptZh && result.promptEn);
+  const hasBilingualPatch = patches.some((patch) => Boolean(patch.detailZh && patch.detailEn));
 
   return (
     <details open className="group/draft overflow-hidden rounded-2xl border border-line bg-g1 motion-safe:animate-card-in">
@@ -104,13 +111,31 @@ function Suggestion({ turn, preview, adopted, disabled, onAdopt }: {
         <ChevronDown className="size-4 shrink-0 text-muted transition-transform duration-200 ease-[var(--ease-out-expo)] group-open/draft:rotate-180" aria-hidden />
       </summary>
       <div className="space-y-4 border-t border-line px-3.5 py-3.5">
-        {result.promptZh && result.promptEn && (
+        {(hasBilingualScene || hasBilingualPatch) && (
           <div aria-label="提示词语言" className="inline-flex gap-0.5 rounded-lg bg-g0 p-0.5">
             <Button type="button" size="sm" variant="ghost" className={cn("h-7 rounded-md px-2.5", language === "zh" && "bg-g3 text-fg")} aria-pressed={language === "zh"} onClick={() => setLanguage("zh")}>中文</Button>
             <Button type="button" size="sm" variant="ghost" className={cn("h-7 rounded-md px-2.5", language === "en" && "bg-g3 text-fg")} aria-pressed={language === "en"} onClick={() => setLanguage("en")}>English</Button>
           </div>
         )}
-        <p className="max-h-52 overflow-y-auto whitespace-pre-wrap break-words text-sm leading-relaxed text-fg">{submission.prompt}</p>
+        {submission.prompt && (
+          <p className="max-h-52 overflow-y-auto whitespace-pre-wrap break-words text-sm leading-relaxed text-fg">{submission.prompt}</p>
+        )}
+        {patches.length > 0 && (
+          <div className="space-y-2 border-t border-line pt-3">
+            <p className="text-xs font-medium text-muted">将更新的参考图提示词</p>
+            <div className="space-y-1.5">
+              {patches.map((patch, index) => {
+                const detail = (language === "en" ? patch.detailEn || patch.detailZh : patch.detailZh || patch.detailEn || "").trim();
+                return (
+                  <div key={`${patch.uid ?? patch.roleKey}-${index}`} className="rounded-lg border border-line bg-g0 px-2.5 py-2 text-xs">
+                    <span className="font-medium text-accent">{patch.roleLabel || patch.roleKey}：</span>
+                    <span className="whitespace-pre-wrap break-words text-fg">{detail}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
         {submission.negativePrompt && <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-muted">负向提示词　{submission.negativePrompt}</p>}
         {submission.images.length > 0 && (
           <div className="space-y-2 border-t border-line pt-3">

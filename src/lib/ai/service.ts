@@ -2249,6 +2249,7 @@ function formatAssistResponse(
   providerName: string
 ): AiAssistResponse {
   return {
+    fragmentPatches: res.fragmentPatches,
     title: res.title,
     category:
       action === "prepare" ? resolveCategory(res.category ?? "FULL") : res.category,
@@ -2462,7 +2463,10 @@ export async function runAiAssistStream(params: {
   }
 
   const data = formatAssistResponse(input.action, res, provider.name);
-  if (workbench && (data.promptZh || data.promptEn)) {
+  if (
+    workbench &&
+    (data.promptZh || data.promptEn || (data.fragmentPatches && data.fragmentPatches.length > 0))
+  ) {
     const keys = [...new Set([...workbench.manuallySelectedReferenceKeys, ...res.referenceKeys ?? []])];
     data.workbenchReferences = keys.flatMap((key) => {
       const reference = workbench.referenceChoices.get(key);

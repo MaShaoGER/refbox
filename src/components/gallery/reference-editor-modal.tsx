@@ -32,6 +32,7 @@ import { useAuth } from "@/components/auth-provider";
 import { useNsfw } from "@/components/nsfw-provider";
 import { useCategoryCatalog } from "@/components/category-catalog";
 import { VISIBILITY_META } from "@/components/labels";
+import { UploadDisclaimer } from "@/components/upload-disclaimer";
 import {
   fileToDataUrl,
   streamAiAssist,
@@ -578,6 +579,8 @@ export function ReferenceEditorModal({
             上传参考图并填写提示词，支持 AI 反推、润色与互译。
           </DialogDescription>
         </DialogHeader>
+
+        <UploadDisclaimer className="shrink-0 border-x-0 border-t-0 px-6 py-2" />
 
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
           <DialogBody

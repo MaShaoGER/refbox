@@ -13,6 +13,7 @@ import type {
 import { api, errorMessage } from "@/hooks/api";
 import { useCategoryCatalog } from "@/components/category-catalog";
 import { useNsfw } from "@/components/nsfw-provider";
+import { UploadDisclaimer } from "@/components/upload-disclaimer";
 import { QUICK_TAGS_BY_CATEGORY } from "@/components/gallery/quick-tags";
 import { isNsfwTagName } from "@/lib/nsfw";
 import { cn } from "@/lib/utils";
@@ -242,6 +243,7 @@ export function ReferencePickerModal({
               </>
             )}
           </div>
+          {onUploadDirect && <UploadDisclaimer compact />}
 
           <div className="no-scrollbar flex items-center gap-1 overflow-x-auto">
             <button

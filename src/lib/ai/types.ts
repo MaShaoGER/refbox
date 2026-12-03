@@ -11,6 +11,7 @@ import type {
   PromptCategory,
   TargetExtractMode,
   TargetPoint,
+  WorkbenchFragmentPatch,
 } from "@/types/api";
 
 export interface InputReferenceImage {
@@ -68,6 +69,7 @@ export interface DriverAssistInput {
 
 export interface DriverAssistResult {
   referenceKeys?: string[];
+  fragmentPatches?: WorkbenchFragmentPatch[];
   title?: string;
   category?: PromptCategory;
   promptZh: string;

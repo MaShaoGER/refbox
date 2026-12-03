@@ -4,8 +4,10 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  BookOpen,
   Bookmark,
   ChevronDown,
+  ExternalLink,
   Eye,
   EyeOff,
   FolderHeart,
@@ -37,6 +39,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { openCreateReference } from "@/components/gallery/events";
+
+const DOCS_URL = "https://refbox-docs.mashao.top/";
 
 export function UserAvatar({
   name,
@@ -179,6 +183,16 @@ export function Navbar() {
               )}
             </Link>
           ))}
+          <a
+            href={DOCS_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="relative flex h-full items-center gap-2 border-r border-line px-5 text-[13px] text-muted transition-colors hover:bg-g1 hover:text-fg"
+          >
+            <BookOpen className="size-3.5 text-muted" aria-hidden />
+            <span>使用文档</span>
+            <ExternalLink className="size-3 opacity-60" aria-hidden />
+          </a>
         </nav>
 
         <div className="flex h-full items-center gap-2 px-4 sm:px-6 md:border-l md:border-line">
@@ -353,6 +367,18 @@ export function Navbar() {
                   <span>{l.label}</span>
                 </Link>
               ))}
+              <a
+                href={DOCS_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-between border-t border-line px-4 py-3 text-sm text-muted transition-colors hover:bg-g2 hover:text-fg"
+              >
+                <span className="flex items-center gap-3">
+                  <BookOpen className="size-4" aria-hidden />
+                  使用文档
+                </span>
+                <ExternalLink className="size-3.5 opacity-60" aria-hidden />
+              </a>
               {user && (
                 <Link
                   href="/collections"

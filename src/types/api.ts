@@ -912,10 +912,19 @@ export interface TargetPoint {
 }
 
 export interface AssistContextFragment {
+  uid?: string;
   roleKey: string;
   roleLabel: string;
   detail: string;
   hasImage?: boolean;
+}
+
+export interface WorkbenchFragmentPatch {
+  uid?: string;
+  roleKey: string;
+  roleLabel?: string;
+  detailZh: string;
+  detailEn?: string;
 }
 
 export interface AssistExistingFields {
@@ -958,6 +967,7 @@ export interface AiAssistRequest {
 
 export interface AiAssistResponse {
   workbenchReferences?: GenerationReferenceDTO[];
+  fragmentPatches?: WorkbenchFragmentPatch[];
   title?: string;
   category?: PromptCategory;
   promptZh: string;

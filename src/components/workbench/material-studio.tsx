@@ -8,6 +8,7 @@ import { FullScreenLoader, useAuth } from "@/components/auth-provider";
 import { useCategoryCatalog } from "@/components/category-catalog";
 import { emitPromptSaved } from "@/components/gallery/events";
 import { LoginRequiredGate, SectionHero } from "@/components/studio";
+import { UploadDisclaimer } from "@/components/upload-disclaimer";
 import { useSectionDotFeedback } from "@/components/section-dot-field";
 import {
   dataUrlToFile,
@@ -530,6 +531,7 @@ function MaterialForm() {
               onReset={inputHeight.reset}
               className="hidden lg:block"
             />
+            <UploadDisclaimer compact />
             <Field label="画面描述" htmlFor="material-idea">
               <Textarea id="material-idea" rows={3} maxLength={10000} disabled={Boolean(busy)}
                 placeholder="描述你想制作的画面，或从参考图开始"
@@ -728,6 +730,7 @@ function MaterialForm() {
             <span className="font-interface text-xs text-accent">{saved ? "SAVED" : job?.outputMedia ? "READY" : "PREVIEW"}</span>
           </div>
           <div className="flex flex-col gap-4 p-6">
+            <UploadDisclaimer compact />
             <div
               ref={previewBoxRef}
               className="swiss-checker relative grid h-[min(48dvh,460px)] min-h-44 place-items-center border border-line"

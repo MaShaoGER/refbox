@@ -48,6 +48,7 @@ import type {
   PromptItemDTO,
   SafeUser,
   UserQuotaSummary,
+  WorkbenchFragmentPatch,
 } from "@/types/api";
 import { ApiError, api, errorMessage } from "@/hooks/api";
 import { pollGenerationJob, submitAndPollGenerationJob } from "@/hooks/ai-generation";
@@ -995,17 +996,53 @@ function WorkbenchWorkspace({ user, isAdmin }: { user: SafeUser; isAdmin: boolea
   };
 
   const buildChatSubmission = (draft: WorkbenchChatDraft) => {
-    const roleKey = (role: { roleKey: string; roleLabel: string }) =>
-      role.roleKey === "custom" ? `custom:${role.roleLabel}` : role.roleKey;
+    const roleKey = (role: { roleKey: string; roleLabel?: string }) =>
+      role.roleKey === "custom" ? `custom:${role.roleLabel ?? ""}` : role.roleKey;
+    const pickPatchDetail = (patch: WorkbenchFragmentPatch) =>
+      (draft.language === "en" ? patch.detailEn || patch.detailZh : patch.detailZh || patch.detailEn || "").trim();
+    const patches = draft.fragmentPatches ?? [];
+    const findPatch = (fragment: { uid?: string; roleKey: string; roleLabel?: string }) => {
+      if (fragment.uid) {
+        const byUid = patches.find((patch) => patch.uid && patch.uid === fragment.uid);
+        if (byUid) return byUid;
+      }
+      const targetKey = roleKey(fragment);
+      return patches.find((patch) => {
+        if (patch.roleLabel) {
+          return roleKey(patch) === targetKey;
+        }
+        return patch.roleKey === fragment.roleKey;
+      });
+    };
+
     const replacementRoles = new Set(draft.references.map(roleKey));
-    const retained = fragments.filter((fragment) =>
-      !(draft.target && fragment.roleKey === "source") && !replacementRoles.has(roleKey(fragment))
-    );
-    const reused: WorkbenchFragment[] = draft.references.map((reference, index) => ({
-      uid: `chat-${reference.mediaId}-${roleKey(reference)}-${index}`,
-      roleKey: reference.roleKey, roleLabel: reference.roleLabel,
-      detail: "", media: reference.media, mediaLabel: reference.label,
-    }));
+    const retained = fragments
+      .filter((fragment) =>
+        !(draft.target && fragment.roleKey === "source") && !replacementRoles.has(roleKey(fragment))
+      )
+      .map((fragment) => {
+        const patch = findPatch(fragment);
+        return patch ? { ...fragment, detail: pickPatchDetail(patch) } : fragment;
+      });
+    const reused: WorkbenchFragment[] = draft.references.map((reference, index) => {
+      const patch = findPatch(reference);
+      const existing = fragments.find(
+        (fragment) => roleKey(fragment) === roleKey(reference) && fragment.detail.trim().length > 0
+      );
+      const detail = patch
+        ? pickPatchDetail(patch)
+        : existing
+          ? existing.detail
+          : "";
+      return {
+        uid: `chat-${reference.mediaId}-${roleKey(reference)}-${index}`,
+        roleKey: reference.roleKey,
+        roleLabel: reference.roleLabel,
+        detail,
+        media: reference.media,
+        mediaLabel: reference.label,
+      };
+    });
     const source = draft.target?.outputMedia
       ? [makeEditSource(draft.target.outputMedia, undefined, "chat-source")]
       : [];
@@ -1013,7 +1050,8 @@ function WorkbenchWorkspace({ user, isAdmin }: { user: SafeUser; isAdmin: boolea
     const images = nextFragments.flatMap((fragment) => fragment.media
       ? [{ media: fragment.media, roleLabel: fragment.roleLabel, label: fragment.mediaLabel }]
       : []);
-    const fullPrompt = composeFinalPrompt(nextFragments, draft.text);
+    const sceneText = draft.text.trim() ? draft.text : prompt;
+    const fullPrompt = composeFinalPrompt(nextFragments, sceneText);
     const negative = (draft.negativePrompt ?? negativePrompt).trim();
     const error = images.length > referenceLimit
       ? `当前模型最多支持 ${referenceLimit} 张参考图。请调整工作台引用或更换模型。`
@@ -1031,7 +1069,9 @@ function WorkbenchWorkspace({ user, isAdmin }: { user: SafeUser; isAdmin: boolea
     if (submission.error) return;
     setFragments(submission.fragments);
     setExpandedUid(submission.fragments[0]?.uid ?? null);
-    setPrompt(draft.text);
+    if (draft.text.trim()) {
+      setPrompt(draft.text);
+    }
     setNegativePrompt(submission.negativePrompt);
     setAdoptedTurn(turnId);
     toast.success("已回填工作台，点击「生成」提交");
@@ -2347,6 +2387,7 @@ function WorkbenchWorkspace({ user, isAdmin }: { user: SafeUser; isAdmin: boolea
                     negativePrompt: negativePrompt.trim().slice(0, 5000),
                   }}
                   fragments={fragments.map((fragment) => ({
+                    uid: fragment.uid,
                     roleKey: fragment.roleKey,
                     roleLabel: fragment.roleLabel,
                     detail: fragment.detail.slice(0, 2000),

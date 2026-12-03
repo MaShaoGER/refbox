@@ -1,0 +1,8 @@
+- [文档首页](/)
+- [快速开始](/quickstart)
+- [参考库](/library)
+- [生图工作台](/workbench)
+- 开发者
+  - [Agent API 快速入门](/agent-api)
+  - [API 参考](./api.html ':ignore')
+- [打开 RefBox](https://refbox.mashao.top/)

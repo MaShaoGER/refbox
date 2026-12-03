@@ -2,6 +2,8 @@
 
 **RefBox** 是一个面向 AI 视觉创作的结构化参考库与图像生成工作台。支持人像、姿势、服装、场景与完整中英双语提示词管理，内置 S3 / WebDAV 多存储源、三槽位融合生图工作台，以及面向外部 AI Agent 的标准化 REST API（PAT + OpenAPI 3.1）。
 
+[使用文档](https://refbox-docs.mashao.top/) · [API 参考](https://refbox-docs.mashao.top/api.html)
+
 ---
 
 ## 核心特性

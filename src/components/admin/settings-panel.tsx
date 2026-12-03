@@ -55,10 +55,21 @@ function Section({
   );
 }
 
+function parseQuotaDraft(raw: string, max: number): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed || !/^-?\d+$/.test(trimmed)) return null;
+  const n = Number.parseInt(trimmed, 10);
+  if (n === 0) return -1;
+  if (n === -1 || (n >= 1 && n <= max)) return n;
+  return null;
+}
+
 export function SettingsPanel({ onSaveResult }: { onSaveResult?: (result: "success" | "error") => void }) {
   const { refresh } = useAuth();
   const [initial, setInitial] = React.useState<PublicSiteSettings | null>(null);
   const [form, setForm] = React.useState<PublicSiteSettings | null>(null);
+  const [siteQuotaDraft, setSiteQuotaDraft] = React.useState("");
+  const [userQuotaDraft, setUserQuotaDraft] = React.useState("");
   const [initialOriginsRaw, setInitialOriginsRaw] = React.useState("");
   const [originsRaw, setOriginsRaw] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
@@ -68,14 +79,16 @@ export function SettingsPanel({ onSaveResult }: { onSaveResult?: (result: "succe
   const load = React.useCallback(async () => {
     setError(null);
     try {
- const res = await api<{ site: PublicSiteSettings; aiAllowedOrigins?: string[] }>("/api/admin/settings");
+      const res = await api<{ site: PublicSiteSettings; aiAllowedOrigins?: string[] }>("/api/admin/settings");
       setInitial(res.site);
       setForm(res.site);
+      setSiteQuotaDraft(String(res.site.siteDailyAiQuota));
+      setUserQuotaDraft(String(res.site.defaultUserDailyAiQuota));
       const joined = (res.aiAllowedOrigins ?? []).join("\n");
       setInitialOriginsRaw(joined);
       setOriginsRaw(joined);
     } catch (err) {
- setError(errorMessage(err, "加载站点设置失败"));
+      setError(errorMessage(err, "加载站点设置失败"));
     }
   }, []);
 
@@ -87,6 +100,8 @@ export function SettingsPanel({ onSaveResult }: { onSaveResult?: (result: "succe
     !!form &&
     !!initial &&
     (JSON.stringify(form) !== JSON.stringify(initial) ||
+      siteQuotaDraft.trim() !== String(initial.siteDailyAiQuota) ||
+      userQuotaDraft.trim() !== String(initial.defaultUserDailyAiQuota) ||
       originsRaw.trim() !== initialOriginsRaw.trim());
 
   const update = <K extends keyof PublicSiteSettings>(key: K, value: PublicSiteSettings[K]) =>
@@ -120,7 +135,13 @@ export function SettingsPanel({ onSaveResult }: { onSaveResult?: (result: "succe
     e?.preventDefault();
     if (!form) return;
     if (!form.siteName.trim()) {
- toast.error("站点名称不能为空");
+      toast.error("站点名称不能为空");
+      return;
+    }
+    const parsedSiteQuota = parseQuotaDraft(siteQuotaDraft, 1000000);
+    const parsedUserQuota = parseQuotaDraft(userQuotaDraft, 100000);
+    if (parsedSiteQuota === null || parsedUserQuota === null) {
+      toast.error("请输入有效的配额数值（-1 表示不限，或输入合法正整数）");
       return;
     }
     setSaving(true);
@@ -135,24 +156,26 @@ export function SettingsPanel({ onSaveResult }: { onSaveResult?: (result: "succe
         registrationMode: form.registrationMode,
         allowGuestBrowse: form.allowGuestBrowse,
         defaultVisibility: form.defaultVisibility,
-        defaultUserDailyAiQuota: form.defaultUserDailyAiQuota,
-        siteDailyAiQuota: form.siteDailyAiQuota,
+        defaultUserDailyAiQuota: parsedUserQuota,
+        siteDailyAiQuota: parsedSiteQuota,
         aiAllowedOrigins: parsedOrigins,
       };
- const res = await api<{ site: PublicSiteSettings; aiAllowedOrigins?: string[] }>("/api/admin/settings", {
- method: "PATCH",
+      const res = await api<{ site: PublicSiteSettings; aiAllowedOrigins?: string[] }>("/api/admin/settings", {
+        method: "PATCH",
         json: body,
       });
       setInitial(res.site);
       setForm(res.site);
+      setSiteQuotaDraft(String(res.site.siteDailyAiQuota));
+      setUserQuotaDraft(String(res.site.defaultUserDailyAiQuota));
       const joined = (res.aiAllowedOrigins ?? []).join("\n");
       setInitialOriginsRaw(joined);
       setOriginsRaw(joined);
       await refresh();
- toast.success("站点设置已保存");
+      toast.success("站点设置已保存");
       onSaveResult?.("success");
     } catch (err) {
- toast.error(errorMessage(err, "保存失败"));
+      toast.error(errorMessage(err, "保存失败"));
       onSaveResult?.("error");
     } finally {
       setSaving(false);
@@ -162,13 +185,24 @@ export function SettingsPanel({ onSaveResult }: { onSaveResult?: (result: "succe
   return (
     <div>
       <PanelHeader
- title="站点设置"
- description="品牌信息、注册策略与访客访问边界。"
+        title="站点设置"
+        description="品牌信息、注册策略与访客访问边界。"
         actions={
           form && (
             <>
               {dirty && (
- <Button variant="ghost" size="sm" onClick={() => setForm(initial)} disabled={saving}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    if (!initial) return;
+                    setForm(initial);
+                    setSiteQuotaDraft(String(initial.siteDailyAiQuota));
+                    setUserQuotaDraft(String(initial.defaultUserDailyAiQuota));
+                    setOriginsRaw(initialOriginsRaw);
+                  }}
+                  disabled={saving}
+                >
                   撤销更改
                 </Button>
               )}
@@ -327,14 +361,25 @@ export function SettingsPanel({ onSaveResult }: { onSaveResult?: (result: "succe
               >
                 <Input
                   id="siteDailyAiQuota"
-                  type="number"
-                  min={-1}
-                  max={1000000}
-                  value={form.siteDailyAiQuota}
+                  type="text"
+                  inputMode="numeric"
+                  value={siteQuotaDraft}
                   onChange={(e) => {
-                    const n = parseInt(e.target.value, 10);
-                    if (!Number.isNaN(n)) {
-                      update("siteDailyAiQuota", n === 0 ? -1 : n);
+                    const next = e.target.value;
+                    if (!/^-?\d*$/.test(next)) return;
+                    setSiteQuotaDraft(next);
+                    const parsed = parseQuotaDraft(next, 1000000);
+                    if (parsed !== null && next.trim() !== "0") {
+                      update("siteDailyAiQuota", parsed);
+                    }
+                  }}
+                  onBlur={() => {
+                    const parsed = parseQuotaDraft(siteQuotaDraft, 1000000);
+                    if (parsed !== null) {
+                      update("siteDailyAiQuota", parsed);
+                      setSiteQuotaDraft(String(parsed));
+                    } else {
+                      setSiteQuotaDraft(String(form.siteDailyAiQuota));
                     }
                   }}
                 />
@@ -346,14 +391,25 @@ export function SettingsPanel({ onSaveResult }: { onSaveResult?: (result: "succe
               >
                 <Input
                   id="defaultUserDailyAiQuota"
-                  type="number"
-                  min={-1}
-                  max={100000}
-                  value={form.defaultUserDailyAiQuota}
+                  type="text"
+                  inputMode="numeric"
+                  value={userQuotaDraft}
                   onChange={(e) => {
-                    const n = parseInt(e.target.value, 10);
-                    if (!Number.isNaN(n)) {
-                      update("defaultUserDailyAiQuota", n === 0 ? -1 : n);
+                    const next = e.target.value;
+                    if (!/^-?\d*$/.test(next)) return;
+                    setUserQuotaDraft(next);
+                    const parsed = parseQuotaDraft(next, 100000);
+                    if (parsed !== null && next.trim() !== "0") {
+                      update("defaultUserDailyAiQuota", parsed);
+                    }
+                  }}
+                  onBlur={() => {
+                    const parsed = parseQuotaDraft(userQuotaDraft, 100000);
+                    if (parsed !== null) {
+                      update("defaultUserDailyAiQuota", parsed);
+                      setUserQuotaDraft(String(parsed));
+                    } else {
+                      setUserQuotaDraft(String(form.defaultUserDailyAiQuota));
                     }
                   }}
                 />

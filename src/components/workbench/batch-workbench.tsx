@@ -41,6 +41,7 @@ import {
   LoginRequiredGate,
   SectionHero,
 } from "@/components/studio";
+import { UploadDisclaimer } from "@/components/upload-disclaimer";
 import { useSectionDotFeedback } from "@/components/section-dot-field";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -589,6 +590,7 @@ function BatchWorkbenchInner() {
                 <p className="mt-1 text-xs text-muted">
                   暂存图默认私有且不进入公开画廊，上传自动按 SHA-256 去重。
                 </p>
+                <UploadDisclaimer className="mt-2.5" />
               </div>
               <div className="flex shrink-0 flex-wrap gap-2">
                 <Button

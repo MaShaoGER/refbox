@@ -122,6 +122,7 @@ export const aiAssistSchema = z.object({
   contextFragments: z
     .array(
       z.object({
+        uid: z.string().max(80).optional(),
         roleKey: z.string().max(40),
         roleLabel: z.string().max(40),
         detail: z.string().max(2000),

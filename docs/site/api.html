@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="从 RefBox OpenAPI 生成的 Agent API 参考。">
+  <title>Agent API 参考 | RefBox</title>
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <style>
+    body { margin: 0; }
+    .api-nav { padding: .8rem 1.25rem; background: #141517; color: #f6f6f6; }
+    .api-nav a { color: inherit; font: 500 .93rem system-ui, sans-serif; margin-inline-end: 1rem; }
+    #api-status { padding: 1rem 1.25rem; font-family: system-ui, sans-serif; }
+  </style>
+</head>
+<body>
+  <nav class="api-nav" aria-label="文档导航">
+    <a href="./">RefBox 文档</a>
+    <a href="./#/agent-api">API 快速入门</a>
+    <a href="./openapi.json">OpenAPI JSON</a>
+  </nav>
+  <p id="api-status" role="status">正在加载 API 参考…</p>
+  <div id="api-reference"></div>
+  <script>
+    const statusMessage = document.querySelector('#api-status');
+
+    async function renderApiReference() {
+      const response = await fetch('./openapi.json');
+      if (!response.ok) throw new Error('OpenAPI request failed');
+      const specification = await response.json();
+
+      window.Scalar.createApiReference('#api-reference', {
+        content: specification,
+        pageTitle: 'Agent API 参考 | RefBox',
+        hideClientButton: true,
+        hideTestRequestButton: true
+      });
+      statusMessage.hidden = true;
+    }
+
+    const scalar = document.createElement('script');
+    scalar.src = 'https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.86.1/dist/browser/standalone.js';
+    function showError() {
+      statusMessage.textContent = 'API 参考暂时无法加载。请刷新页面，或通过顶部链接打开 OpenAPI JSON。';
+    }
+    scalar.onload = () => renderApiReference().catch(showError);
+    scalar.onerror = showError;
+    document.head.append(scalar);
+  </script>
+</body>
+</html>

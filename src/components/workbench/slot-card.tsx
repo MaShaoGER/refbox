@@ -8,6 +8,7 @@ import type { MediaAssetDTO, MediaUploadResponse } from "@/types/api";
 import { api, errorMessage } from "@/hooks/api";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { UploadDisclaimer } from "@/components/upload-disclaimer";
 
 export interface WorkbenchSlotValue {
   media: MediaAssetDTO;
@@ -104,6 +105,11 @@ export function WorkbenchSlotCard({
           </button>
         )}
       </div>
+
+      <UploadDisclaimer
+        compact
+        className="border-x-0 border-t-0 px-2.5 py-1.5 text-[10px]"
+      />
 
       <div
         className={cn(

@@ -13,6 +13,7 @@ import {
   runAiAssist, runAiAssistStream, runGenerationJob, startGenerationJob, updateAiProvider,
 } from "../src/lib/ai/service";
 import { getImageModelPreset } from "../src/lib/ai/image-model-profiles";
+import { parseAssistResultPayload } from "../src/lib/ai/prompt-builder";
 import { workbenchReferenceKey } from "../src/lib/ai/workbench-reference";
 import { toSafeUser } from "../src/lib/auth";
 import { CategoryConflict, changeCategory, listCategories, resolveCategory } from "../src/lib/categories";
@@ -459,4 +460,55 @@ it("migrates an open v11 database on hot reload without losing its personal chan
   assert.deepEqual(result.personal.map(({ id }) => id), [provider.id]);
   assert.deepEqual(result.available.map(({ id }) => id), [provider.id]);
   assert.equal(result.personal[0]?.hasApiKey, true);
+});
+
+it("parses and sanitizes workbench fragmentPatches only when workbenchContext is present", () => {
+  const payload = JSON.stringify({
+    insight: "已优化主体与服装片段提示词",
+    promptZh: "霓虹雨夜街头人像",
+    promptEn: "Neon rainy street portrait",
+    fragmentPatches: [
+      {
+        uid: "frag-1",
+        roleKey: "subject",
+        roleLabel: "人物主体",
+        detailZh: "  保留面部特征，神情冷峻  ",
+        detailEn: "  Preserve facial features with calm expression  ",
+      },
+      {
+        roleKey: "outfit",
+        detail: "黑色机能风冲锋衣",
+      },
+      {
+        roleKey: "",
+        detailZh: "应被忽略的空标识补丁",
+      },
+      {
+        uid: "frag-empty",
+        roleKey: "pose",
+        detailZh: "   ",
+      },
+    ],
+  });
+
+  const workbenchParsed = parseAssistResultPayload(
+    payload,
+    { workbenchContext: "{}" },
+    "gpt-4o-mini"
+  );
+  assert.equal(workbenchParsed.fragmentPatches?.length, 2);
+  assert.deepEqual(workbenchParsed.fragmentPatches?.[0], {
+    uid: "frag-1",
+    roleKey: "subject",
+    roleLabel: "人物主体",
+    detailZh: "保留面部特征，神情冷峻",
+    detailEn: "Preserve facial features with calm expression",
+  });
+  assert.deepEqual(workbenchParsed.fragmentPatches?.[1], {
+    roleKey: "outfit",
+    detailZh: "黑色机能风冲锋衣",
+  });
+
+  const nonWorkbenchParsed = parseAssistResultPayload(payload, {}, "gpt-4o-mini");
+  assert.equal(nonWorkbenchParsed.fragmentPatches, undefined);
 });
