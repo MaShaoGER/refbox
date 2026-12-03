@@ -3,6 +3,7 @@ node_modules
 .next-dev
 .git
 data
+.refbox-update
 *.tsbuildinfo
 .env
 .env.*

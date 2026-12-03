@@ -1,0 +1,13 @@
+services:
+  refbox:
+    image: ${REFBOX_UPDATE_IMAGE:?RefBox candidate digest is required}
+    pull_policy: never
+    environment:
+      REFBOX_UPDATE_SOCKET: /run/refbox-update/update.sock
+    volumes:
+      - type: bind
+        source: ./.refbox-update/control
+        target: /run/refbox-update
+        read_only: true
+        bind:
+          create_host_path: false

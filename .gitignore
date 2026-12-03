@@ -9,6 +9,7 @@ out/
 
 # Runtime data (SQLite DB, uploads, thumbs, secret key)
 data/
+.refbox-update/
 
 # Env files
 .env

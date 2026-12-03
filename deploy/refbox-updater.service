@@ -1,0 +1,15 @@
+[Unit]
+Description=RefBox manual update service
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/refbox
+ExecStart=/usr/bin/python3 /opt/refbox/deploy/refbox-updater.py --project /opt/refbox
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

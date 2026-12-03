@@ -4,6 +4,7 @@ import * as React from "react";
 import { useSearchParams } from "next/navigation";
 import {
   Compass,
+  Download,
   FolderSearch,
   HardDrive,
   LayoutDashboard,
@@ -30,6 +31,7 @@ import { UsersPanel } from "@/components/admin/users-panel";
 import { PermissionsPanel } from "@/components/admin/permissions-panel";
 import { InvitesPanel } from "@/components/admin/invites-panel";
 import { RuntimeLogsPanel } from "@/components/admin/runtime-logs-panel";
+import { SystemUpdatePanel } from "@/components/admin/system-update-panel";
 import { RoadmapPanel } from "@/components/admin/roadmap-panel";
 import { cn } from "@/lib/utils";
 import { ResizeHandle, usePersistedSize } from "@/components/ui/resizable-panel";
@@ -48,6 +50,7 @@ type AdminTab =
   | "permissions"
   | "invites"
   | "logs"
+  | "system-update"
   | "roadmap";
 
 const NAV_ITEMS: Array<{
@@ -67,6 +70,7 @@ const NAV_ITEMS: Array<{
   { id: "permissions", label: "权限管理", sub: "RBAC / PAT", icon: Shield },
   { id: "invites", label: "邀请码", sub: "Invites", icon: Ticket },
   { id: "logs", label: "运行日志", sub: "Logs", icon: ScrollText },
+  { id: "system-update", label: "系统更新", sub: "Updates", icon: Download },
   { id: "roadmap", label: "路线预览", sub: "Roadmap", icon: Compass },
 ];
 
@@ -216,6 +220,7 @@ function AdminConsoleInner() {
           {tab === "permissions" && <PermissionsPanel onSaveResult={signalDots} />}
           {tab === "invites" && <InvitesPanel />}
           {tab === "logs" && <RuntimeLogsPanel />}
+          {tab === "system-update" && <SystemUpdatePanel />}
           {tab === "roadmap" && <RoadmapPanel />}
         </motion.section>
       </div>
