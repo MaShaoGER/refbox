@@ -19,10 +19,10 @@ import {
 import { toast } from "sonner";
 import type {
   AdminStorageListResponse,
+  BackgroundTaskDTO,
   LocalStorageConfigMasked,
   S3StorageConfigMasked,
   StorageSourceDTO,
-  StorageSyncResponse,
   StorageTestResponse,
   WebDavStorageConfigMasked,
 } from "@/types/api";
@@ -36,6 +36,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog, PanelError, PanelHeader } from "./shared";
 import { StorageSourceDialog } from "./storage-source-dialog";
 import { SidecarBackfillDialog } from "./sidecar-backfill-dialog";
+import { TaskProgressPanel } from "./task-progress-panel";
 import { WebDavBrowserPanel } from "./webdav-browser-panel";
 import { cn } from "@/lib/utils";
 
@@ -108,6 +109,14 @@ export function StoragePanel() {
   } | null>(null);
   const [scanningOrphans, setScanningOrphans] = React.useState(false);
   const [cleaningOrphans, setCleaningOrphans] = React.useState(false);
+  const [trackedTasks, setTrackedTasks] = React.useState<BackgroundTaskDTO[]>([]);
+
+  const enqueueTrackedTask = React.useCallback((task: BackgroundTaskDTO) => {
+    setTrackedTasks((prev) => {
+      const next = prev.filter((t) => t.id !== task.id);
+      return [task, ...next];
+    });
+  }, []);
 
   const scanOrphans = React.useCallback(async () => {
     setScanningOrphans(true);
@@ -129,15 +138,12 @@ export function StoragePanel() {
   const cleanOrphans = async () => {
     setCleaningOrphans(true);
     try {
-      const res = await api<{
-        deletedMediaCount: number;
-        deletedThumbFilesCount: number;
-        reclaimedBytes: number;
-      }>("/api/admin/storage/orphans", { method: "POST" });
-      toast.success(
-        `已清理 ${res.deletedMediaCount} 个孤立媒体、${res.deletedThumbFilesCount} 个缩略图（释放 ${formatBytes(res.reclaimedBytes)}）`
+      const res = await api<{ task: BackgroundTaskDTO }>(
+        "/api/admin/storage/orphans",
+        { method: "POST", json: { async: true } }
       );
-      await Promise.all([scanOrphans(), load()]);
+      enqueueTrackedTask(res.task);
+      toast.info("已启动后台孤立媒体清理任务");
     } catch (err) {
       toast.error(errorMessage(err, "清理失败"));
     } finally {
@@ -224,17 +230,12 @@ export function StoragePanel() {
   const handleSyncNow = async (src: StorageSourceDTO) => {
     setSyncingId(src.id);
     try {
-      const res = await api<StorageSyncResponse>(
+      const res = await api<{ task: BackgroundTaskDTO }>(
         `/api/admin/storage/${encodeURIComponent(src.id)}/sync`,
-        { method: "POST" }
+        { method: "POST", json: { async: true } }
       );
-      setItems((list) =>
-        list?.map((x) => (x.id === src.id ? res.source : x)) ?? null
-      );
-      const updatedCount = res.result.updatedCount ?? 0;
-      toast.success(
-        `「${src.name}」同步完成：新增 ${res.result.importedCount}、更新 ${updatedCount}、跳过 ${res.result.skippedCount}`
-      );
+      enqueueTrackedTask(res.task);
+      toast.info(`已启动「${src.name}」后台同步任务`);
     } catch (err) {
       toast.error(errorMessage(err, "同步失败"));
       void load();
@@ -242,6 +243,28 @@ export function StoragePanel() {
       setSyncingId(null);
     }
   };
+
+  const handleTaskFinished = React.useCallback(
+    (task: BackgroundTaskDTO) => {
+      if (task.status === "SUCCEEDED") {
+        const s = (task.summary ?? {}) as Record<string, number | undefined>;
+        if (task.kind === "STORAGE_SYNC") {
+          toast.success(
+            `存储源同步完成：新增 ${s.importedCount ?? 0}、更新 ${s.updatedCount ?? 0}、跳过 ${s.skippedCount ?? 0}`
+          );
+        } else if (task.kind === "STORAGE_ORPHANS") {
+          toast.success(
+            `已清理 ${s.deletedMediaCount ?? 0} 个孤立媒体、${s.deletedThumbFilesCount ?? 0} 个缩略图（释放 ${formatBytes(Number(s.reclaimedBytes ?? 0))}）`
+          );
+          void scanOrphans();
+        }
+      } else if (task.status === "FAILED") {
+        toast.error(task.errorMessage || "后台存储任务执行失败");
+      }
+      void load();
+    },
+    [load, scanOrphans]
+  );
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
@@ -318,12 +341,20 @@ export function StoragePanel() {
         }
       />
 
+      <TaskProgressPanel
+        kinds={["STORAGE_SYNC", "STORAGE_BACKFILL", "STORAGE_IMPORT", "STORAGE_ORPHANS"]}
+        trackedTasks={trackedTasks}
+        onTasksChange={setTrackedTasks}
+        onTaskFinished={handleTaskFinished}
+      />
+
       {error ? (
         <PanelError message={error} onRetry={load} />
- ) : subView === "browser" ? (
+      ) : subView === "browser" ? (
         <WebDavBrowserPanel
           sources={items ?? []}
           initialSourceId={browseSourceId}
+          onTaskStarted={enqueueTrackedTask}
           onImported={() => void load()}
         />
       ) : !items ? (
@@ -476,7 +507,7 @@ export function StoragePanel() {
                           disabled={busy}
                           onClick={() => void handleSyncNow(src)}
                         >
-                          <RefreshCw className={cn(syncing && "animate-spin")} />
+                          <RefreshCw />
                           一键同步
                         </Button>
                         <Button
@@ -593,6 +624,7 @@ export function StoragePanel() {
         open={Boolean(backfillSource)}
         onOpenChange={(o) => !o && setBackfillSource(null)}
         source={backfillSource}
+        onTaskStarted={enqueueTrackedTask}
         onCompleted={() => void load()}
       />
 

@@ -135,7 +135,7 @@ function formatQuotaHint(q: number): string {
   return `${q} 次/日`;
 }
 
-export function PermissionsPanel() {
+export function PermissionsPanel({ onSaveResult }: { onSaveResult?: (result: "success" | "error") => void }) {
   const [data, setData] = React.useState<AdminPermissionsResponse | null>(null);
   const [guestDraft, setGuestDraft] = React.useState<GuestPermissions | null>(null);
   const [defaultDraft, setDefaultDraft] = React.useState<UserPermissions | null>(null);
@@ -214,8 +214,10 @@ export function PermissionsPanel() {
       setGuestDraft(res.guestPermissions);
       setDefaultDraft(res.defaultUserPermissions);
       toast.success("访客权限与新用户默认权限模板已保存");
+      onSaveResult?.("success");
     } catch (err) {
       toast.error(errorMessage(err, "保存模板失败"));
+      onSaveResult?.("error");
     } finally {
       setSavingTemplates(false);
     }
@@ -302,8 +304,10 @@ export function PermissionsPanel() {
           : prev
       );
       toast.success(`已保存 ${user.username} 的权限与配额`);
+      onSaveResult?.("success");
     } catch (err) {
       toast.error(errorMessage(err, "保存用户权限失败"));
+      onSaveResult?.("error");
     } finally {
       setSavingUserId(null);
     }

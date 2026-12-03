@@ -9,6 +9,7 @@ import { api, errorMessage } from "@/hooks/api";
 import { useAuth, FullScreenLoader } from "@/components/auth-provider";
 import { formatDate } from "@/components/labels";
 import { LoginRequiredGate, SectionHero } from "@/components/studio";
+import { useSectionDotFeedback } from "@/components/section-dot-field";
 import { UserAvatar } from "@/components/navbar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,6 +17,8 @@ import { Input, Field } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { PersonalAiProvidersSection } from "@/components/profile/personal-ai-providers";
 import { PersonalAccessTokensSection } from "@/components/profile/personal-access-tokens";
+import { motion } from "motion/react";
+import { DURATION, EASE_INDUSTRIAL } from "@/lib/motion";
 
 export default function ProfilePage() {
   const { user, site, loading, isAdmin, setUser, refresh } = useAuth();
@@ -23,6 +26,7 @@ export default function ProfilePage() {
   const [displayName, setDisplayName] = React.useState("");
   const [email, setEmail] = React.useState("");
   const [savingProfile, setSavingProfile] = React.useState(false);
+  const [dotFeedback, signalDots] = useSectionDotFeedback();
 
   const [currentPassword, setCurrentPassword] = React.useState("");
   const [newPassword, setNewPassword] = React.useState("");
@@ -65,8 +69,10 @@ export default function ProfilePage() {
       setUser(res.user);
       await refresh();
       toast.success("个人资料已更新");
+      signalDots("success");
     } catch (err) {
       toast.error(errorMessage(err, "更新失败"));
+      signalDots("error");
     } finally {
       setSavingProfile(false);
     }
@@ -96,8 +102,10 @@ export default function ProfilePage() {
       setNewPassword("");
       setConfirmPassword("");
       toast.success("密码修改成功");
+      signalDots("success");
     } catch (err) {
       toast.error(errorMessage(err, "修改密码失败"));
+      signalDots("error");
     } finally {
       setSavingPassword(false);
     }
@@ -107,7 +115,9 @@ export default function ProfilePage() {
     <div className="flex w-full flex-1 flex-col bg-g0">
       <SectionHero
         number="05"
-        eyebrow="Account / 个人中心"
+        dotFeedback={dotFeedback}
+        eyebrow="Account"
+        eyebrowZh="个人中心"
         title="个人资料与访问凭证。"
         actions={
           <Button asChild variant="secondary">
@@ -120,7 +130,12 @@ export default function ProfilePage() {
         }
       />
 
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 p-6 sm:p-8">
+      <motion.div
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: DURATION.panel, ease: EASE_INDUSTRIAL }}
+        className="mx-auto flex w-full max-w-5xl flex-col gap-6 p-6 sm:p-8"
+      >
         {/* Identity summary */}
         <Card>
           <CardContent className="flex flex-wrap items-center gap-4 p-5 sm:p-6">
@@ -259,7 +274,7 @@ export default function ProfilePage() {
 
         {/* External AI Agent PATs */}
         <PersonalAccessTokensSection />
-      </div>
+      </motion.div>
     </div>
   );
 }

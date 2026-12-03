@@ -26,41 +26,41 @@ function waitWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+type PollOptions = {
+  signal?: AbortSignal;
+  onStatus?: (res: GenerateImageResponse) => void;
+  pollIntervalMs?: number;
+};
+
 export async function submitAndPollGenerationJob(
   payload: GenerateImageRequest,
-  options?: {
-    signal?: AbortSignal;
+  options?: PollOptions & {
     onQueued?: (res: GenerateImageResponse) => void;
-    pollIntervalMs?: number;
   }
 ): Promise<GenerateImageResponse> {
-  const signal = options?.signal;
-  const pollIntervalMs = Math.max(500, options?.pollIntervalMs ?? 1500);
-
   const initial = await api<GenerateImageResponse>("/api/ai/generate", {
     method: "POST",
     json: { ...payload, async: true },
-    signal,
+    signal: options?.signal,
   });
 
   options?.onQueued?.(initial);
+  return pollGenerationJob(initial, options);
+}
 
-  if (initial.job.status === "SUCCEEDED") {
-    return initial;
-  }
-  if (initial.job.status === "FAILED") {
-    throw new ApiError(
-      initial.job.errorMessage || "生图任务失败",
-      502,
-      "GENERATION_FAILED"
-    );
-  }
-
+export async function pollGenerationJob(
+  initial: GenerateImageResponse,
+  options?: PollOptions
+): Promise<GenerateImageResponse> {
+  const signal = options?.signal;
+  const pollIntervalMs = Math.max(500, options?.pollIntervalMs ?? 1500);
+  let current = initial;
   let consecutiveTransientErrors = 0;
-  while (true) {
+
+  options?.onStatus?.(current);
+  while (current.job.status !== "SUCCEEDED" && current.job.status !== "FAILED") {
     await waitWithSignal(pollIntervalMs, signal);
 
-    let current: GenerateImageResponse;
     try {
       current = await api<GenerateImageResponse>(
         `/api/ai/jobs/${encodeURIComponent(initial.job.id)}`,
@@ -73,22 +73,14 @@ export async function submitAndPollGenerationJob(
       }
       const isTransient =
         err instanceof ApiError && (err.status === 0 || err.status >= 500);
-      if (isTransient && consecutiveTransientErrors < 5) {
-        consecutiveTransientErrors += 1;
-        continue;
-      }
-      throw err;
+      if (!isTransient || consecutiveTransientErrors >= 5) throw err;
+      consecutiveTransientErrors += 1;
+      continue;
     }
-
-    if (current.job.status === "SUCCEEDED") {
-      return current;
-    }
-    if (current.job.status === "FAILED") {
-      throw new ApiError(
-        current.job.errorMessage || "生图任务失败",
-        502,
-        "GENERATION_FAILED"
-      );
-    }
+    options?.onStatus?.(current);
   }
+  if (current.job.status === "FAILED") {
+    throw new ApiError(current.job.errorMessage || "生图任务失败", 502, "GENERATION_FAILED");
+  }
+  return current;
 }

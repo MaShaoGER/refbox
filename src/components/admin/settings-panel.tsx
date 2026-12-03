@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Check, Globe2, KeyRound, ShieldCheck, Ticket, UserPlus } from "lucide-react";
+import { Check, Database, Download, Globe2, KeyRound, ShieldCheck, Ticket, Trash2, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import type {
   AdminUpdateSettingsRequest,
@@ -55,7 +55,7 @@ function Section({
   );
 }
 
-export function SettingsPanel() {
+export function SettingsPanel({ onSaveResult }: { onSaveResult?: (result: "success" | "error") => void }) {
   const { refresh } = useAuth();
   const [initial, setInitial] = React.useState<PublicSiteSettings | null>(null);
   const [form, setForm] = React.useState<PublicSiteSettings | null>(null);
@@ -63,6 +63,7 @@ export function SettingsPanel() {
   const [originsRaw, setOriginsRaw] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
+  const [cleaning, setCleaning] = React.useState(false);
 
   const load = React.useCallback(async () => {
     setError(null);
@@ -90,6 +91,30 @@ export function SettingsPanel() {
 
   const update = <K extends keyof PublicSiteSettings>(key: K, value: PublicSiteSettings[K]) =>
     setForm((f) => (f ? { ...f, [key]: value } : f));
+
+  const runCleanup = async () => {
+    setCleaning(true);
+    try {
+      const res = await api<{
+        result: {
+          sessions: number;
+          pixabaySearchCache: number;
+          aiUsage: number;
+          apiCallLogs: number;
+          backgroundTasks: number;
+          totalDeleted: number;
+        };
+      }>("/api/admin/maintenance/cleanup", { method: "POST" });
+      const r = res.result;
+      toast.success(
+        `已清理 ${r.totalDeleted} 条记录（过期会话 ${r.sessions} · 图库缓存 ${r.pixabaySearchCache} · 用量 ${r.aiUsage} · API日志 ${r.apiCallLogs} · 任务 ${r.backgroundTasks}）`
+      );
+    } catch (err) {
+      toast.error(errorMessage(err, "执行清理失败"));
+    } finally {
+      setCleaning(false);
+    }
+  };
 
   const save = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -125,8 +150,10 @@ export function SettingsPanel() {
       setOriginsRaw(joined);
       await refresh();
  toast.success("站点设置已保存");
+      onSaveResult?.("success");
     } catch (err) {
  toast.error(errorMessage(err, "保存失败"));
+      onSaveResult?.("error");
     } finally {
       setSaving(false);
     }
@@ -352,6 +379,36 @@ export function SettingsPanel() {
                 className="font-mono text-xs"
               />
             </Field>
+          </Section>
+
+          <Section
+            title="数据备份与存储维护"
+            description="在线导出 SQLite 一致性快照与提示词库 JSON；清理过期会话、缓存与 30/90 天历史日志。"
+          >
+            <div className="flex flex-wrap items-center gap-3">
+              <Button type="button" variant="secondary" size="sm" asChild>
+                <a href="/api/admin/backup/sqlite" download>
+                  <Database />
+                  下载 SQLite 快照
+                </a>
+              </Button>
+              <Button type="button" variant="secondary" size="sm" asChild>
+                <a href="/api/admin/backup/prompts" download>
+                  <Download />
+                  导出提示词库 JSON
+                </a>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                loading={cleaning}
+                onClick={() => void runCleanup()}
+              >
+                <Trash2 />
+                清理过期会话与日志
+              </Button>
+            </div>
           </Section>
         </form>
       )}

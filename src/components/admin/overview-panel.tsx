@@ -259,8 +259,8 @@ export function OverviewPanel() {
                       </div>
                       <div className="h-1 overflow-hidden rounded-none bg-line">
                         <div
-                          className="h-full rounded-none bg-accent transition-[width] duration-300"
-                          style={{ width: `${(n / maxCat) * 100}%` }}
+                          className="h-full w-full origin-left rounded-none bg-accent transition-transform duration-300 ease-[var(--ease-out-expo)]"
+                          style={{ transform: `scaleX(${Math.max(0, Math.min(1, n / maxCat))})` }}
                         />
                       </div>
                     </li>

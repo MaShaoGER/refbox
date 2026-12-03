@@ -343,6 +343,18 @@ function resolveExtraMediaIdsFromSidecar(
   return rows.map((r) => r.id).filter((id) => id !== coverMediaId);
 }
 
+export interface StorageProgressEvent {
+  stage: string;
+  total?: number;
+  processed?: number;
+  succeeded?: number;
+  failed?: number;
+  currentItem?: string | null;
+  log?: string;
+}
+
+export type StorageProgressCallback = (event: StorageProgressEvent) => void;
+
 export async function importFromStorageSource(params: {
   sourceId: string;
   paths: string[];
@@ -357,6 +369,7 @@ export async function importFromStorageSource(params: {
   onlyWithSidecar?: boolean;
   maxFiles?: number;
   actorUserId: string;
+  onProgress?: StorageProgressCallback;
 }): Promise<WebDavImportResponse> {
   const sourceRow = getStorageSourceRow(params.sourceId);
   if (!sourceRow) {
@@ -373,6 +386,10 @@ export async function importFromStorageSource(params: {
     Math.max(1, params.maxFiles ?? DEFAULT_MAX_FILES)
   );
   const driver = await createDriverForSource(sourceRow);
+  params.onProgress?.({
+    stage: "SCANNING",
+    log: `开始扫描存储源「${sourceRow.name}」目录…`,
+  });
 
   // 1. Resolve all selected file and directory paths into a deduplicated file list
   const {
@@ -389,6 +406,15 @@ export async function importFromStorageSource(params: {
   const updated: WebDavImportItemResult[] = [];
   const skipped: WebDavImportItemResult[] = [];
   let restoredCount = 0;
+
+  params.onProgress?.({
+    stage: "PROCESSING",
+    total: candidateFiles.length,
+    processed: 0,
+    succeeded: 0,
+    failed: failed.length,
+    log: `扫描完成，共发现 ${candidateFiles.length} 个候选图片文件`,
+  });
 
   if (candidateFiles.length === 0) {
     return {
@@ -429,7 +455,17 @@ export async function importFromStorageSource(params: {
     .all();
   const existingPathSet = new Set(existingRows.map((r) => r.remotePath));
 
+  let processedIndex = 0;
   for (const file of candidateFiles) {
+    processedIndex += 1;
+    params.onProgress?.({
+      stage: "PROCESSING",
+      total: candidateFiles.length,
+      processed: processedIndex - 1,
+      succeeded: imported.length + updated.length,
+      failed: failed.length,
+      currentItem: file.fileName,
+    });
     const expectedSidecarPath = getSidecarPath(file.remotePath);
     if (
       onlyWithSidecar &&
@@ -760,6 +796,16 @@ export async function importFromStorageSource(params: {
       });
     }
   }
+
+  params.onProgress?.({
+    stage: "FINALIZING",
+    total: candidateFiles.length,
+    processed: candidateFiles.length,
+    succeeded: imported.length + updated.length,
+    failed: failed.length,
+    currentItem: null,
+    log: `处理完成：新增 ${imported.length} · 更新 ${updated.length} · 跳过 ${skipped.length} · 失败 ${failed.length}`,
+  });
 
   return {
     sourceId: params.sourceId,

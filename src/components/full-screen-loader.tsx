@@ -128,7 +128,7 @@ export function FullScreenLoader({
 
         {/* Readout */}
         <div className="mt-4 flex flex-col items-center gap-1.5 text-center">
-          <div className="font-mono text-[10px] tracking-[0.12em] text-accent uppercase">
+          <div className="font-interface text-[11px] tracking-[0.12em] text-accent uppercase">
             {section.code} // REFBOX
           </div>
           <span className="swiss-mono text-fg">{label}</span>

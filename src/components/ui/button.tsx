@@ -60,11 +60,17 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     return (
       <button
         ref={ref}
-        className={cn(buttonVariants({ variant, size }), className)}
+        className={cn(
+          buttonVariants({ variant, size }),
+          loading && "[&_svg:not([data-button-spinner])]:hidden",
+          className
+        )}
         disabled={disabled || loading}
+        data-loading={loading ? "true" : undefined}
+        aria-busy={loading || undefined}
         {...props}
       >
-        {loading && <Loader2 className="animate-spin" />}
+        {loading && <Loader2 data-button-spinner="" className="animate-spin" />}
         {children}
       </button>
     );

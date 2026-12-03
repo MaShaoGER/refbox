@@ -17,6 +17,7 @@ import {
 import {
   collectRemoteImagesForSource,
   importFromStorageSource,
+  type StorageProgressCallback,
 } from "@/lib/storage/webdav-import";
 import { formatStorageError } from "@/lib/storage/path-utils";
 import type {
@@ -54,6 +55,7 @@ export async function backfillStorageSidecars(params: {
   overwriteExisting?: boolean;
   maxFiles?: number;
   mode: "preview" | "execute";
+  onProgress?: StorageProgressCallback;
 }): Promise<SidecarBackfillResponse> {
   const sourceRow = getStorageSourceRow(params.sourceId);
   if (!sourceRow) {
@@ -78,11 +80,23 @@ export async function backfillStorageSidecars(params: {
   );
 
   const driver = await createDriverForSource(sourceRow);
+  params.onProgress?.({
+    stage: "SCANNING",
+    log: `开始扫描「${sourceRow.name}」用于伴生元数据${params.mode === "preview" ? "预览" : "补写"}…`,
+  });
   const { files, sidecarPaths, failed } = await collectRemoteImagesForSource({
     driver,
     paths,
     recursive,
     maxFiles,
+  });
+  params.onProgress?.({
+    stage: "MATCHING",
+    total: files.length,
+    processed: 0,
+    succeeded: 0,
+    failed: failed.length,
+    log: `共扫描到 ${files.length} 个远端图片文件，开始匹配数据库记录…`,
   });
 
   const db = getDb();
@@ -138,7 +152,17 @@ export async function backfillStorageSidecars(params: {
   let writtenCount = 0;
   let failedCount = failed.length;
 
+  let processedIdx = 0;
   for (const file of files) {
+    processedIdx += 1;
+    params.onProgress?.({
+      stage: params.mode === "preview" ? "MATCHING" : "WRITING",
+      total: files.length,
+      processed: processedIdx - 1,
+      succeeded: writtenCount + upToDateCount,
+      failed: failedCount,
+      currentItem: file.fileName,
+    });
     let matched: MatchedPromptRef | undefined = bySameSourcePath.get(file.remotePath);
     let matchedBy: "PATH" | "SHA256" | undefined = matched ? "PATH" : undefined;
     let computedSha: string | null = matched?.sha256 ?? null;
@@ -285,6 +309,16 @@ export async function backfillStorageSidecars(params: {
     }
   }
 
+  params.onProgress?.({
+    stage: "FINALIZING",
+    total: files.length,
+    processed: files.length,
+    succeeded: writtenCount + upToDateCount,
+    failed: failedCount,
+    currentItem: null,
+    log: `补写扫描完成：写入 ${writtenCount} · 最新 ${upToDateCount} · 未匹配 ${unmatchedCount} · 失败 ${failedCount}`,
+  });
+
   return {
     sourceId: params.sourceId,
     mode: params.mode,
@@ -301,7 +335,8 @@ export async function backfillStorageSidecars(params: {
 export async function syncStorageSourceSidecars(
   sourceId: string,
   actorUserId: string,
-  overrideOptions?: StorageSyncRequest
+  overrideOptions?: StorageSyncRequest,
+  onProgress?: StorageProgressCallback
 ): Promise<StorageSyncResponse> {
   if (inFlightSyncs.has(sourceId)) {
     throw new Error("该存储源正在执行同步，请稍后再试");
@@ -339,6 +374,7 @@ export async function syncStorageSourceSidecars(
       onlyWithSidecar: overrideOptions?.onlyWithSidecar ?? cfg.onlyTaggedSidecars,
       maxFiles: overrideOptions?.maxFiles ?? 200,
       actorUserId,
+      onProgress,
     });
 
     const now = Date.now();

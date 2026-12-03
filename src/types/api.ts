@@ -589,6 +589,7 @@ export interface WebDavImportRequest {
   restoreSidecar?: boolean;
   onlyWithSidecar?: boolean;
   maxFiles?: number;
+  async?: boolean;
 }
 
 export interface WebDavImportItemResult {
@@ -631,6 +632,23 @@ export interface ImageModelSize {
   size: string;
 }
 
+export interface ImageModelExtraParam {
+  key: string;
+  label?: string;
+  type: "string" | "number" | "integer" | "boolean" | "enum";
+  options?: string[];
+  min?: number;
+  max?: number;
+  step?: number;
+  defaultValue?: string | number | boolean;
+  operations?: Array<"generate" | "edit">;
+  visibleInWorkbench?: boolean;
+  dependsOn?: {
+    key: string;
+    equals: string | number | boolean;
+  };
+}
+
 export interface ImageModelProfile {
   sizes: ImageModelSize[];
   defaultResolution: string;
@@ -640,6 +658,11 @@ export interface ImageModelProfile {
   maxReferences: number;
   referenceMode: "edit" | "generation";
   sendResolutionAndRatio: boolean;
+  maxN?: number;
+  defaultN?: number;
+  outputsPerRequest?: number;
+  negativePromptField?: string;
+  extraParams?: ImageModelExtraParam[];
 }
 
 export type ImageModelOverrides = Record<string, ImageModelProfile | null>;
@@ -647,11 +670,15 @@ export type ImageModelOverrides = Record<string, ImageModelProfile | null>;
 export interface ImageGenerationSettings {
   resolution?: string;
   quality?: string;
+  n?: number;
+  extraParams?: Record<string, string | number | boolean>;
 }
 
 export interface AppliedImageSettings extends ImageGenerationSettings {
   size: string;
   resolution: string;
+  n?: number;
+  extraParams?: Record<string, string | number | boolean>;
 }
 
 export interface AiProviderDTO {
@@ -765,9 +792,25 @@ export interface GenerationReferenceDTO {
   media: MediaAssetDTO;
 }
 
+export interface GenerationCandidateDTO {
+  index: number;
+  status: "SUCCEEDED" | "FAILED";
+  mediaId: string | null;
+  media: MediaAssetDTO | null;
+  width: number | null;
+  height: number | null;
+  mimeType: string | null;
+  revisedPrompt?: string | null;
+  errorMessage?: string | null;
+}
+
 export interface GenerateImageRequest {
   continuationJobId?: string;
+  parentJobId?: string | null;
+  parentMediaId?: string | null;
   startNewSeries?: boolean;
+  n?: number;
+  extraParams?: Record<string, string | number | boolean>;
   imageSettings?: ImageGenerationSettings;
   providerId?: string;
   modelId?: string;
@@ -785,7 +828,13 @@ export interface GenerateImageRequest {
 
 export interface GenerationJobDTO {
   groupId: string;
+  parentJobId: string | null;
+  parentMediaId: string | null;
   imageSettings?: AppliedImageSettings;
+  requestedN: number;
+  returnedCount: number;
+  selectedCandidateIndex: number;
+  candidates: GenerationCandidateDTO[];
   id: string;
   userId: string;
   providerId: string | null;
@@ -829,8 +878,10 @@ export interface GenerationJobsListResponse {
 
 export type GenerationHistoryTurn = Pick<GenerationJobDTO,
   "id" | "prompt" | "negativePrompt" | "modelId" | "outputMedia" |
-  "status" | "errorMessage" | "createdAt" | "completedAt"
->;
+  "status" | "errorMessage" | "createdAt" | "completedAt" | "parentJobId"
+> & {
+  candidatesCount?: number;
+};
 
 export interface GenerationHistoryGroup {
   id: string;
@@ -954,13 +1005,24 @@ export interface ExtractSubjectResponse {
 
 export interface GenerationParamsFillResponse {
   jobId: string;
+  groupId: string;
+  parentJobId: string | null;
+  providerId: string | null;
+  providerName: string | null;
+  modelId: string;
+  aspectRatio: string | null;
+  imageSettings?: AppliedImageSettings;
+  references: GenerationReferenceDTO[];
+  missingReferenceIds: string[];
+  modelChanged: boolean;
+  paramsChanged: boolean;
+  replayWarnings: string[];
   title: string;
   category: PromptCategory;
   promptZh: string;
   promptEn: string;
   negativePrompt: string;
   modelHint: string;
-  aspectRatio: string | null;
   tags: string[];
   notes: string;
   matchedSlotCount: number;
@@ -1106,6 +1168,7 @@ export interface SidecarBackfillRequest {
   overwriteExisting?: boolean;
   maxFiles?: number;
   mode: "preview" | "execute";
+  async?: boolean;
 }
 
 export type SidecarBackfillItemStatus =
@@ -1144,9 +1207,113 @@ export interface StorageSyncRequest {
   onlyWithSidecar?: boolean;
   generateThumbs?: boolean;
   maxFiles?: number;
+  async?: boolean;
 }
 
 export interface StorageSyncResponse {
   source: StorageSourceDTO;
   result: WebDavImportResponse;
+}
+
+// --- Phase 6 Stage 4: Background Tasks & Runtime Logs ---
+
+export type BackgroundTaskKind =
+  | "STORAGE_SYNC"
+  | "STORAGE_BACKFILL"
+  | "STORAGE_IMPORT"
+  | "STORAGE_ORPHANS"
+  | "AI_GENERATE"
+  | "AI_EDIT";
+
+export type BackgroundTaskStatus =
+  | "PENDING"
+  | "RUNNING"
+  | "SUCCEEDED"
+  | "FAILED"
+  | "CANCELLED";
+
+export interface BackgroundTaskLogEntry {
+  at: number;
+  stage: string;
+  message: string;
+  level?: "info" | "warn" | "error";
+}
+
+export interface BackgroundTaskDTO {
+  id: string;
+  kind: BackgroundTaskKind;
+  status: BackgroundTaskStatus;
+  stage: string;
+  actorId: string | null;
+  actorName: string | null;
+  targetType: string | null;
+  targetId: string | null;
+  requestId: string | null;
+  relatedJobId: string | null;
+  totalItems: number;
+  processedItems: number;
+  succeededItems: number;
+  failedItems: number;
+  currentItem: string | null;
+  summary: Record<string, unknown> | null;
+  logs: BackgroundTaskLogEntry[];
+  errorStage: string | null;
+  errorMessage: string | null;
+  createdAt: number;
+  startedAt: number | null;
+  updatedAt: number;
+  completedAt: number | null;
+}
+
+export interface BackgroundTaskListResponse {
+  items: BackgroundTaskDTO[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface ApiCallLogDTO {
+  id: string;
+  requestId: string;
+  actorId: string | null;
+  actorName: string | null;
+  patId: string | null;
+  callerName: string | null;
+  method: string;
+  path: string;
+  statusCode: number;
+  durationMs: number;
+  relatedTaskId: string | null;
+  relatedJobId: string | null;
+  errorCode: string | null;
+  errorSummary: string | null;
+  ipAddress: string | null;
+  createdAt: number;
+}
+
+export interface RuntimeLogsListResponse<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface CollectionDTO {
+  id: string;
+  name: string;
+  description: string;
+  visibility: Visibility;
+  ownerId: string;
+  coverMedia: MediaAssetDTO | null;
+  itemCount: number;
+  containsPrompt?: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CollectionDetailDTO {
+  collection: CollectionDTO;
+  items: PromptItemDTO[];
 }

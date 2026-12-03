@@ -62,21 +62,21 @@ DialogContent.displayName = "DialogContent";
 export function DialogHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn("flex flex-col gap-1 border-b border-line bg-g0 px-6 pb-4 pt-5 pr-14", className)}
+      className={cn("flex shrink-0 flex-col gap-1 border-b border-line bg-g0 px-6 pb-4 pt-5 pr-14", className)}
       {...props}
     />
   );
 }
 
 export function DialogBody({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("flex-1 overflow-y-auto px-6 py-5", className)} {...props} />;
+  return <div className={cn("min-h-0 flex-1 overflow-y-auto px-6 py-5", className)} {...props} />;
 }
 
 export function DialogFooter({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
       className={cn(
-        "flex flex-col-reverse gap-2 border-t border-line bg-g0 px-6 py-4 sm:flex-row sm:justify-end",
+        "flex shrink-0 flex-col-reverse gap-2 border-t border-line bg-g0 px-6 py-4 sm:flex-row sm:justify-end",
         className
       )}
       {...props}

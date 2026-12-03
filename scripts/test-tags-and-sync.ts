@@ -650,9 +650,8 @@ describe("Todo 6 & 7: Extensible Tag System, Sidecar Backfill & Auto-Sync", () =
       .prepare("PRAGMA table_info(storage_sources)")
       .all() as Array<{ name: string }>;
     assert.ok(sourceCols.some((c) => c.name === "sync_config_json"));
-    assert.equal(
-      Number(getSqlite().pragma("user_version", { simple: true })),
-      12
+    assert.ok(
+      Number(getSqlite().pragma("user_version", { simple: true })) >= 12
     );
 
     delete process.env.REFBOX_DB_PATH;

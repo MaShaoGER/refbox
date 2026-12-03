@@ -34,6 +34,7 @@ import {
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -377,94 +378,96 @@ export function PersonalAccessTokensSection() {
       </CardContent>
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
- <DialogContent size="md">
-          <DialogHeader>
-            <DialogTitle>新建访问令牌</DialogTitle>
-            <DialogDescription>
-              按需勾选最小权限作用域。
-            </DialogDescription>
-          </DialogHeader>
+        <DialogContent size="md">
+          <form onSubmit={handleCreate} className="flex min-h-0 flex-1 flex-col">
+            <DialogHeader>
+              <DialogTitle>新建访问令牌</DialogTitle>
+              <DialogDescription>
+                按需勾选最小权限作用域。
+              </DialogDescription>
+            </DialogHeader>
 
- <form onSubmit={handleCreate} className="flex flex-col gap-4 px-6 py-4">
- <Field label="Token 名称" required htmlFor="pat-name">
-              <Input
- id="pat-name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
- placeholder="例如：Claude Desktop / 批量整理脚本"
-                maxLength={64}
-                required
-              />
-            </Field>
+            <DialogBody className="flex flex-col gap-4">
+              <Field label="Token 名称" required htmlFor="pat-name">
+                <Input
+                  id="pat-name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="例如：Claude Desktop / 批量整理脚本"
+                  maxLength={64}
+                  required
+                />
+              </Field>
 
- <Field label="有效期" htmlFor="pat-expiry">
-              <select
- id="pat-expiry"
-                value={expiry}
-                onChange={(e) => setExpiry(e.target.value)}
- className="h-10 w-full rounded-none border border-line bg-g0 px-3 text-sm text-fg outline-none focus:border-accent"
-              >
-                {EXPIRY_OPTIONS.map((opt) => (
- <option key={opt.value} value={opt.value} className="bg-g1">
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </Field>
+              <Field label="有效期" htmlFor="pat-expiry">
+                <select
+                  id="pat-expiry"
+                  value={expiry}
+                  onChange={(e) => setExpiry(e.target.value)}
+                  className="h-10 w-full rounded-none border border-line bg-g0 px-3 text-sm text-fg outline-none focus:border-accent"
+                >
+                  {EXPIRY_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value} className="bg-g1">
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
 
- <div className="flex flex-col gap-2">
- <span className="text-xs font-medium text-fg">权限作用域</span>
- <div className="flex flex-col gap-2">
-                {SCOPE_OPTIONS.filter((opt) => !opt.adminOnly || isAdmin).map(
-                  (opt) => {
-                    const allowed = canSelectScope(opt);
-                    const checked = allowed && selectedScopes.includes(opt.value);
-                    return (
-                      <label
-                        key={opt.value}
-                        className={`flex items-start gap-3 rounded-none border border-line bg-g0 p-3 transition ${
-                          allowed
-                            ? "cursor-pointer hover:border-line"
-                            : "cursor-not-allowed opacity-50"
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={!allowed}
-                          onChange={() => toggleScope(opt.value)}
-                          className="mt-0.5 size-4 accent-accent-400"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="font-mono text-xs font-medium text-fg">
-                            {opt.label}
-                            {!allowed && (
-                              <span className="ml-2 text-[10px] text-danger">
-                                （账号无此权限）
-                              </span>
-                            )}
+              <div className="flex flex-col gap-2">
+                <span className="text-xs font-medium text-fg">权限作用域</span>
+                <div className="flex flex-col gap-2">
+                  {SCOPE_OPTIONS.filter((opt) => !opt.adminOnly || isAdmin).map(
+                    (opt) => {
+                      const allowed = canSelectScope(opt);
+                      const checked = allowed && selectedScopes.includes(opt.value);
+                      return (
+                        <label
+                          key={opt.value}
+                          className={`flex items-start gap-3 rounded-none border border-line bg-g0 p-3 transition ${
+                            allowed
+                              ? "cursor-pointer hover:border-line"
+                              : "cursor-not-allowed opacity-50"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={!allowed}
+                            onChange={() => toggleScope(opt.value)}
+                            className="mt-0.5 size-4 accent-accent-400"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-mono text-xs font-medium text-fg">
+                              {opt.label}
+                              {!allowed && (
+                                <span className="ml-2 text-[10px] text-danger">
+                                  （账号无此权限）
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-muted">
+                              {opt.description}
+                            </div>
                           </div>
-                          <div className="mt-0.5 text-[11px] text-muted">
-                            {opt.description}
-                          </div>
-                        </div>
-                      </label>
-                    );
-                  }
-                )}
+                        </label>
+                      );
+                    }
+                  )}
+                </div>
               </div>
-            </div>
+            </DialogBody>
 
- <DialogFooter className="px-0 pb-0 pt-2">
+            <DialogFooter>
               <Button
- type="button"
- variant="ghost"
+                type="button"
+                variant="ghost"
                 onClick={() => setCreateOpen(false)}
                 disabled={submitting}
               >
                 取消
               </Button>
- <Button type="submit" variant="accent" loading={submitting}>
+              <Button type="submit" variant="accent" loading={submitting}>
                 生成令牌
               </Button>
             </DialogFooter>

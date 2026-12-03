@@ -7,6 +7,7 @@ import { prompts } from "@/db/schema";
 import { getClientIp, logAudit } from "@/lib/auth";
 import { handleRouteError, jsonError } from "@/lib/http";
 import { requirePatAuth } from "@/lib/pat";
+import { withV1ApiLogging } from "@/lib/runtime-logs";
 import {
   canEditPrompt,
   canPublishWithVisibility,
@@ -48,6 +49,27 @@ export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  return withV1ApiLogging(request, () => handleGet(request, context));
+}
+
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  return withV1ApiLogging(request, () => handlePatch(request, context));
+}
+
+export async function DELETE(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  return withV1ApiLogging(request, () => handleDelete(request, context));
+}
+
+async function handleGet(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
   try {
     const auth = await requirePatAuth(request, "prompts:read");
     if (auth.error) return auth.error;
@@ -79,7 +101,7 @@ export async function GET(
   }
 }
 
-export async function PATCH(
+async function handlePatch(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
@@ -195,7 +217,7 @@ export async function PATCH(
   }
 }
 
-export async function DELETE(
+async function handleDelete(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {

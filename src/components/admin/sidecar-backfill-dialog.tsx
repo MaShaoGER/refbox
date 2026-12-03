@@ -4,6 +4,7 @@ import * as React from "react";
 import { CheckCircle2, FileCode2, Play, Search, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 import type {
+  BackgroundTaskDTO,
   SidecarBackfillItemResult,
   SidecarBackfillRequest,
   SidecarBackfillResponse,
@@ -45,11 +46,13 @@ export function SidecarBackfillDialog({
   open,
   onOpenChange,
   source,
+  onTaskStarted,
   onCompleted,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   source: StorageSourceDTO | null;
+  onTaskStarted?: (task: BackgroundTaskDTO) => void;
   onCompleted?: () => void;
 }) {
   const [pathsRaw, setPathsRaw] = React.useState("/");
@@ -58,13 +61,53 @@ export function SidecarBackfillDialog({
   const [crossSource, setCrossSource] = React.useState(false);
   const [overwriteExisting, setOverwriteExisting] = React.useState(false);
   const [busyMode, setBusyMode] = React.useState<"preview" | "execute" | null>(null);
+  const [activeTask, setActiveTask] = React.useState<BackgroundTaskDTO | null>(null);
   const [result, setResult] = React.useState<SidecarBackfillResponse | null>(null);
 
   React.useEffect(() => {
     if (!open) return;
     setResult(null);
     setBusyMode(null);
+    setActiveTask(null);
   }, [open, source?.id]);
+
+  React.useEffect(() => {
+    if (!activeTask) return;
+    if (activeTask.status === "SUCCEEDED" || activeTask.status === "FAILED" || activeTask.status === "CANCELLED") {
+      return;
+    }
+    const timer = setInterval(async () => {
+      try {
+        const res = await api<{ task: BackgroundTaskDTO }>(
+          `/api/admin/tasks/${encodeURIComponent(activeTask.id)}`
+        );
+        setActiveTask(res.task);
+        if (res.task.status === "SUCCEEDED") {
+          const payload = (res.task.summary as { result?: SidecarBackfillResponse } | null)?.result;
+          if (payload) {
+            setResult(payload);
+            if (payload.mode === "preview") {
+              toast.info(
+                `扫描 ${payload.scannedCount} 张：待补写 ${payload.matchedNeedWriteCount}、已最新 ${payload.upToDateCount}、未匹配 ${payload.unmatchedCount}`
+              );
+            } else {
+              toast.success(
+                `补写完成：成功写入 ${payload.writtenCount} 个 .refbox.json${payload.failedCount > 0 ? `，失败 ${payload.failedCount} 个` : ""}`
+              );
+              onCompleted?.();
+            }
+          }
+          setBusyMode(null);
+        } else if (res.task.status === "FAILED") {
+          toast.error(res.task.errorMessage || "补写任务失败");
+          setBusyMode(null);
+        }
+      } catch {
+        // ignore transient errors
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [activeTask, onCompleted]);
 
   const parsePaths = (): string[] => {
     const list = pathsRaw
@@ -85,31 +128,22 @@ export function SidecarBackfillDialog({
         crossSource,
         overwriteExisting,
         mode,
+        async: true,
       };
-      const res = await api<SidecarBackfillResponse>(
+      const res = await api<{ task: BackgroundTaskDTO }>(
         `/api/admin/storage/${encodeURIComponent(source.id)}/backfill-sidecars`,
         { method: "POST", json: body }
       );
-      setResult(res);
-      if (mode === "preview") {
-        toast.info(
-          `扫描 ${res.scannedCount} 张：待补写 ${res.matchedNeedWriteCount}、已最新 ${res.upToDateCount}、未匹配 ${res.unmatchedCount}`
-        );
-      } else {
-        toast.success(
-          `补写完成：成功写入 ${res.writtenCount} 个 .refbox.json${res.failedCount > 0 ? `，失败 ${res.failedCount} 个` : ""}`
-        );
-        onCompleted?.();
-      }
+      setActiveTask(res.task);
+      onTaskStarted?.(res.task);
     } catch (err) {
       toast.error(errorMessage(err, mode === "preview" ? "扫描预览失败" : "执行补写失败"));
-    } finally {
       setBusyMode(null);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !busyMode && onOpenChange(o)}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -157,6 +191,22 @@ export function SidecarBackfillDialog({
               />
             </div>
           </div>
+
+          {activeTask && activeTask.status === "RUNNING" && (
+            <div className="border border-accent/30 bg-g0 p-3 text-xs">
+              <div className="flex items-center justify-between gap-2 text-muted">
+                <span>阶段：{activeTask.stage}</span>
+                <span className="font-mono tabular-nums">
+                  {activeTask.processedItems}/{activeTask.totalItems || "?"}
+                </span>
+              </div>
+              {activeTask.currentItem && (
+                <div className="mt-1 truncate font-mono text-[11px] text-subtle">
+                  {activeTask.currentItem}
+                </div>
+              )}
+            </div>
+          )}
 
           {result && (
             <div className="flex flex-col gap-3">
@@ -258,7 +308,6 @@ export function SidecarBackfillDialog({
             <Button
               type="button"
               variant="ghost"
-              disabled={Boolean(busyMode)}
               onClick={() => onOpenChange(false)}
             >
               关闭

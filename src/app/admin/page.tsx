@@ -8,6 +8,7 @@ import {
   HardDrive,
   LayoutDashboard,
   ListTree,
+  ScrollText,
   Shield,
   Sliders,
   Sparkles,
@@ -17,6 +18,7 @@ import {
 } from "lucide-react";
 import { useAuth, FullScreenLoader } from "@/components/auth-provider";
 import { ForbiddenGate, LoginRequiredGate, SectionHero } from "@/components/studio";
+import { useSectionDotFeedback } from "@/components/section-dot-field";
 import { OverviewPanel } from "@/components/admin/overview-panel";
 import { CategoriesPanel } from "@/components/admin/categories-panel";
 import { TagsPanel } from "@/components/admin/tags-panel";
@@ -27,9 +29,12 @@ import { AiProvidersPanel } from "@/components/admin/ai-providers-panel";
 import { UsersPanel } from "@/components/admin/users-panel";
 import { PermissionsPanel } from "@/components/admin/permissions-panel";
 import { InvitesPanel } from "@/components/admin/invites-panel";
+import { RuntimeLogsPanel } from "@/components/admin/runtime-logs-panel";
 import { RoadmapPanel } from "@/components/admin/roadmap-panel";
 import { cn } from "@/lib/utils";
 import { ResizeHandle, usePersistedSize } from "@/components/ui/resizable-panel";
+import { motion } from "motion/react";
+import { DURATION, EASE_INDUSTRIAL, SPRING_TACTILE } from "@/lib/motion";
 
 type AdminTab =
   | "overview"
@@ -42,6 +47,7 @@ type AdminTab =
   | "users"
   | "permissions"
   | "invites"
+  | "logs"
   | "roadmap";
 
 const NAV_ITEMS: Array<{
@@ -60,7 +66,8 @@ const NAV_ITEMS: Array<{
   { id: "users", label: "用户管理", sub: "Users", icon: Users },
   { id: "permissions", label: "权限管理", sub: "RBAC / PAT", icon: Shield },
   { id: "invites", label: "邀请码", sub: "Invites", icon: Ticket },
-  { id: "roadmap", label: "路线预览", sub: "Phase 4", icon: Compass },
+  { id: "logs", label: "运行日志", sub: "Logs", icon: ScrollText },
+  { id: "roadmap", label: "路线预览", sub: "Roadmap", icon: Compass },
 ];
 
 const VALID_TABS = new Set<AdminTab>(NAV_ITEMS.map((i) => i.id));
@@ -75,6 +82,7 @@ function AdminConsoleInner() {
       : "overview"
   );
   const sidebarWidth = usePersistedSize("refbox.adminSidebarW", 240, 190, 360);
+  const [dotFeedback, signalDots] = useSectionDotFeedback();
 
   React.useEffect(() => {
     if (initialTabParam && VALID_TABS.has(initialTabParam)) {
@@ -102,7 +110,9 @@ function AdminConsoleInner() {
     <div className="flex w-full flex-1 flex-col bg-g0">
       <SectionHero
         number="05"
-        eyebrow="Admin Console / 管理后台"
+        dotFeedback={dotFeedback}
+        eyebrow="Admin Console"
+        eyebrowZh="管理后台"
         title="系统配置与权限管理。"
       />
 
@@ -162,17 +172,25 @@ function AdminConsoleInner() {
                   type="button"
                   onClick={() => setTab(item.id)}
                   className={cn(
-                    "flex h-[42px] items-center justify-between border-b border-line px-6 text-left transition-colors",
+                    "relative flex h-[42px] items-center justify-between border-b border-line px-6 text-left transition-colors",
                     active
-                      ? "bg-g1 text-fg shadow-[inset_0_0_0_1px_var(--accent)]"
+                      ? "bg-g1 text-fg"
                       : cn(STEP_BG[idx % 5], "text-muted hover:text-fg")
                   )}
                 >
+                  {active && (
+                    <motion.span
+                      layoutId="admin-nav-active"
+                      transition={SPRING_TACTILE}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 left-0 w-[3px] bg-accent"
+                    />
+                  )}
                   <span className="flex items-center gap-2.5 text-[13px] font-medium">
                     <Icon className={cn("size-4", active ? "text-accent" : "text-muted")} />
                     {item.label}
                   </span>
-                  <span className="font-mono text-[10px] uppercase text-subtle">{item.sub}</span>
+                  <span className="font-interface text-[11px] uppercase text-subtle">{item.sub}</span>
                 </button>
               );
             })}
@@ -180,19 +198,26 @@ function AdminConsoleInner() {
         </aside>
 
         {/* Active panel */}
-        <section key={tab} className="min-w-0 flex-1 animate-tab-in p-6 sm:p-8">
+        <motion.section
+          key={tab}
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: DURATION.base, ease: EASE_INDUSTRIAL }}
+          className="min-w-0 flex-1 p-6 sm:p-8"
+        >
           {tab === "overview" && <OverviewPanel />}
-          {tab === "ai" && <AiProvidersPanel />}
+          {tab === "ai" && <AiProvidersPanel onSaveResult={signalDots} />}
           {tab === "storage" && <StoragePanel />}
           {tab === "external-artworks" && <ExternalArtworksPanel />}
           {tab === "categories" && <CategoriesPanel />}
           {tab === "tags" && <TagsPanel />}
-          {tab === "settings" && <SettingsPanel />}
+          {tab === "settings" && <SettingsPanel onSaveResult={signalDots} />}
           {tab === "users" && <UsersPanel />}
-          {tab === "permissions" && <PermissionsPanel />}
+          {tab === "permissions" && <PermissionsPanel onSaveResult={signalDots} />}
           {tab === "invites" && <InvitesPanel />}
+          {tab === "logs" && <RuntimeLogsPanel />}
           {tab === "roadmap" && <RoadmapPanel />}
-        </section>
+        </motion.section>
       </div>
     </div>
   );

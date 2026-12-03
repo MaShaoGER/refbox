@@ -348,9 +348,39 @@ async function parseImagesEndpointResponse(
     const payload = parsed as Record<string, unknown> & {
       data?: Array<{ b64_json?: string; url?: string; revised_prompt?: string }>;
     };
-    const first = Array.isArray(payload.data) ? payload.data[0] : undefined;
-    if (first && (first.b64_json || first.url)) {
-      return resolveImageDataItem(first, opts.signal);
+    const dataItems = Array.isArray(payload.data)
+      ? payload.data.filter((item) => Boolean(item && (item.b64_json || item.url)))
+      : [];
+    if (dataItems.length > 0) {
+      const settled = await Promise.allSettled(
+        dataItems.map((item) => resolveImageDataItem(item, opts.signal))
+      );
+      const candidates = settled.map((outcome) => {
+        if (outcome.status === "fulfilled") {
+          return {
+            imageBuffer: outcome.value.imageBuffer,
+            mimeType: outcome.value.mimeType,
+            revisedPrompt: outcome.value.revisedPrompt,
+          };
+        }
+        return {
+          errorMessage:
+            outcome.reason instanceof Error
+              ? outcome.reason.message
+              : String(outcome.reason || "候选图片下载失败"),
+        };
+      });
+      const firstSuccess = candidates.find((c) => c.imageBuffer && c.mimeType);
+      if (firstSuccess && firstSuccess.imageBuffer && firstSuccess.mimeType) {
+        return {
+          imageBuffer: firstSuccess.imageBuffer,
+          mimeType: firstSuccess.mimeType,
+          revisedPrompt: firstSuccess.revisedPrompt,
+          candidates,
+        };
+      }
+      const firstErr = candidates.find((c) => c.errorMessage)?.errorMessage;
+      throw new Error(firstErr || opts.emptyMessage);
     }
 
     const chatWrapped = collectChatImagesFromPayload(payload);
@@ -708,17 +738,43 @@ async function generateWithImageModelProfile(
 ): Promise<DriverGenerateResult> {
   const { settings, profile } = configured;
   const edit = input.references.length > 0 && profile.referenceMode === "edit";
+  const operation: "generate" | "edit" = edit ? "edit" : "generate";
   const headers = new Headers({ Authorization: `Bearer ${provider.apiKey}` });
-  const fields = {
+  const requestedN = Math.min(profile.maxN ?? 1, Math.max(1, input.n ?? settings.n ?? profile.defaultN ?? 1));
+
+  // Filter & apply configured extraParams (respecting operation and dependsOn)
+  const resolvedExtra: Record<string, string | number | boolean> = {};
+  const rawExtra = input.extraParams ?? settings.extraParams ?? {};
+  for (const param of profile.extraParams ?? []) {
+    if (param.operations && !param.operations.includes(operation)) continue;
+    const rawVal = Object.hasOwn(rawExtra, param.key) ? rawExtra[param.key] : param.defaultValue;
+    if (rawVal === undefined || rawVal === "") continue;
+    resolvedExtra[param.key] = rawVal;
+  }
+  const filteredExtra: Record<string, string | number | boolean> = {};
+  for (const param of profile.extraParams ?? []) {
+    if (!Object.hasOwn(resolvedExtra, param.key)) continue;
+    if (param.dependsOn) {
+      const depVal = resolvedExtra[param.dependsOn.key];
+      if (depVal !== param.dependsOn.equals) continue;
+    }
+    filteredExtra[param.key] = resolvedExtra[param.key];
+  }
+
+  const fields: Record<string, unknown> = {
     model: input.modelId,
     prompt: builtPrompt,
-    n: 1,
+    n: requestedN,
     size: settings.size,
     ...(settings.quality ? { quality: settings.quality } : {}),
     ...(profile.sendResolutionAndRatio ? {
       resolution: settings.resolution,
       aspect_ratio: input.aspectRatio,
     } : {}),
+    ...(profile.negativePromptField && input.negativePrompt?.trim()
+      ? { [profile.negativePromptField]: input.negativePrompt.trim() }
+      : {}),
+    ...filteredExtra,
   };
 
   let body: FormData | string;
@@ -774,10 +830,11 @@ export async function generateWithOpenAi(
 ): Promise<DriverGenerateResult> {
   const v1 = normalizeOpenAiBaseUrl(provider.baseUrl);
   const modelId = input.modelId.trim();
+  const omitNegFromPrompt = Boolean(input.configuredImage?.profile.negativePromptField);
   const builtPrompt = buildGenerationPrompt({
     mode: input.mode,
     userPrompt: input.prompt,
-    negativePrompt: input.negativePrompt,
+    negativePrompt: omitNegFromPrompt ? undefined : input.negativePrompt,
     aspectRatio: input.aspectRatio,
     references: input.references,
   });

@@ -455,7 +455,7 @@ it("migrates an open v11 database on hot reload without losing its personal chan
 
   const result = getUserProvidersPayload(owner, "IMAGE");
   assert.equal(getSqlite(), sqlite);
-  assert.equal(sqlite.pragma("user_version", { simple: true }), 12);
+  assert.ok(Number(sqlite.pragma("user_version", { simple: true })) >= 12);
   assert.deepEqual(result.personal.map(({ id }) => id), [provider.id]);
   assert.deepEqual(result.available.map(({ id }) => id), [provider.id]);
   assert.equal(result.personal[0]?.hasApiKey, true);

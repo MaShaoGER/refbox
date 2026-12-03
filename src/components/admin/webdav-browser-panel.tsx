@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type {
+  BackgroundTaskDTO,
   PromptCategory,
   RemoteBrowseEntry,
   StorageBrowseResponse,
@@ -66,10 +67,12 @@ function buildBreadcrumbs(currentPath: string): Array<{ label: string; path: str
 export function WebDavBrowserPanel({
   sources,
   initialSourceId,
+  onTaskStarted,
   onImported,
 }: {
   sources: StorageSourceDTO[];
   initialSourceId?: string | null;
+  onTaskStarted?: (task: BackgroundTaskDTO) => void;
   onImported?: () => void;
 }) {
   const enabledSources = React.useMemo(
@@ -108,9 +111,49 @@ export function WebDavBrowserPanel({
   const [restoreSidecar, setRestoreSidecar] = React.useState(true);
   const [onlyWithSidecar, setOnlyWithSidecar] = React.useState(false);
   const [importing, setImporting] = React.useState(false);
+  const [activeTaskId, setActiveTaskId] = React.useState<string | null>(null);
   const [lastResult, setLastResult] = React.useState<WebDavImportResponse | null>(
     null
   );
+
+  React.useEffect(() => {
+    if (!activeTaskId) return;
+    const timer = setInterval(async () => {
+      try {
+        const res = await api<{ task: BackgroundTaskDTO }>(
+          `/api/admin/tasks/${encodeURIComponent(activeTaskId)}`
+        );
+        if (res.task.status === "SUCCEEDED") {
+          setActiveTaskId(null);
+          setImporting(false);
+          const payload = (res.task.summary as { result?: WebDavImportResponse } | null)?.result;
+          if (payload) {
+            setLastResult(payload);
+            const updatedCount = payload.updatedCount ?? 0;
+            if (payload.importedCount > 0 || updatedCount > 0) {
+              toast.success(
+                `导入 ${payload.importedCount} 张${updatedCount > 0 ? `，增量更新 ${updatedCount} 张` : ""}${payload.skippedCount > 0 ? `，跳过 ${payload.skippedCount} 张` : ""}`
+              );
+            } else if (payload.skippedCount > 0) {
+              toast.info(`扫描 ${payload.scannedCount} 张，均已导入过（跳过 ${payload.skippedCount} 张）`);
+            } else {
+              toast.warning("未发现可导入的新图片文件");
+            }
+          }
+          if (sourceId) void loadDirectory(sourceId, currentPath);
+          onImported?.();
+        } else if (res.task.status === "FAILED") {
+          setActiveTaskId(null);
+          setImporting(false);
+          toast.error(res.task.errorMessage || "批量导入失败");
+        }
+      } catch {
+        // ignore transient errors
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTaskId]);
 
   React.useEffect(() => {
     if (initialSourceId && enabledSources.some((s) => s.id === initialSourceId)) {
@@ -223,31 +266,21 @@ export function WebDavBrowserPanel({
         autoTagWithAi,
         restoreSidecar,
         onlyWithSidecar,
+        async: true,
       };
-      const res = await api<WebDavImportResponse>(
+      const res = await api<{ task: BackgroundTaskDTO }>(
         `/api/admin/storage/${encodeURIComponent(sourceId)}/import`,
         {
- method: "POST",
+          method: "POST",
           json: body,
         }
       );
-      setLastResult(res);
+      setActiveTaskId(res.task.id);
       setSelectedPaths(new Set());
-      const updatedCount = res.updatedCount ?? 0;
-      if (res.importedCount > 0 || updatedCount > 0) {
-        toast.success(
-          `导入 ${res.importedCount} 张${updatedCount > 0 ? `，增量更新 ${updatedCount} 张` : ""}${res.skippedCount > 0 ? `，跳过 ${res.skippedCount} 张` : ""}`
-        );
-      } else if (res.skippedCount > 0) {
-        toast.info(`扫描 ${res.scannedCount} 张，均已导入过（跳过 ${res.skippedCount} 张）`);
-      } else {
- toast.warning("未发现可导入的新图片文件");
-      }
-      await loadDirectory(sourceId, currentPath);
-      onImported?.();
+      onTaskStarted?.(res.task);
+      toast.info("已发起后台批量导入任务，可在上方进度面板查看实时进度");
     } catch (err) {
- toast.error(errorMessage(err, "批量导入失败"));
-    } finally {
+      toast.error(errorMessage(err, "批量导入失败"));
       setImporting(false);
     }
   };

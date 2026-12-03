@@ -27,14 +27,24 @@ export interface DriverGenerateInput {
   prompt: string;
   negativePrompt?: string;
   aspectRatio?: string | null;
+  n?: number;
+  extraParams?: Record<string, string | number | boolean>;
   references: InputReferenceImage[];
   signal?: AbortSignal;
+}
+
+export interface DriverGenerateCandidate {
+  imageBuffer?: Buffer;
+  mimeType?: string;
+  revisedPrompt?: string;
+  errorMessage?: string;
 }
 
 export interface DriverGenerateResult {
   imageBuffer: Buffer;
   mimeType: string;
   revisedPrompt?: string;
+  candidates?: DriverGenerateCandidate[];
 }
 
 export interface DriverAssistInput {

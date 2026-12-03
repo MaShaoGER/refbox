@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getClientIp, logAudit, requireAdmin } from "@/lib/auth";
-import { handleRouteError, jsonError, withOperationLimit } from "@/lib/http";
-import { formatStorageError } from "@/lib/storage/path-utils";
+import { handleRouteError } from "@/lib/http";
 import { syncStorageSourceSidecars } from "@/lib/storage/sidecar-sync";
+import { executeTrackedStorageTask } from "@/lib/storage/task-runner";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +14,7 @@ const syncSchema = z
     onlyWithSidecar: z.boolean().optional(),
     generateThumbs: z.boolean().optional(),
     maxFiles: z.number().int().min(1).max(200).optional(),
+    async: z.boolean().optional(),
   })
   .optional();
 
@@ -35,37 +36,52 @@ export async function POST(
     }
 
     const user = auth.user;
-    return await withOperationLimit("import", async () => {
-      let response;
-      try {
-        response = await syncStorageSourceSidecars(id, user.id, parsed);
-      } catch (err) {
-        if (err instanceof Error && err.message === "NOT_FOUND") {
-          return jsonError("存储源不存在", 404, "NOT_FOUND");
-        }
-        return jsonError(
-          `同步失败：${formatStorageError(err)}`,
-          400,
-          "SYNC_FAILED"
-        );
-      }
+    const ipAddress = getClientIp(request);
 
-      logAudit({
-        actorId: user.id,
-        action: "admin.storage.sync",
-        targetType: "storage_source",
-        targetId: id,
-        detail: {
-          scannedCount: response.result.scannedCount,
-          importedCount: response.result.importedCount,
-          updatedCount: response.result.updatedCount ?? 0,
-          skippedCount: response.result.skippedCount,
-          failedCount: response.result.failedCount,
-        },
-        ipAddress: getClientIp(request),
-      });
-
-      return NextResponse.json(response);
+    return await executeTrackedStorageTask({
+      kind: "STORAGE_SYNC",
+      actorId: user.id,
+      targetType: "storage_source",
+      targetId: id,
+      asyncMode: Boolean(parsed?.async),
+      initialLog: "已接收存储源同步任务",
+      errorCode: "SYNC_FAILED",
+      errorPrefix: "同步失败",
+      runner: async (onProgress) => {
+        const response = await syncStorageSourceSidecars(id, user.id, parsed, onProgress);
+        const updatedCount = response.result.updatedCount ?? 0;
+        return {
+          result: response,
+          totalItems: response.result.scannedCount,
+          processedItems: response.result.scannedCount,
+          succeededItems: response.result.importedCount + updatedCount,
+          failedItems: response.result.failedCount,
+          summary: {
+            scannedCount: response.result.scannedCount,
+            importedCount: response.result.importedCount,
+            updatedCount,
+            skippedCount: response.result.skippedCount,
+            failedCount: response.result.failedCount,
+          },
+          doneLog: `同步完成：扫描 ${response.result.scannedCount} · 新增 ${response.result.importedCount} · 更新 ${updatedCount}`,
+        };
+      },
+      onSuccess: (response) => {
+        logAudit({
+          actorId: user.id,
+          action: "admin.storage.sync",
+          targetType: "storage_source",
+          targetId: id,
+          detail: {
+            scannedCount: response.result.scannedCount,
+            importedCount: response.result.importedCount,
+            updatedCount: response.result.updatedCount ?? 0,
+            skippedCount: response.result.skippedCount,
+            failedCount: response.result.failedCount,
+          },
+          ipAddress,
+        });
+      },
     });
   } catch (err) {
     return handleRouteError(err);

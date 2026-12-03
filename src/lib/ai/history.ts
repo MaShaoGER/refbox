@@ -24,11 +24,15 @@ export const generationHistoryQuery = z.object({
 export const historyDetailQuery = z.object({ page: pageSchema });
 
 type HistoryQuery = z.infer<typeof generationHistoryQuery>;
-type TurnRow = Omit<GenerationHistoryTurn, "outputMedia"> & { outputMediaId: string | null };
+type TurnRow = Omit<GenerationHistoryTurn, "outputMedia" | "candidatesCount"> & {
+  outputMediaId: string | null;
+  candidatesJson: string | null;
+};
 type GroupRow = TurnRow & { groupId: string; roundCount: number; updatedAt: number };
 
 const TURN_FIELDS = `
   j.id, j.prompt, j.negative_prompt AS negativePrompt, j.model_id AS modelId,
+  j.parent_job_id AS parentJobId, j.candidates_json AS candidatesJson,
   j.output_media_id AS outputMediaId, j.status, j.error_message AS errorMessage,
   j.created_at AS createdAt, j.completed_at AS completedAt
 `;
@@ -39,12 +43,24 @@ const SAVED_GENERATION = `
   AND json_extract(CASE WHEN json_valid(p.source_meta) THEN p.source_meta END, '$.generationJobId') = j.id
 `;
 
+function countCandidates(raw: string | null): number {
+  if (!raw) return 0;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.length : 0;
+  } catch {
+    return 0;
+  }
+}
+
 function historyTurns(rows: TurnRow[]): GenerationHistoryTurn[] {
   const ids = [...new Set(rows.flatMap(({ outputMediaId }) => outputMediaId ? [outputMediaId] : []))];
   const assets = ids.length ? getDb().select().from(mediaAssets).where(inArray(mediaAssets.id, ids)).all() : [];
   const mediaById = new Map(assets.map((item) => [item.id, toMediaAssetDTO(item)]));
   return rows.map((row) => ({
     id: row.id,
+    parentJobId: row.parentJobId ?? null,
+    candidatesCount: countCandidates(row.candidatesJson),
     prompt: row.prompt,
     negativePrompt: row.negativePrompt,
     modelId: row.modelId,

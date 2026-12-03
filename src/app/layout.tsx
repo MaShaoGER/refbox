@@ -13,6 +13,12 @@ export const metadata: Metadata = {
   title: "RefBox · AI 参考库与视觉生成工作台",
   description:
     "RefBox — 面向 AI 视觉创作的结构化参考库：姿势、服装、人物、场景与中英双语提示词，一键复制复用。",
+  applicationName: "RefBox",
+  appleWebApp: {
+    capable: true,
+    title: "RefBox",
+    statusBarStyle: "black-translucent",
+  },
 };
 
 export const viewport: Viewport = {

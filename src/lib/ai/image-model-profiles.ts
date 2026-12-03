@@ -31,7 +31,30 @@ const gpt25Flare: ImageModelProfile = {
   maxReferences: 16,
   referenceMode: "edit",
   sendResolutionAndRatio: false,
+  maxN: 10,
+  defaultN: 1,
 };
+
+const gpt26ExtraParams: ImageModelProfile["extraParams"] = [
+  {
+    key: "complexity",
+    label: "规划复杂度",
+    type: "enum",
+    options: ["auto", "low", "medium", "high"],
+    defaultValue: "auto",
+    operations: ["generate", "edit"],
+    visibleInWorkbench: true,
+  },
+  {
+    key: "output_format",
+    label: "输出格式",
+    type: "enum",
+    options: ["png", "jpeg", "webp"],
+    defaultValue: "png",
+    operations: ["generate", "edit"],
+    visibleInWorkbench: true,
+  },
+];
 
 const popgoProfiles = new Map<string, ImageModelProfile>([
   ["gpt-image-2.5-flare", gpt25Flare],
@@ -39,12 +62,14 @@ const popgoProfiles = new Map<string, ImageModelProfile>([
     ...gpt25Flare,
     sizes: gpt26Sizes,
     qualities: ["low", "medium", "high", "xhigh", "max"],
+    extraParams: gpt26ExtraParams,
   }],
   ["gpt-image-2.6-sunburst 4K", {
     ...gpt25Flare,
     sizes: gpt26Sizes,
     defaultResolution: "4K",
     qualities: ["auto", "low", "medium", "high"],
+    extraParams: gpt26ExtraParams,
   }],
   ["nano-banana-pro", {
     ...gpt25Flare,
@@ -56,6 +81,8 @@ const popgoProfiles = new Map<string, ImageModelProfile>([
     qualities: ["low", "medium", "high"],
     maxReferences: 14,
     sendResolutionAndRatio: true,
+    maxN: 1,
+    defaultN: 1,
   }],
   ["Midjourney v8.2", {
     ...gpt25Flare,
@@ -69,6 +96,52 @@ const popgoProfiles = new Map<string, ImageModelProfile>([
     maxReferences: 1,
     referenceMode: "generation",
     sendResolutionAndRatio: true,
+    maxN: 50,
+    defaultN: 1,
+    outputsPerRequest: 4,
+    negativePromptField: "negative_prompt",
+    extraParams: [
+      {
+        key: "style",
+        label: "风格模式",
+        type: "enum",
+        options: ["raw", "standard"],
+        defaultValue: "standard",
+        operations: ["generate", "edit"],
+        visibleInWorkbench: true,
+      },
+      {
+        key: "stylize",
+        label: "风格化强度",
+        type: "integer",
+        min: 0,
+        max: 1000,
+        step: 50,
+        defaultValue: 100,
+        operations: ["generate", "edit"],
+        visibleInWorkbench: true,
+      },
+      {
+        key: "chaos",
+        label: "多样性 Chaos",
+        type: "integer",
+        min: 0,
+        max: 100,
+        step: 5,
+        defaultValue: 0,
+        operations: ["generate", "edit"],
+        visibleInWorkbench: true,
+      },
+      {
+        key: "seed",
+        label: "随机种子 Seed",
+        type: "integer",
+        min: 0,
+        max: 4294967295,
+        operations: ["generate", "edit"],
+        visibleInWorkbench: true,
+      },
+    ],
   }],
 ]);
 

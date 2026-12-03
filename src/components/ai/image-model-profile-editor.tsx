@@ -1,66 +1,18 @@
+"use client";
+
 import * as React from "react";
+import { AlertCircle, Check, Download, RotateCcw, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Field, Input } from "@/components/ui/input";
+import { Field } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { imageModelOverridesSchema } from "@/lib/ai/image-model-profile-schema";
+import { imageModelOverridesSchema, imageModelProfileSchema } from "@/lib/ai/image-model-profile-schema";
 import { getImageModelPreset } from "@/lib/ai/image-model-profiles";
 import type { ImageModelOverrides, ImageModelProfile } from "@/types/api";
 
-type ProfileDraft = Omit<ImageModelProfile, "sizes" | "qualities" | "maxReferences"> & {
-  sizes: string;
-  qualities: string;
-  maxReferences: string;
-};
+export type ImageModelProfileDrafts = Record<string, ImageModelProfile | null>;
 
-export type ImageModelProfileDrafts = Record<string, ProfileDraft | null>;
-
-export function profileDraftsFromOverrides(overrides?: ImageModelOverrides): ImageModelProfileDrafts {
-  return Object.fromEntries(Object.entries(overrides ?? {}).map(([model, profile]) =>
-    [model, profile ? toDraft(profile) : null]
-  ));
-}
-
-function toDraft(profile: ImageModelProfile): ProfileDraft {
-  return {
-    ...profile,
-    maxReferences: String(profile.maxReferences),
-    qualities: profile.qualities.join(", "),
-    sizes: profile.sizes.map(({ resolution, aspectRatio, size }) =>
-      `${resolution} ${aspectRatio} ${size}`
-    ).join("\n"),
-  };
-}
-
-export function parseProfileDrafts(drafts: ImageModelProfileDrafts, models: string[]): ImageModelOverrides {
-  const entries = models.filter((model) => Object.hasOwn(drafts, model)).map((model) => {
-    const draft = drafts[model];
-    if (!draft) return [model, null] as const;
-    const sizes = draft.sizes.split("\n").map((line) => line.trim()).filter(Boolean).map((line) => {
-      const [resolution, aspectRatio, size, extra] = line.split(/\s+/);
-      if (!resolution || !aspectRatio || !size || extra) {
-        throw new Error(`「${model}」的尺寸表每行应填写分辨率、比例和像素尺寸`);
-      }
-      return { resolution, aspectRatio, size };
-    });
-    return [model, {
-      ...draft,
-      defaultQuality: draft.defaultQuality?.trim() || undefined,
-      maxReferences: draft.maxReferences.trim() ? Number(draft.maxReferences) : NaN,
-      qualities: draft.qualities.split(/[,，]/).map((value) => value.trim()).filter(Boolean),
-      sizes,
-    }] as const;
-  });
-  const parsed = imageModelOverridesSchema.safeParse(Object.fromEntries(entries));
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    throw new Error(`「${String(issue.path[0] ?? "模型")}」参数配置有误：${issue.message}`);
-  }
-  return parsed.data;
-}
-
-const EMPTY_PROFILE: ImageModelProfile = {
+const GENERIC_BASE_PROFILE: ImageModelProfile = {
   sizes: [{ resolution: "1K", aspectRatio: "1:1", size: "1024x1024" }],
   defaultResolution: "1K",
   defaultAspectRatio: "1:1",
@@ -68,10 +20,84 @@ const EMPTY_PROFILE: ImageModelProfile = {
   maxReferences: 1,
   referenceMode: "edit",
   sendResolutionAndRatio: false,
+  maxN: 1,
+  defaultN: 1,
 };
 
+export function profileDraftsFromOverrides(overrides?: ImageModelOverrides): ImageModelProfileDrafts {
+  return { ...(overrides ?? {}) };
+}
+
+export function parseProfileDrafts(drafts: ImageModelProfileDrafts, models: string[]): ImageModelOverrides {
+  const entries = models
+    .filter((model) => Object.hasOwn(drafts, model))
+    .map((model) => [model, drafts[model]] as const);
+  const parsed = imageModelOverridesSchema.safeParse(Object.fromEntries(entries));
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    throw new Error(`「${String(issue.path.join(".") || "模型")}」参数配置有误：${issue.message}`);
+  }
+  return parsed.data;
+}
+
+function validateImportedProfileJson(raw: string, modelId: string): {
+  profile?: ImageModelProfile;
+  errors: string[];
+} {
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(raw);
+  } catch (err) {
+    return {
+      errors: [`JSON 语法解析失败：${err instanceof Error ? err.message : "格式无效"}`],
+    };
+  }
+
+  let candidate: unknown = parsedJson;
+  if (parsedJson && typeof parsedJson === "object" && !Array.isArray(parsedJson)) {
+    const record = parsedJson as Record<string, unknown>;
+    if ("profile" in record && record.profile && typeof record.profile === "object") {
+      candidate = record.profile;
+    } else if (modelId in record && record[modelId] && typeof record[modelId] === "object") {
+      candidate = record[modelId];
+    } else if (!("sizes" in record) && Object.keys(record).length === 1) {
+      const onlyValue = Object.values(record)[0];
+      if (onlyValue && typeof onlyValue === "object") {
+        candidate = onlyValue;
+      }
+    }
+  }
+
+  const res = imageModelProfileSchema.safeParse(candidate);
+  if (!res.success) {
+    return {
+      errors: res.error.issues.slice(0, 8).map((issue) => {
+        const path = issue.path.length > 0 ? issue.path.join(".") : "root";
+        return `${path}: ${issue.message}`;
+      }),
+    };
+  }
+  return { profile: res.data, errors: [] };
+}
+
+function downloadProfileJson(modelId: string, profile: ImageModelProfile) {
+  const safeName = modelId.replace(/[^a-zA-Z0-9._-]+/g, "_");
+  const blob = new Blob([JSON.stringify({ modelId, profile }, null, 2)], {
+    type: "application/json",
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `refbox-model-${safeName}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export function ImageModelProfileEditor({
-  baseUrl, models, drafts, onChange,
+  baseUrl,
+  models,
+  drafts,
+  onChange,
 }: {
   baseUrl: string;
   models: string[];
@@ -79,105 +105,235 @@ export function ImageModelProfileEditor({
   onChange: (drafts: ImageModelProfileDrafts) => void;
 }) {
   const [selection, setSelection] = React.useState("");
+  const [jsonInput, setJsonInput] = React.useState("");
+  const [previewProfile, setPreviewProfile] = React.useState<ImageModelProfile | null>(null);
+  const [validationErrors, setValidationErrors] = React.useState<string[]>([]);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
   const uid = React.useId();
+
   const modelId = models.includes(selection) ? selection : models[0];
+
+  React.useEffect(() => {
+    setJsonInput("");
+    setPreviewProfile(null);
+    setValidationErrors([]);
+  }, [modelId]);
+
   if (!modelId) return null;
 
   const preset = getImageModelPreset(baseUrl.trim(), modelId);
   const hasOverride = Object.hasOwn(drafts, modelId);
-  const draft = hasOverride ? drafts[modelId] : undefined;
-  const update = (changes: Partial<ProfileDraft>) => {
-    if (draft) onChange({ ...drafts, [modelId]: { ...draft, ...changes } });
-  };
+  const currentOverride = hasOverride ? drafts[modelId] : undefined;
+  const activeProfile: ImageModelProfile =
+    currentOverride ?? (hasOverride ? GENERIC_BASE_PROFILE : preset ?? GENERIC_BASE_PROFILE);
+
   const restorePreset = () => {
     const remaining = { ...drafts };
     delete remaining[modelId];
     onChange(remaining);
+    setPreviewProfile(null);
+    setValidationErrors([]);
   };
+
+  const handleValidateText = (text: string) => {
+    setJsonInput(text);
+    if (!text.trim()) {
+      setPreviewProfile(null);
+      setValidationErrors([]);
+      return;
+    }
+    const result = validateImportedProfileJson(text, modelId);
+    if (result.profile) {
+      setPreviewProfile(result.profile);
+      setValidationErrors([]);
+    } else {
+      setPreviewProfile(null);
+      setValidationErrors(result.errors);
+    }
+  };
+
+  const handleFileUpload = async (file: File | undefined) => {
+    if (!file) return;
+    const text = await file.text();
+    handleValidateText(text);
+  };
+
+  const confirmApplyPreview = () => {
+    if (!previewProfile) return;
+    onChange({ ...drafts, [modelId]: previewProfile });
+    setPreviewProfile(null);
+    setJsonInput("");
+    setValidationErrors([]);
+  };
+
+  const displayProfile = previewProfile ?? activeProfile;
+  const resolutions = Array.from(new Set(displayProfile.sizes.map((s) => s.resolution)));
+  const ratios = Array.from(new Set(displayProfile.sizes.map((s) => s.aspectRatio)));
 
   return (
     <section className="space-y-3 border border-line bg-g0 p-3" aria-label="生图模型参数">
-      <h3 className="text-sm font-medium text-fg">生图模型参数</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-medium text-fg">生图模型参数（JSON 配置）</h3>
+        <div className="flex items-center gap-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={() => downloadProfileJson(modelId, activeProfile)}
+          >
+            <Download className="size-3.5" />
+            导出当前 JSON
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <Upload className="size-3.5" />
+            导入 JSON
+          </Button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={(e) => {
+              void handleFileUpload(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
+        </div>
+      </div>
+
       <Field label="配置模型" htmlFor={`${uid}-model`}>
         <Select value={modelId} onValueChange={setSelection}>
-          <SelectTrigger id={`${uid}-model`}><SelectValue /></SelectTrigger>
+          <SelectTrigger id={`${uid}-model`}>
+            <SelectValue />
+          </SelectTrigger>
           <SelectContent>
-            {models.map((model) => <SelectItem key={model} value={model}>{model}</SelectItem>)}
+            {models.map((model) => (
+              <SelectItem key={model} value={model}>
+                {model}
+              </SelectItem>
+            ))}
           </SelectContent>
         </Select>
       </Field>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="mr-auto text-xs text-muted">
-          {draft ? "自定义配置" : preset && !hasOverride ? "PopGo 预设" : "通用生图配置"}
+
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="mr-auto text-muted">
+          当前生效：
+          {currentOverride
+            ? "自定义 JSON 配置"
+            : preset && !hasOverride
+              ? "PopGo 内置预设"
+              : "通用生图配置"}
         </span>
-        {!draft && (
-          <Button type="button" size="sm" variant="outline"
-            onClick={() => onChange({ ...drafts, [modelId]: toDraft(preset ?? EMPTY_PROFILE) })}>
-            自定义参数
-          </Button>
-        )}
         {hasOverride && (
           <Button type="button" size="sm" variant="ghost" onClick={restorePreset}>
-            {preset ? "恢复 PopGo 预设" : "恢复通用配置"}
+            <RotateCcw className="size-3.5" />
+            {preset ? "恢复内置预设" : "恢复通用配置"}
           </Button>
         )}
-        {preset && draft === undefined && (
-          <Button type="button" size="sm" variant="ghost"
-            onClick={() => onChange({ ...drafts, [modelId]: null })}>
-            使用通用配置
+        {preset && currentOverride === undefined && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => onChange({ ...drafts, [modelId]: null })}
+          >
+            切换为通用配置
           </Button>
         )}
       </div>
-      {preset && !hasOverride && (
-        <p className="text-xs text-muted">
-          默认 {preset.defaultResolution} · {preset.defaultAspectRatio} · {preset.defaultQuality}，供应商最多支持 {preset.maxReferences} 张参考图。
-        </p>
+
+      {/* Active or Preview Summary */}
+      <div className="space-y-1.5 border border-line bg-g1 p-2.5 text-xs">
+        <div className="font-medium text-fg">
+          {previewProfile ? "待确认的导入配置预览" : "当前模型能力摘要"}
+        </div>
+        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-muted">
+          <span>尺寸组合：{displayProfile.sizes.length} 项（{resolutions.join("/")}）</span>
+          <span>画幅数：{ratios.length} 种</span>
+          <span>
+            默认：{displayProfile.defaultResolution} · {displayProfile.defaultAspectRatio}
+            {displayProfile.defaultQuality ? ` · ${displayProfile.defaultQuality}` : ""}
+          </span>
+          <span>
+            参考图：{displayProfile.maxReferences} 张（{displayProfile.referenceMode}）
+          </span>
+          <span>
+            请求数量 n：1–{displayProfile.maxN ?? 1}（默认 {displayProfile.defaultN ?? 1}
+            {displayProfile.outputsPerRequest ? `，单次出 ${displayProfile.outputsPerRequest} 张` : ""}）
+          </span>
+          <span>
+            工作台高级参数：
+            {(displayProfile.extraParams ?? []).filter((p) => p.visibleInWorkbench !== false).length} 项
+          </span>
+        </div>
+        {displayProfile.extraParams && displayProfile.extraParams.length > 0 && (
+          <div className="flex flex-wrap gap-1 pt-1 font-mono text-[11px] text-subtle">
+            {displayProfile.extraParams.map((p) => (
+              <span key={p.key} className="border border-line bg-g0 px-1.5 py-0.5">
+                {p.key} ({p.type})
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* JSON paste/edit area */}
+      <Field
+        label="粘贴或校验 RefBox 模型配置 JSON"
+        htmlFor={`${uid}-json`}
+        hint="支持上传导出的 { modelId, profile } 或纯 profile JSON；校验通过并确认后才替换当前配置。"
+      >
+        <Textarea
+          id={`${uid}-json`}
+          rows={5}
+          className="font-mono text-xs"
+          placeholder='可将“导出当前 JSON”的内容微调后粘贴到此处，或点击右上角“导入 JSON”上传文件'
+          value={jsonInput}
+          onChange={(e) => handleValidateText(e.target.value)}
+        />
+      </Field>
+
+      {validationErrors.length > 0 && (
+        <div className="space-y-1 border border-red-400/30 bg-red-400/[0.06] p-2.5 text-xs text-red-200">
+          <div className="flex items-center gap-1.5 font-medium">
+            <AlertCircle className="size-3.5 shrink-0 text-red-300" />
+            校验未通过，将继续沿用当前生效配置：
+          </div>
+          <ul className="list-inside list-disc space-y-0.5 font-mono text-[11px]">
+            {validationErrors.map((err, i) => (
+              <li key={i}>{err}</li>
+            ))}
+          </ul>
+        </div>
       )}
-      {draft && (
-        <>
-          <Field label="尺寸表" htmlFor={`${uid}-sizes`} hint="每行依次填写分辨率、比例和像素尺寸，用空格分隔，例如 2K 3:4 1728x2304。">
-            <Textarea id={`${uid}-sizes`} rows={5} className="font-mono"
-              value={draft.sizes} onChange={(event) => update({ sizes: event.target.value })} />
-          </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="默认分辨率" htmlFor={`${uid}-resolution`}>
-              <Input id={`${uid}-resolution`} value={draft.defaultResolution}
-                onChange={(event) => update({ defaultResolution: event.target.value })} />
-            </Field>
-            <Field label="默认比例" htmlFor={`${uid}-ratio`}>
-              <Input id={`${uid}-ratio`} value={draft.defaultAspectRatio}
-                onChange={(event) => update({ defaultAspectRatio: event.target.value })} />
-            </Field>
-            <Field label="可选质量" htmlFor={`${uid}-qualities`} hint="供应商取值，用逗号分隔。">
-              <Input id={`${uid}-qualities`} value={draft.qualities}
-                onChange={(event) => update({ qualities: event.target.value })} />
-            </Field>
-            <Field label="默认质量" htmlFor={`${uid}-quality`} hint="可留空，使用供应商默认值。">
-              <Input id={`${uid}-quality`} value={draft.defaultQuality ?? ""}
-                onChange={(event) => update({ defaultQuality: event.target.value })} />
-            </Field>
-            <Field label="参考图上限" htmlFor={`${uid}-limit`} hint="填 0 表示仅支持文生图。">
-              <Input id={`${uid}-limit`} type="number" min={0} max={16}
-                value={draft.maxReferences} onChange={(event) => update({ maxReferences: event.target.value })} />
-            </Field>
-            <Field label="参考图提交方式" htmlFor={`${uid}-mode`}>
-              <Select value={draft.referenceMode} onValueChange={(value: ImageModelProfile["referenceMode"]) =>
-                update({ referenceMode: value })
-              }>
-                <SelectTrigger id={`${uid}-mode`}><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="edit">编辑接口 · 文件表单</SelectItem>
-                  <SelectItem value="generation">生成接口 · JSON</SelectItem>
-                </SelectContent>
-              </Select>
-            </Field>
+
+      {previewProfile && validationErrors.length === 0 && (
+        <div className="flex items-center justify-between gap-2 border border-accent/40 bg-accent/10 px-3 py-2 text-xs">
+          <span className="text-fg">JSON 校验通过，请确认是否替换当前模型配置。</span>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setPreviewProfile(null);
+                setJsonInput("");
+              }}
+            >
+              取消
+            </Button>
+            <Button type="button" size="sm" variant="primary" onClick={confirmApplyPreview}>
+              <Check className="size-3.5" />
+              确认替换配置
+            </Button>
           </div>
-          <div className="flex items-center justify-between gap-3 text-xs text-muted">
-            <label htmlFor={`${uid}-extra`}>同时发送 resolution 和 aspect_ratio</label>
-            <Switch id={`${uid}-extra`} checked={draft.sendResolutionAndRatio}
-              onCheckedChange={(checked) => update({ sendResolutionAndRatio: checked })} />
-          </div>
-        </>
+        </div>
       )}
     </section>
   );

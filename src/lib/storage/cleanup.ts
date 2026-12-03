@@ -1,10 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { eq, inArray, or, sql } from "drizzle-orm";
+import { eq, inArray, or, sql, type SQLWrapper } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   batchImportItems,
-  collections,
   generationJobs,
   mediaAssets,
   prompts,
@@ -14,6 +13,7 @@ import {
   createDriverForSource,
   getStorageSourceRow,
 } from "@/lib/storage/service";
+import type { StorageProgressCallback } from "@/lib/storage/webdav-import";
 
 export interface OrphanMediaItem {
   id: string;
@@ -40,6 +40,21 @@ export interface OrphanCleanupResult {
   errors: string[];
 }
 
+function generationMediaIds(column: SQLWrapper, jsonPath: string) {
+  return sql`
+    SELECT trim(CASE WHEN entry.type = 'object' THEN entry.value ->> '$.mediaId' END) AS media_id
+    FROM ${generationJobs}, json_each(
+      CASE WHEN json_valid(${column}) THEN ${column} END, ${jsonPath}
+    ) AS entry
+  `;
+}
+
+const generationJsonMediaIds = sql`
+  ${generationMediaIds(generationJobs.paramsJson, "$.references")}
+  UNION ALL
+  ${generationMediaIds(generationJobs.candidatesJson, "$")}
+`;
+
 export function isMediaReferenced(mediaId: string): boolean {
   const db = getDb();
 
@@ -63,14 +78,6 @@ export function isMediaReferenced(mediaId: string): boolean {
     .get();
   if (promptRef) return true;
 
-  const colRef = db
-    .select({ id: collections.id })
-    .from(collections)
-    .where(eq(collections.coverMediaId, mediaId))
-    .limit(1)
-    .get();
-  if (colRef) return true;
-
   const jobRef = db
     .select({ id: generationJobs.id })
     .from(generationJobs)
@@ -80,12 +87,18 @@ export function isMediaReferenced(mediaId: string): boolean {
         eq(generationJobs.poseMediaId, mediaId),
         eq(generationJobs.outfitMediaId, mediaId),
         eq(generationJobs.sourceMediaId, mediaId),
+        eq(generationJobs.parentMediaId, mediaId),
         eq(generationJobs.outputMediaId, mediaId)
       )
     )
     .limit(1)
     .get();
   if (jobRef) return true;
+
+  const jsonRef = db.get(sql`
+    SELECT 1 FROM (${generationJsonMediaIds}) WHERE media_id = ${mediaId} LIMIT 1
+  `);
+  if (jsonRef) return true;
 
   const batchRef = db
     .select({ id: batchImportItems.id })
@@ -125,19 +138,13 @@ export function collectReferencedMediaIdSet(): Set<string> {
     }
   }
 
-  for (const c of db
-    .select({ coverMediaId: collections.coverMediaId })
-    .from(collections)
-    .all()) {
-    if (c.coverMediaId) referenced.add(c.coverMediaId);
-  }
-
   for (const j of db
     .select({
       subjectMediaId: generationJobs.subjectMediaId,
       poseMediaId: generationJobs.poseMediaId,
       outfitMediaId: generationJobs.outfitMediaId,
       sourceMediaId: generationJobs.sourceMediaId,
+      parentMediaId: generationJobs.parentMediaId,
       outputMediaId: generationJobs.outputMediaId,
     })
     .from(generationJobs)
@@ -146,7 +153,12 @@ export function collectReferencedMediaIdSet(): Set<string> {
     if (j.poseMediaId) referenced.add(j.poseMediaId);
     if (j.outfitMediaId) referenced.add(j.outfitMediaId);
     if (j.sourceMediaId) referenced.add(j.sourceMediaId);
+    if (j.parentMediaId) referenced.add(j.parentMediaId);
     if (j.outputMediaId) referenced.add(j.outputMediaId);
+  }
+
+  for (const row of db.all<{ media_id: string | null }>(generationJsonMediaIds)) {
+    if (row.media_id) referenced.add(row.media_id);
   }
 
   for (const b of db
@@ -273,8 +285,13 @@ export function scanOrphanMedia(): OrphanScanResult {
 }
 
 export async function cleanupOrphanMedia(
-  targetMediaIds?: string[]
+  targetMediaIds?: string[],
+  onProgress?: StorageProgressCallback
 ): Promise<OrphanCleanupResult> {
+  onProgress?.({
+    stage: "SCANNING",
+    log: "正在扫描未引用的孤立媒体资产与缩略图…",
+  });
   const scan = scanOrphanMedia();
   const filterSet =
     targetMediaIds && targetMediaIds.length > 0
@@ -284,6 +301,16 @@ export async function cleanupOrphanMedia(
   const toDelete = filterSet
     ? scan.orphanMedia.filter((m) => filterSet.has(m.id))
     : scan.orphanMedia;
+
+  const totalCount = toDelete.length + (filterSet ? 0 : scan.orphanThumbFiles.length);
+  onProgress?.({
+    stage: "CLEANING",
+    total: totalCount,
+    processed: 0,
+    succeeded: 0,
+    failed: 0,
+    log: `扫描完成：待清理媒体 ${toDelete.length} 项${!filterSet ? `、孤立缩略图 ${scan.orphanThumbFiles.length} 个` : ""}`,
+  });
 
   const db = getDb();
   let deletedMediaCount = 0;
@@ -304,7 +331,17 @@ export async function cleanupOrphanMedia(
       : []
   );
 
+  let processedCount = 0;
   for (const item of toDelete) {
+    processedCount += 1;
+    onProgress?.({
+      stage: "CLEANING",
+      total: totalCount,
+      processed: processedCount - 1,
+      succeeded: deletedMediaCount + deletedThumbFilesCount,
+      failed: errors.length,
+      currentItem: item.remotePath,
+    });
     const asset = assetsById.get(item.id);
     if (!asset || isMediaReferenced(asset.id)) continue;
     try {
@@ -339,6 +376,15 @@ export async function cleanupOrphanMedia(
   if (!filterSet) {
     const postScan = scanOrphanMedia();
     for (const rel of postScan.orphanThumbFiles) {
+      processedCount += 1;
+      onProgress?.({
+        stage: "CLEANING_THUMBS",
+        total: totalCount,
+        processed: Math.min(totalCount, processedCount),
+        succeeded: deletedMediaCount + deletedThumbFilesCount,
+        failed: errors.length,
+        currentItem: rel,
+      });
       const freed = removeLocalThumbFile(rel);
       if (freed > 0) {
         reclaimedBytes += freed;
@@ -346,6 +392,16 @@ export async function cleanupOrphanMedia(
       }
     }
   }
+
+  onProgress?.({
+    stage: "FINALIZING",
+    total: totalCount,
+    processed: totalCount,
+    succeeded: deletedMediaCount + deletedThumbFilesCount,
+    failed: errors.length,
+    currentItem: null,
+    log: `清理完成：删除媒体 ${deletedMediaCount} 个，缩略图 ${deletedThumbFilesCount} 个`,
+  });
 
   return {
     deletedMediaCount,

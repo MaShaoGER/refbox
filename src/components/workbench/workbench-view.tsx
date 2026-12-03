@@ -15,6 +15,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  GitBranch,
   History,
   ImageIcon,
   Languages,
@@ -36,17 +37,20 @@ import type {
   AiAssistAction,
   AiProvidersResponse,
   AvailableAiProviderOption,
+  GenerateImageRequest,
   GenerateImageResponse,
   GenerationJobDTO,
   GenerationJobsListResponse,
   GenerationMode,
+  GenerationParamsFillResponse,
   MediaAssetDTO,
   PromptCategory,
   PromptItemDTO,
+  SafeUser,
   UserQuotaSummary,
 } from "@/types/api";
-import { api, errorMessage } from "@/hooks/api";
-import { submitAndPollGenerationJob } from "@/hooks/ai-generation";
+import { ApiError, api, errorMessage } from "@/hooks/api";
+import { pollGenerationJob, submitAndPollGenerationJob } from "@/hooks/ai-generation";
 import { pickImageSize } from "@/lib/ai/image-model-profiles";
 import {
   buildAutoBasePromptLine,
@@ -66,6 +70,7 @@ import {
 } from "@/components/ai/streaming-assist-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ResizeHandle, usePersistedOptionalSize, usePersistedSize } from "@/components/ui/resizable-panel";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -81,8 +86,117 @@ import { cn } from "@/lib/utils";
 import { DURATION, EASE_EXIT, EASE_INDUSTRIAL } from "@/lib/motion";
 import { BeforeAfterSlider } from "./before-after-slider";
 import { GeneratingStage } from "./generating-stage";
+import { SECTION_INTRO_MS, SectionGenerationDisplay, type GenerationPhase } from "./section-generation-display";
 import { ReferencePickerModal } from "./reference-picker-modal";
-import { WorkbenchChat, type ChatGeneration, type WorkbenchChatDraft } from "./workbench-chat";
+import { WorkbenchChat, type ChatGeneration, type ChatTurn, type WorkbenchChatDraft } from "./workbench-chat";
+
+const WORKBENCH_STATE_PREFIX = "refbox.workbench.state.v1:";
+const WORKBENCH_CHAT_ARCHIVE_PREFIX = "refbox.workbench.chatByGroup.v1:";
+const MAX_CHAT_ARCHIVE_GROUPS = 30;
+
+interface PersistedWorkbenchState {
+  providerId: string;
+  modelId: string;
+  fragments: WorkbenchFragment[];
+  prompt: string;
+  negativePrompt: string;
+  showNegative: boolean;
+  requestedAspectRatio?: string;
+  requestedResolution?: string;
+  requestedQuality?: string;
+  requestedN?: number;
+  extraParamValues: Record<string, string | number | boolean>;
+  showAdvancedParams: boolean;
+  parentBranch: { jobId: string; mediaId: string } | null;
+  activeJobId: string | null;
+  seriesJobId: string | null;
+  centerView: "output" | "chat";
+  chatTurns: ChatTurn[];
+  chatGenerations: Record<string, ChatGeneration>;
+  adoptedTurn: string | null;
+}
+
+interface ArchivedGroupChat {
+  turns: ChatTurn[];
+  generations: Record<string, ChatGeneration>;
+  adoptedTurn: string | null;
+  updatedAt: number;
+}
+
+function sanitizeChatTurns(turns: ChatTurn[]): ChatTurn[] {
+  return turns
+    .slice(-40)
+    .map(({ progress: _progress, ...rest }) => rest);
+}
+
+function readPersistedWorkbenchState(userId: string): PersistedWorkbenchState | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(`${WORKBENCH_STATE_PREFIX}${userId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedWorkbenchState>;
+    if (!parsed || typeof parsed !== "object") return null;
+    return {
+      providerId: typeof parsed.providerId === "string" ? parsed.providerId : "",
+      modelId: typeof parsed.modelId === "string" ? parsed.modelId : "",
+      fragments: Array.isArray(parsed.fragments) ? parsed.fragments : [],
+      prompt: typeof parsed.prompt === "string" ? parsed.prompt : "",
+      negativePrompt: typeof parsed.negativePrompt === "string" ? parsed.negativePrompt : "",
+      showNegative: Boolean(parsed.showNegative),
+      requestedAspectRatio: typeof parsed.requestedAspectRatio === "string" ? parsed.requestedAspectRatio : undefined,
+      requestedResolution: typeof parsed.requestedResolution === "string" ? parsed.requestedResolution : undefined,
+      requestedQuality: typeof parsed.requestedQuality === "string" ? parsed.requestedQuality : undefined,
+      requestedN: typeof parsed.requestedN === "number" ? parsed.requestedN : undefined,
+      extraParamValues: parsed.extraParamValues && typeof parsed.extraParamValues === "object" ? parsed.extraParamValues : {},
+      showAdvancedParams: Boolean(parsed.showAdvancedParams),
+      parentBranch: parsed.parentBranch && typeof parsed.parentBranch.jobId === "string" && typeof parsed.parentBranch.mediaId === "string"
+        ? parsed.parentBranch
+        : null,
+      activeJobId: typeof parsed.activeJobId === "string" ? parsed.activeJobId : null,
+      seriesJobId: typeof parsed.seriesJobId === "string" ? parsed.seriesJobId : null,
+      centerView: parsed.centerView === "chat" ? "chat" : "output",
+      chatTurns: Array.isArray(parsed.chatTurns) ? parsed.chatTurns : [],
+      chatGenerations: parsed.chatGenerations && typeof parsed.chatGenerations === "object" ? parsed.chatGenerations : {},
+      adoptedTurn: typeof parsed.adoptedTurn === "string" ? parsed.adoptedTurn : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function readChatArchiveForGroup(userId: string, groupId: string): ArchivedGroupChat | null {
+  if (typeof window === "undefined" || !groupId) return null;
+  try {
+    const raw = window.localStorage.getItem(`${WORKBENCH_CHAT_ARCHIVE_PREFIX}${userId}`);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, ArchivedGroupChat>;
+    const entry = map?.[groupId];
+    if (!entry || !Array.isArray(entry.turns)) return null;
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
+function writeChatArchiveForGroup(
+  userId: string,
+  groupId: string,
+  entry: ArchivedGroupChat
+): void {
+  if (typeof window === "undefined" || !groupId) return;
+  try {
+    const key = `${WORKBENCH_CHAT_ARCHIVE_PREFIX}${userId}`;
+    const raw = window.localStorage.getItem(key);
+    const map: Record<string, ArchivedGroupChat> = raw ? JSON.parse(raw) : {};
+    map[groupId] = { ...entry, turns: sanitizeChatTurns(entry.turns) };
+    const entries = Object.entries(map)
+      .sort((a, b) => (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0))
+      .slice(0, MAX_CHAT_ARCHIVE_GROUPS);
+    window.localStorage.setItem(key, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 const MAX_FRAGMENTS = 12;
 const MAX_REFERENCE_IMAGES = 8;
@@ -166,11 +280,44 @@ function composeFinalPrompt(
   return lines.join("\n");
 }
 
+type GenerationFailure = {
+  message: string;
+  payload: GenerateImageRequest;
+  chatTurn: string | null;
+  latest?: GenerateImageResponse;
+  canRetry: boolean;
+};
+
+const GENERATION_LABELS: Record<GenerationPhase, string> = {
+  idle: "已就绪",
+  submitting: "正在提交",
+  queued: "排队中",
+  running: "正在生成",
+  succeeded: "生成完成",
+  failed: "生成失败",
+};
+
 export function WorkbenchView() {
   const { user, loading: authLoading, isAdmin } = useAuth();
+  if (authLoading) return <FullScreenLoader label="加载生图工作台…" />;
+  if (!user) {
+    return (
+      <LoginRequiredGate
+        title="AI 生图工作台"
+        description="登录后可使用多槽位参考组合生图、改图与前后对比。"
+        next="/workbench"
+      />
+    );
+  }
+
+  return <WorkbenchWorkspace key={user.id} user={user} isAdmin={isAdmin} />;
+}
+
+function WorkbenchWorkspace({ user, isAdmin }: { user: SafeUser; isAdmin: boolean }) {
   const { showNsfw } = useNsfw();
   const searchParams = useSearchParams();
   const loadPromptId = searchParams.get("loadPromptId");
+  const restoreJobId = searchParams.get("restoreJobId");
   const requestedMode = searchParams.get("mode");
 
   const [providers, setProviders] = React.useState<AvailableAiProviderOption[]>(
@@ -197,9 +344,22 @@ export function WorkbenchView() {
   const [requestedAspectRatio, setAspectRatio] = React.useState<string>();
   const [requestedResolution, setResolution] = React.useState<string>();
   const [requestedQuality, setQuality] = React.useState<string>();
+  const [requestedN, setRequestedN] = React.useState<number>();
+  const [extraParamValues, setExtraParamValues] = React.useState<Record<string, string | number | boolean>>({});
+  const [showAdvancedParams, setShowAdvancedParams] = React.useState(false);
+  const [parentBranch, setParentBranch] = React.useState<{ jobId: string; mediaId: string } | null>(null);
+  const [replayConfirm, setReplayConfirm] = React.useState<{
+    job: GenerationJobDTO;
+    warnings: string[];
+  } | null>(null);
+  const [selectingCandidate, setSelectingCandidate] = React.useState(false);
+  const [seriesChainJobs, setSeriesChainJobs] = React.useState<GenerationJobDTO[]>([]);
 
   const [pickerReq, setPickerReq] = React.useState<PickerRequest | null>(null);
-  const [generating, setGenerating] = React.useState(false);
+  const [generationPhase, setGenerationPhase] = React.useState<GenerationPhase>("idle");
+  const [generationStartedAt, setGenerationStartedAt] = React.useState<number | null>(null);
+  const [generationFailure, setGenerationFailure] = React.useState<GenerationFailure | null>(null);
+  const generating = generationPhase === "submitting" || generationPhase === "queued" || generationPhase === "running";
   const [elapsedSec, setElapsedSec] = React.useState(0);
   const [assistBusy, setAssistBusy] = React.useState<AiAssistAction | null>(
     null
@@ -214,6 +374,11 @@ export function WorkbenchView() {
   const [adoptedTurn, setAdoptedTurn] = React.useState<string | null>(null);
   const [seriesJob, setSeriesJob] = React.useState<GenerationJobDTO | null>(null);
   const [chatSession, setChatSession] = React.useState(0);
+  const [initialChatTurns, setInitialChatTurns] = React.useState<ChatTurn[]>([]);
+  const chatTurnsRef = React.useRef<ChatTurn[]>([]);
+  const [chatTurnsVersion, setChatTurnsVersion] = React.useState(0);
+  const [stateHydrated, setStateHydrated] = React.useState(false);
+  const pendingRestoreIdsRef = React.useRef<{ activeJobId: string | null; seriesJobId: string | null } | null>(null);
   const [centerView, setCenterView] = React.useState<"output" | "chat">("output");
   const lastAssistActionRef = React.useRef<AiAssistAction>("enhance");
 
@@ -272,9 +437,20 @@ export function WorkbenchView() {
       setElapsedSec(0);
       return;
     }
-    const id = window.setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    const startedAt = performance.now();
+    const id = window.setInterval(() => setElapsedSec(Math.floor((performance.now() - startedAt) / 1000)), 1000);
     return () => window.clearInterval(id);
   }, [generating]);
+
+  React.useEffect(() => {
+    if (generationPhase !== "succeeded" && generationPhase !== "failed") return;
+    const holdMs = generationPhase === "succeeded" ? 760 : 1100;
+    const introRemaining = generationStartedAt === null
+      ? 0
+      : Math.max(0, generationStartedAt + SECTION_INTRO_MS - performance.now());
+    const timer = window.setTimeout(() => setGenerationPhase("idle"), holdMs + introRemaining);
+    return () => window.clearTimeout(timer);
+  }, [generationPhase, generationStartedAt]);
 
   const loadProviders = React.useCallback(async () => {
     setProvidersLoaded(false);
@@ -313,7 +489,27 @@ export function WorkbenchView() {
           "/api/ai/jobs?page=1&pageSize=20"
         );
         setJobs(res.items);
-        if (options?.autoSelect) {
+        const pending = pendingRestoreIdsRef.current;
+        if (pending) {
+          pendingRestoreIdsRef.current = null;
+          const resolveJobById = async (id: string | null): Promise<GenerationJobDTO | null> => {
+            if (!id) return null;
+            const local = res.items.find((j) => j.id === id);
+            if (local) return local;
+            try {
+              const single = await api<{ job: GenerationJobDTO }>(`/api/ai/jobs/${encodeURIComponent(id)}`);
+              return single.job;
+            } catch {
+              return null;
+            }
+          };
+          const [restoredActive, restoredSeries] = await Promise.all([
+            resolveJobById(pending.activeJobId),
+            resolveJobById(pending.seriesJobId),
+          ]);
+          if (restoredActive) setActiveJob((prev) => prev ?? restoredActive);
+          if (restoredSeries) setSeriesJob((prev) => prev ?? restoredSeries);
+        } else if (options?.autoSelect) {
           setActiveJob((prev) => {
             if (prev) return prev;
             return (
@@ -330,11 +526,115 @@ export function WorkbenchView() {
     []
   );
 
+  const hydratedUserRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (!user) return;
+    if (hydratedUserRef.current !== user.id) {
+      hydratedUserRef.current = user.id;
+      if (!loadPromptId && !restoreJobId) {
+        const saved = readPersistedWorkbenchState(user.id);
+        if (saved) {
+          if (saved.providerId) setProviderId(saved.providerId);
+          if (saved.modelId) setModelId(saved.modelId);
+          setFragments(saved.fragments);
+          setPrompt(saved.prompt);
+          setNegativePrompt(saved.negativePrompt);
+          setShowNegative(saved.showNegative);
+          setAspectRatio(saved.requestedAspectRatio);
+          setResolution(saved.requestedResolution);
+          setQuality(saved.requestedQuality);
+          setRequestedN(saved.requestedN);
+          setExtraParamValues(saved.extraParamValues);
+          setShowAdvancedParams(saved.showAdvancedParams);
+          setParentBranch(saved.parentBranch);
+          setCenterView(saved.centerView);
+          setChatGenerations(saved.chatGenerations);
+          setAdoptedTurn(saved.adoptedTurn);
+          setInitialChatTurns(saved.chatTurns);
+          chatTurnsRef.current = saved.chatTurns;
+          setChatSession((s) => s + 1);
+          if (saved.activeJobId || saved.seriesJobId) {
+            pendingRestoreIdsRef.current = {
+              activeJobId: saved.activeJobId,
+              seriesJobId: saved.seriesJobId,
+            };
+          }
+        }
+      }
+      setStateHydrated(true);
+    }
     void loadProviders();
     void loadJobs();
-  }, [user, loadProviders, loadJobs]);
+  }, [user, loadPromptId, restoreJobId, loadProviders, loadJobs]);
+
+  React.useEffect(() => {
+    if (!user || !stateHydrated) return;
+    const timer = window.setTimeout(() => {
+      const payload: PersistedWorkbenchState = {
+        providerId,
+        modelId,
+        fragments,
+        prompt,
+        negativePrompt,
+        showNegative,
+        requestedAspectRatio,
+        requestedResolution,
+        requestedQuality,
+        requestedN,
+        extraParamValues,
+        showAdvancedParams,
+        parentBranch,
+        activeJobId: activeJob?.id ?? null,
+        seriesJobId: seriesJob?.id ?? null,
+        centerView,
+        chatTurns: sanitizeChatTurns(chatTurnsRef.current),
+        chatGenerations,
+        adoptedTurn,
+      };
+      try {
+        window.localStorage.setItem(
+          `${WORKBENCH_STATE_PREFIX}${user.id}`,
+          JSON.stringify(payload)
+        );
+      } catch {
+        // ignore quota errors
+      }
+      const groupId = seriesJob?.groupId ?? activeJob?.groupId;
+      if (groupId && (chatTurnsRef.current.length > 0 || Object.keys(chatGenerations).length > 0)) {
+        writeChatArchiveForGroup(user.id, groupId, {
+          turns: chatTurnsRef.current,
+          generations: chatGenerations,
+          adoptedTurn,
+          updatedAt: Date.now(),
+        });
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [
+    user,
+    stateHydrated,
+    providerId,
+    modelId,
+    fragments,
+    prompt,
+    negativePrompt,
+    showNegative,
+    requestedAspectRatio,
+    requestedResolution,
+    requestedQuality,
+    requestedN,
+    extraParamValues,
+    showAdvancedParams,
+    parentBranch,
+    activeJob?.id,
+    activeJob?.groupId,
+    seriesJob?.id,
+    seriesJob?.groupId,
+    centerView,
+    chatTurnsVersion,
+    chatGenerations,
+    adoptedTurn,
+  ]);
 
   const selectedProvider = React.useMemo(
     () => providers.find((p) => p.id === providerId) ?? null,
@@ -342,6 +642,7 @@ export function WorkbenchView() {
   );
 
   React.useEffect(() => {
+    if (!providersLoaded || providersLoadFailed) return;
     if (!selectedProvider) {
       setModelId("");
       return;
@@ -351,7 +652,7 @@ export function WorkbenchView() {
         selectedProvider.defaultModel ?? selectedProvider.models[0] ?? ""
       );
     }
-  }, [selectedProvider, modelId]);
+  }, [providersLoaded, providersLoadFailed, selectedProvider, modelId]);
 
   const profiles = selectedProvider?.imageModelProfiles;
   const imageProfile = profiles && Object.hasOwn(profiles, modelId) ? profiles[modelId] : undefined;
@@ -366,6 +667,52 @@ export function WorkbenchView() {
     ? requestedQuality
     : imageProfile?.defaultQuality;
   const referenceLimit = Math.min(imageProfile?.maxReferences ?? MAX_REFERENCE_IMAGES, MAX_REFERENCE_IMAGES);
+  const maxN = imageProfile?.maxN ?? 1;
+  const effectiveN = Math.min(maxN, Math.max(1, requestedN ?? imageProfile?.defaultN ?? 1));
+  const currentOp: "generate" | "edit" =
+    attachedImageFragments.length > 0 && imageProfile?.referenceMode === "edit" ? "edit" : "generate";
+  const visibleExtraParams = React.useMemo(() => {
+    const list = (imageProfile?.extraParams ?? []).filter((param) => {
+      if (param.visibleInWorkbench === false) return false;
+      if (param.operations && !param.operations.includes(currentOp)) return false;
+      return true;
+    });
+    return list.filter((param) => {
+      if (!param.dependsOn) return true;
+      const depVal = Object.hasOwn(extraParamValues, param.dependsOn.key)
+        ? extraParamValues[param.dependsOn.key]
+        : list.find((p) => p.key === param.dependsOn?.key)?.defaultValue;
+      return depVal === param.dependsOn.equals;
+    });
+  }, [imageProfile?.extraParams, currentOp, extraParamValues]);
+
+  const activeGroupId = activeJob?.groupId ?? seriesJob?.groupId ?? null;
+  React.useEffect(() => {
+    if (!user || !activeGroupId) {
+      setSeriesChainJobs([]);
+      return;
+    }
+    let cancelled = false;
+    const localChain = jobs
+      .filter((j) => j.groupId === activeGroupId)
+      .sort((a, b) => a.createdAt - b.createdAt);
+    setSeriesChainJobs(localChain);
+
+    void api<GenerationJobsListResponse>(
+      `/api/ai/jobs?groupId=${encodeURIComponent(activeGroupId)}&page=1&pageSize=50`
+    )
+      .then((res) => {
+        if (!cancelled) {
+          setSeriesChainJobs([...res.items].sort((a, b) => a.createdAt - b.createdAt));
+        }
+      })
+      .catch(() => {
+        // keep local chain fallback
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, activeGroupId, jobs]);
 
   // Load reference from ?loadPromptId=<id>&mode=edit
   const loadedIdRef = React.useRef<string | null>(null);
@@ -438,17 +785,6 @@ export function WorkbenchView() {
   React.useEffect(() => {
     setCompareIdx(0);
   }, [activeJob?.id]);
-
-  if (authLoading) return <FullScreenLoader label="加载生图工作台…" />;
-  if (!user) {
-    return (
-      <LoginRequiredGate
-        title="AI 生图工作台"
-        description="登录后可使用多槽位参考组合生图、改图与前后对比。"
-        next="/workbench"
-      />
-    );
-  }
 
   const addFragment = (roleKey: string, roleLabel: string) => {
     if (fragments.length >= MAX_FRAGMENTS) {
@@ -701,66 +1037,100 @@ export function WorkbenchView() {
     toast.success("已回填工作台，点击「生成」提交");
   };
 
-  const handleGenerate = async () => {
+  const handleGenerate = async (retry?: GenerationFailure) => {
     if (generateAbortRef.current) return;
-    if (!providerId) {
-      toast.error("请先配置并选择一个可用的 AI 生图渠道");
-      return;
-    }
-    if (!finalPrompt.trim()) {
-      toast.error("请先填写画面提示词或任意片段内容");
-      return;
+    if (!retry) {
+      if (!providerId) {
+        toast.error("请先配置并选择一个可用的 AI 生图渠道");
+        return;
+      }
+      if (!finalPrompt.trim()) {
+        toast.error("请先填写画面提示词或任意片段内容");
+        return;
+      }
+      if (attachedImageFragments.length > referenceLimit) {
+        toast.error(referenceLimit === 0 ? "当前模型不支持参考图，请先移除参考图" : `当前模型最多可用 ${referenceLimit} 张参考图`);
+        return;
+      }
     }
 
-    if (attachedImageFragments.length > referenceLimit) {
-      toast.error(referenceLimit === 0 ? "当前模型不支持参考图，请先移除参考图" : `当前模型最多可用 ${referenceLimit} 张参考图`);
-      return;
+    const activeExtraParams: Record<string, string | number | boolean> = {};
+    for (const p of visibleExtraParams) {
+      const val = Object.hasOwn(extraParamValues, p.key) ? extraParamValues[p.key] : p.defaultValue;
+      if (val !== undefined && val !== "") {
+        activeExtraParams[p.key] = val;
+      }
     }
+
+    const payload: GenerateImageRequest = retry?.payload ?? {
+      providerId,
+      modelId: modelId || undefined,
+      mode: inferredMode,
+      continuationJobId: seriesJob?.id,
+      parentJobId: parentBranch?.jobId ?? undefined,
+      parentMediaId: parentBranch?.mediaId ?? undefined,
+      startNewSeries: !seriesJob,
+      n: effectiveN,
+      ...(Object.keys(activeExtraParams).length > 0 ? { extraParams: activeExtraParams } : {}),
+      prompt: finalPrompt,
+      negativePrompt: negativePrompt.trim(),
+      aspectRatio,
+      imageSettings: imageSize
+        ? {
+            resolution: imageSize.resolution,
+            quality,
+            n: effectiveN,
+            ...(Object.keys(activeExtraParams).length > 0 ? { extraParams: activeExtraParams } : {}),
+          }
+        : undefined,
+      references: attachedImageFragments.map((fragment) => ({
+        mediaId: fragment.media.id,
+        roleKey: fragment.roleKey,
+        roleLabel: fragment.roleLabel,
+        label: (fragment.mediaLabel || fragment.detail.trim() || fragment.roleLabel).slice(0, 120),
+        promptId: fragment.promptId ?? null,
+      })),
+    };
 
     const controller = new AbortController();
     generateAbortRef.current = controller;
-    const chatTurn = adoptedTurn;
-    let queuedJob: GenerationJobDTO | undefined;
+    const chatTurn = retry ? retry.chatTurn : adoptedTurn;
+    const previous = retry?.latest;
+    const resume = previous && previous.job.status !== "FAILED" ? previous : undefined;
+    const submission = previous?.job.status === "FAILED"
+      ? { ...payload, continuationJobId: previous.job.id, startNewSeries: false }
+      : payload;
+    let latest = resume;
     const recordChatJob = (job: GenerationJobDTO, error?: string) => {
       if (chatTurn) setChatGenerations((current) => ({ ...current, [chatTurn]: { job, error } }));
     };
+    const onStatus = (response: GenerateImageResponse) => {
+      latest = response;
+      if (response.job.status === "PENDING") setGenerationPhase("queued");
+      if (response.job.status === "RUNNING") setGenerationPhase("running");
+    };
 
-    setGenerating(true);
+    setGenerationFailure(null);
+    setGenerationStartedAt(performance.now());
+    setGenerationPhase("submitting");
     try {
-      const res = await submitAndPollGenerationJob(
-        {
-          providerId,
-          modelId: modelId || undefined,
-          mode: inferredMode,
-          continuationJobId: seriesJob?.id,
-          startNewSeries: !seriesJob,
-          prompt: finalPrompt,
-          negativePrompt: negativePrompt.trim(),
-          aspectRatio,
-          imageSettings: imageSize ? { resolution: imageSize.resolution, quality } : undefined,
-          references: attachedImageFragments.map((f) => ({
-            mediaId: f.media.id,
-            roleKey: f.roleKey,
-            roleLabel: f.roleLabel,
-            label: (f.mediaLabel || f.detail.trim() || f.roleLabel).slice(0, 120),
-            promptId: f.promptId ?? null,
-          })),
-        },
-        {
-          signal: controller.signal,
-          onQueued: (initial) => {
-            queuedJob = initial.job;
-            setSeriesJob(initial.job);
-            setQuota(initial.quota);
-            recordChatJob(initial.job);
-            if (chatTurn) setAdoptedTurn(null);
-          },
-        }
-      );
+      const res = resume
+        ? await pollGenerationJob(resume, { signal: controller.signal, onStatus })
+        : await submitAndPollGenerationJob(submission, {
+            signal: controller.signal,
+            onStatus,
+            onQueued: (initial) => {
+              setSeriesJob(initial.job);
+              setQuota(initial.quota);
+              recordChatJob(initial.job);
+              if (chatTurn) setAdoptedTurn((current) => current === chatTurn ? null : current);
+            },
+          });
       setQuota(res.quota);
       recordChatJob(res.job);
       setSeriesJob(res.job);
       setActiveJob(res.job);
+      setParentBranch(null);
       setJobs((prev) => [res.job, ...prev.filter((j) => j.id !== res.job.id)]);
       const sourceIdx = res.job.references.findIndex((r) => r.roleKey === "source");
       if (res.job.mode === "EDIT" && sourceIdx >= 0) {
@@ -770,30 +1140,33 @@ export function WorkbenchView() {
         setViewMode("single");
         setCompareIdx(0);
       }
+      setGenerationPhase("succeeded");
       toast.success(
         `生图完成${res.job.durationMs ? ` (${(res.job.durationMs / 1000).toFixed(1)}s)` : ""}`
       );
     } catch (err) {
-      if (err instanceof Error && err.name === "AbortError") {
+      if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+        setGenerationPhase("idle");
         return;
       }
       const message = errorMessage(err, "生图请求失败");
-      toast.error(message);
-      if (queuedJob) {
-        recordChatJob(queuedJob, message);
-        void api<GenerateImageResponse>(`/api/ai/jobs/${encodeURIComponent(queuedJob.id)}`, { signal: controller.signal })
-          .then(({ job }) => {
-            setSeriesJob((current) => current?.id === job.id ? job : current);
-            recordChatJob(job, job.status === "SUCCEEDED" ? undefined : job.errorMessage || message);
-          })
-          .catch(() => {});
+      if (latest) {
+        setSeriesJob(latest.job);
+        recordChatJob(latest.job, message);
       }
+      setGenerationFailure({
+        message,
+        payload: submission,
+        chatTurn,
+        latest,
+        canRetry: latest?.job.status === "FAILED"
+          || (!latest && err instanceof ApiError && err.status >= 400 && err.status < 500),
+      });
+      setGenerationPhase("failed");
+      toast.error(message);
       void loadJobs();
     } finally {
-      if (generateAbortRef.current === controller) {
-        generateAbortRef.current = null;
-      }
-      setGenerating(false);
+      if (generateAbortRef.current === controller) generateAbortRef.current = null;
     }
   };
 
@@ -805,23 +1178,45 @@ export function WorkbenchView() {
     setCenterView("output");
   };
 
-  const handleContinueEdit = (job: GenerationJobDTO) => {
-    if (!job.outputMedia || generating) return;
+  const handleContinueEdit = (job: GenerationJobDTO, mediaOverride?: MediaAssetDTO | null) => {
+    const targetMedia = mediaOverride ?? job.outputMedia;
+    if (!targetMedia || generating) return;
     if (seriesJob?.groupId !== job.groupId) {
       setChatSession((session) => session + 1);
       setChatGenerations({});
     }
     setSeriesJob(job);
-    const source = makeEditSource(job.outputMedia, `成图 #${job.id.slice(0, 6)}`);
+    setParentBranch({ jobId: job.id, mediaId: targetMedia.id });
+    const source = makeEditSource(targetMedia, `成图 #${job.id.slice(0, 6)}`);
     setAdoptedTurn(null);
     setFragments([source]);
     setExpandedUid(source.uid);
     setPrompt("");
-    toast.message("已将当前成图设为「基准原图」，请在片段中补充要修改的内容");
+    toast.message("已将该图设为分支起点，请在片段中补充修改内容");
   };
 
-  const handleSaveToLibrary = (job: GenerationJobDTO) => {
-    if (!job.outputMedia) return;
+  const handleSelectCandidate = async (job: GenerationJobDTO, candidateIndex: number) => {
+    if (selectingCandidate || candidateIndex === job.selectedCandidateIndex) return;
+    setSelectingCandidate(true);
+    try {
+      const res = await api<GenerateImageResponse>(
+        `/api/ai/jobs/${encodeURIComponent(job.id)}`,
+        { method: "PATCH", json: { candidateIndex } }
+      );
+      setActiveJob((prev) => (prev?.id === job.id ? res.job : prev));
+      setSeriesJob((prev) => (prev?.id === job.id ? res.job : prev));
+      setJobs((prev) => prev.map((j) => (j.id === job.id ? res.job : j)));
+      toast.success(`已切换主图为候选 #${candidateIndex + 1}`);
+    } catch (err) {
+      toast.error(errorMessage(err, "切换候选主图失败"));
+    } finally {
+      setSelectingCandidate(false);
+    }
+  };
+
+  const handleSaveToLibrary = (job: GenerationJobDTO, mediaOverride?: MediaAssetDTO | null) => {
+    const targetMedia = mediaOverride ?? job.outputMedia;
+    if (!targetMedia) return;
     const isZh = /[\u4e00-\u9fa5]/.test(job.prompt);
     openCreateReferenceWithDraft({
       title: job.prompt ? job.prompt.split("\n")[0]!.slice(0, 36) : "工作台生成作品",
@@ -831,20 +1226,45 @@ export function WorkbenchView() {
       negativePrompt: job.negativePrompt,
       modelHint: job.modelId,
       aspectRatio: job.aspectRatio ?? "3:4",
-      coverMediaId: job.outputMedia.id,
-      previewUrl: job.outputMedia.thumbUrl,
+      coverMediaId: targetMedia.id,
+      previewUrl: targetMedia.thumbUrl,
       sourceType: "GENERATED",
       generationJobId: job.id,
       notes: `由 RefBox 工作台生成（${MODE_LABELS[job.mode]} · ${job.modelId}）`,
     });
   };
 
-  const handleReloadJobParams = (job: GenerationJobDTO) => {
-    setAdoptedTurn(null);
+  const applyReloadedJobParams = React.useCallback((job: GenerationJobDTO) => {
+    const groupId = job.groupId ?? job.id;
+    const archivedChat = user ? readChatArchiveForGroup(user.id, groupId) : null;
+    if (archivedChat) {
+      setInitialChatTurns(archivedChat.turns);
+      chatTurnsRef.current = archivedChat.turns;
+      setChatGenerations(archivedChat.generations);
+      setAdoptedTurn(archivedChat.adoptedTurn);
+    } else {
+      setInitialChatTurns([]);
+      chatTurnsRef.current = [];
+      setChatGenerations({});
+      setAdoptedTurn(null);
+    }
+    setChatSession((session) => session + 1);
+    setActiveJob(job);
+    setSeriesJob(job);
+    const sourceIndex = job.references.findIndex((r) => r.roleKey === "source");
+    setViewMode(job.mode === "EDIT" && sourceIndex >= 0 ? "compare" : "single");
+    setCompareIdx(Math.max(sourceIndex, 0));
+    setCenterView("output");
+    setParentBranch(
+      job.parentJobId && job.parentMediaId
+        ? { jobId: job.parentJobId, mediaId: job.parentMediaId }
+        : null
+    );
     setPrompt(job.prompt);
     setNegativePrompt(job.negativePrompt);
+    setShowNegative(Boolean(job.negativePrompt));
     const historyProvider = providers.find((provider) => provider.id === job.providerId);
-    const canRestoreModel = historyProvider?.models.includes(job.modelId);
+    const canRestoreModel = Boolean(historyProvider?.models.includes(job.modelId));
     if (historyProvider && canRestoreModel) {
       setProviderId(historyProvider.id);
       setModelId(job.modelId);
@@ -852,6 +1272,10 @@ export function WorkbenchView() {
     setAspectRatio(job.aspectRatio ?? undefined);
     setResolution(canRestoreModel ? job.imageSettings?.resolution : undefined);
     setQuality(canRestoreModel ? job.imageSettings?.quality : undefined);
+    setRequestedN(canRestoreModel ? job.imageSettings?.n ?? job.requestedN : undefined);
+    setExtraParamValues(
+      canRestoreModel && job.imageSettings?.extraParams ? { ...job.imageSettings.extraParams } : {}
+    );
     setFragments(
       job.references.map((r) => ({
         uid: makeUid(),
@@ -863,27 +1287,60 @@ export function WorkbenchView() {
       }))
     );
     setExpandedUid(null);
-    if (!canRestoreModel) {
-      toast.message("已恢复提示词与参考图，原生图模型当前不可用");
+    toast.success("已完整复原该次生成的提示词、参数与工作台状态");
+  }, [providers, user]);
+
+  const handleReloadJobParams = React.useCallback(async (job: GenerationJobDTO) => {
+    let warnings: string[] = [];
+    try {
+      const fill = await api<GenerationParamsFillResponse>(
+        `/api/ai/jobs/${encodeURIComponent(job.id)}/params`
+      );
+      warnings = fill.replayWarnings ?? [];
+    } catch {
+      const historyProvider = providers.find((provider) => provider.id === job.providerId);
+      const canRestoreModel = Boolean(historyProvider?.models.includes(job.modelId));
+      if (!canRestoreModel) {
+        warnings.push("原生图模型当前不可用，将改用当前所选模型");
+      } else {
+        const currentProfile = historyProvider?.imageModelProfiles?.[job.modelId];
+        const previousSettings = job.imageSettings;
+        if (
+          previousSettings &&
+          (!currentProfile ||
+            !currentProfile.sizes.some(
+              (size) =>
+                size.resolution === previousSettings.resolution &&
+                size.aspectRatio === job.aspectRatio &&
+                size.size === previousSettings.size
+            ) ||
+            (previousSettings.quality && !currentProfile.qualities.includes(previousSettings.quality)))
+        ) {
+          warnings.push("模型参数配置已变更，请确认恢复后的尺寸和质量");
+        }
+      }
+    }
+
+    if (warnings.length > 0) {
+      setReplayConfirm({ job, warnings });
       return;
     }
-    const historyProfiles = historyProvider?.imageModelProfiles;
-    const currentProfile = historyProfiles && Object.hasOwn(historyProfiles, job.modelId)
-      ? historyProfiles[job.modelId]
-      : undefined;
-    const previousSettings = job.imageSettings;
-    if (previousSettings && (!currentProfile
-      || !currentProfile.sizes.some((size) =>
-        size.resolution === previousSettings.resolution
-        && size.aspectRatio === job.aspectRatio
-        && size.size === previousSettings.size
-      )
-      || (previousSettings.quality && !currentProfile.qualities.includes(previousSettings.quality)))) {
-      toast.message("模型参数配置已变更，请确认恢复后的尺寸和质量");
-      return;
-    }
-    toast.success("已恢复该次生成的参考图与参数");
-  };
+    applyReloadedJobParams(job);
+  }, [applyReloadedJobParams, providers]);
+
+  const restoredJobIdRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!user || !providersLoaded || !restoreJobId) return;
+    if (restoredJobIdRef.current === restoreJobId) return;
+    restoredJobIdRef.current = restoreJobId;
+    void api<{ job: GenerationJobDTO }>(`/api/ai/jobs/${encodeURIComponent(restoreJobId)}`)
+      .then(({ job }) => {
+        void handleReloadJobParams(job);
+      })
+      .catch(() => {
+        toast.error("未能找到要复原的生成记录");
+      });
+  }, [user, providersLoaded, restoreJobId, handleReloadJobParams]);
 
   const handleDeleteJob = async (jobId: string) => {
     try {
@@ -915,8 +1372,13 @@ export function WorkbenchView() {
 
   const handleNewSession = () => {
     if (generating) return;
+    setGenerationFailure(null);
+    setGenerationPhase("idle");
     setAdoptedTurn(null);
     setSeriesJob(null);
+    setParentBranch(null);
+    setInitialChatTurns([]);
+    chatTurnsRef.current = [];
     setChatSession((session) => session + 1);
     setChatGenerations({});
     setActiveJob(null);
@@ -945,8 +1407,11 @@ export function WorkbenchView() {
       ? `多图融合 · ${attachedImageFragments.length} 张参考`
       : "纯文生图";
 
+  const generationLabel = generationFailure
+    ? generationFailure.canRetry ? "生成失败" : "状态待确认"
+    : GENERATION_LABELS[generationPhase];
   const generateButtonLabel = generating
-    ? `正在生成中… (${elapsedSec}s)`
+    ? generationLabel
     : hasSourceImage
       ? "执行 AI 改图"
       : attachedImageFragments.length > 0
@@ -955,13 +1420,16 @@ export function WorkbenchView() {
 
   const SLOT_LETTERS = "ABCDEFGHIJKL";
   const SLOT_BG = ["bg-g1", "bg-g2", "bg-g3", "bg-g4", "bg-g5"] as const;
-  const progressPercent = generating ? Math.min(92, 18 + elapsedSec * 5) : activeJob?.status === "SUCCEEDED" ? 100 : 0;
 
   return (
     <div className="flex w-full flex-1 flex-col bg-g0">
       <SectionHero
         number="02"
-        eyebrow="Workbench / 工作台"
+        numberDisplay={<SectionGenerationDisplay phase={generationPhase} startedAt={generationStartedAt} />}
+        numberClassName="workbench-section"
+        eyebrow="Workbench"
+        eyebrowZh="工作台"
+        decoration={<span aria-hidden="true" className="workbench-header-ticks hidden lg:block" />}
         title="组合参考，生成画面。"
         actions={
           <div className="flex flex-wrap items-center gap-3">
@@ -1006,7 +1474,7 @@ export function WorkbenchView() {
               disabled={providers.length === 0 || !finalPrompt.trim()}
               onClick={() => void handleGenerate()}
             >
-              {generating ? `生成中 ${elapsedSec}s` : "生成 ▸"}
+              {generating ? generationLabel : "生成 ▸"}
             </Button>
           </div>
         }
@@ -1372,7 +1840,7 @@ export function WorkbenchView() {
                             preset?.placeholderZh ??
                             "填写该维度的具体提示词片段（纯文字或配合参考图均可）…"
                           }
-                          className="min-h-18 font-mono text-[12px]"
+                          className="min-h-18 font-sans text-[12px]"
                         />
 
                         {frag.roleKey === "source" && (
@@ -1435,7 +1903,7 @@ export function WorkbenchView() {
             <fieldset className="relative isolate grid grid-cols-2 border border-line bg-g1 p-0.5">
               <legend className="sr-only">画布视图</legend>
               <span aria-hidden="true" className={cn(
-                "pointer-events-none absolute inset-y-0.5 left-0.5 -z-10 w-[calc(50%-2px)] bg-accent transition-transform duration-200 ease-out motion-reduce:transition-none",
+                "pointer-events-none absolute inset-y-0.5 left-0.5 -z-10 w-[calc(50%-2px)] bg-accent transition-transform duration-200 ease-[var(--ease-out-expo)]",
                 centerView === "chat" && "translate-x-full",
               )} />
               {(["output", "chat"] as const).map((view) => (
@@ -1459,16 +1927,34 @@ export function WorkbenchView() {
               <span className="swiss-mono">Output / 输出</span>
               {activeJob && (
                 <span className="font-mono text-[11px] text-muted">
-                  {MODE_LABELS[activeJob.mode]} · {activeJob.modelId}
+                  #{activeJob.id.slice(0, 6)} · {MODE_LABELS[activeJob.mode]} · {activeJob.modelId}
                   {activeJob.durationMs != null ? ` · ${(activeJob.durationMs / 1000).toFixed(1)}s` : ""}
                 </span>
+              )}
+              {activeJob?.parentJobId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const parent = seriesChainJobs.find((j) => j.id === activeJob.parentJobId)
+                      ?? jobs.find((j) => j.id === activeJob.parentJobId);
+                    if (parent) handleShowOutput(parent);
+                  }}
+                  className="inline-flex items-center gap-1 border border-line bg-g0 px-2 py-0.5 font-mono text-[11px] text-accent hover:border-accent"
+                  title="回到该图的直接来源"
+                >
+                  <GitBranch className="size-3" />
+                  基于 #{activeJob.parentJobId.slice(0, 6)}
+                </button>
               )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono text-[11px] text-muted">
                 {activeJob?.aspectRatio || aspectRatio}
-                {activeJob?.imageSettings ? ` · ${activeJob.imageSettings.size}` : ""}
+                {activeJob?.imageSettings ? ` · 请求 ${activeJob.imageSettings.size}` : ""}
+                {activeJob?.outputMedia?.width && activeJob?.outputMedia?.height
+                  ? ` · 实测 ${activeJob.outputMedia.width}×${activeJob.outputMedia.height}`
+                  : ""}
               </span>
               {activeJob?.outputMedia && activeJobRefs.length > 0 && (
                 <>
@@ -1536,21 +2022,25 @@ export function WorkbenchView() {
                 onReset={stageHeight.reset}
                 className="hidden xl:block"
               />
-              <span aria-hidden="true" className="pointer-events-none absolute -top-px -left-px z-10 size-[14px] border-t-2 border-l-2 border-accent" />
-              <span aria-hidden="true" className="pointer-events-none absolute -top-px -right-px z-10 size-[14px] border-t-2 border-r-2 border-accent" />
-              <span aria-hidden="true" className="pointer-events-none absolute -bottom-px -left-px z-10 size-[14px] border-b-2 border-l-2 border-accent" />
-              <span aria-hidden="true" className="pointer-events-none absolute -bottom-px -right-px z-10 size-[14px] border-b-2 border-r-2 border-accent" />
+              <span aria-hidden="true" className="pointer-events-none absolute -top-px -left-px z-10 size-[14px] border-t border-l border-accent/45" />
+              <span aria-hidden="true" className="pointer-events-none absolute -top-px -right-px z-10 size-[14px] border-t border-r border-accent/45" />
+              <span aria-hidden="true" className="pointer-events-none absolute -bottom-px -left-px z-10 size-[14px] border-b border-l border-accent/45" />
+              <span aria-hidden="true" className="pointer-events-none absolute -bottom-px -right-px z-10 size-[14px] border-b border-r border-accent/45" />
 
-              {generating ? (
-                <GeneratingStage
-                  modelId={modelId}
-                  modeLabel={modeBadgeLabel}
-                  aspectRatio={aspectRatio}
-                  elapsedSec={elapsedSec}
-                  progressPercent={progressPercent}
-                  refCount={attachedImageFragments.length}
-                />
-              ) : activeJob?.status === "FAILED" ? (
+              <AnimatePresence initial={false}>
+                {generating && (
+                  <motion.div
+                    key="generating-stage"
+                    className="pointer-events-none absolute inset-0 z-10 p-4 sm:p-6"
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.14 }}
+                  >
+                    <GeneratingStage modelId={modelId} label={generationLabel} elapsedSec={elapsedSec} />
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {!generating && (activeJob?.status === "FAILED" ? (
                 <div className="flex max-w-md flex-col items-center gap-3 border border-danger bg-g0 p-6 text-center">
                   <AlertCircle className="size-7 text-danger" />
                   <div className="text-sm font-semibold text-danger">
@@ -1610,9 +2100,159 @@ export function WorkbenchView() {
                     </p>
                   </div>
                 </div>
-              )}
+              ))}
             </div>
           </div>
+
+          {/* Multi-candidate Strip */}
+          {activeJob && activeJob.candidates.length > 1 && (
+            <div className="border-t border-line bg-g0 px-6 py-3">
+              <div className="mb-2 flex items-center justify-between text-[11px] text-muted">
+                <span className="font-mono">
+                  本轮候选 ({activeJob.returnedCount}/{activeJob.candidates.length} 成功 · 请求 n={activeJob.requestedN})
+                </span>
+                <span>点击缩略图切换主图，可从任意候选分支改图</span>
+              </div>
+              <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+                {activeJob.candidates.map((cand) => {
+                  const isSelected = cand.index === activeJob.selectedCandidateIndex;
+                  return (
+                    <div
+                      key={`${activeJob.id}-cand-${cand.index}`}
+                      className={cn(
+                        "flex w-24 shrink-0 flex-col border bg-g1",
+                        isSelected ? "border-accent shadow-[inset_0_0_0_1px_var(--accent)]" : "border-line"
+                      )}
+                    >
+                      <button
+                        type="button"
+                        disabled={cand.status !== "SUCCEEDED" || selectingCandidate}
+                        onClick={() => void handleSelectCandidate(activeJob, cand.index)}
+                        className="relative aspect-square w-full overflow-hidden bg-g2 text-left disabled:cursor-not-allowed"
+                      >
+                        {cand.status === "SUCCEEDED" && cand.media ? (
+                          <LoadingImage
+                            src={cand.media.thumbUrl}
+                            alt={`候选 #${cand.index + 1}`}
+                            imageClassName="object-cover"
+                            compact
+                            retry={false}
+                          />
+                        ) : (
+                          <div className="flex size-full flex-col items-center justify-center p-1 text-center font-mono text-[10px] text-danger">
+                            <AlertCircle className="mb-0.5 size-3.5" />
+                            失败
+                          </div>
+                        )}
+                        <span className="absolute top-0 left-0 border-r border-b border-line bg-g0 px-1 font-mono text-[10px] text-fg">
+                          #{cand.index + 1}
+                        </span>
+                      </button>
+                      <div className="flex items-center justify-between gap-1 border-t border-line px-1.5 py-1">
+                        <span className="truncate font-mono text-[10px] text-muted">
+                          {cand.width && cand.height ? `${cand.width}×${cand.height}` : cand.errorMessage ? "失败" : "—"}
+                        </span>
+                        {cand.status === "SUCCEEDED" && cand.media && (
+                          <button
+                            type="button"
+                            title="从此候选开启改图分支"
+                            onClick={() => handleContinueEdit(activeJob, cand.media)}
+                            className="p-0.5 text-muted hover:text-accent"
+                          >
+                            <GitBranch className="size-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Current Series Chain / Branch Strip */}
+          {seriesChainJobs.length > 0 && (
+            <div className="border-t border-line bg-g0 px-6 py-3">
+              <div className="mb-2 flex items-center justify-between text-[11px] text-muted">
+                <span className="inline-flex items-center gap-1.5 font-mono text-fg">
+                  <GitBranch className="size-3.5 text-accent" />
+                  生成链与分支 ({seriesChainJobs.length})
+                </span>
+                {parentBranch && (
+                  <span className="font-mono text-accent">
+                    当前准备基于 #{parentBranch.jobId.slice(0, 6)} 分支生成
+                  </span>
+                )}
+              </div>
+              <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+                {seriesChainJobs.map((node, idx) => {
+                  const isCurrent = activeJob?.id === node.id;
+                  const childrenCount = seriesChainJobs.filter((c) => c.parentJobId === node.id).length;
+                  return (
+                    <div
+                      key={node.id}
+                      className={cn(
+                        "flex w-36 shrink-0 flex-col border bg-g1",
+                        isCurrent ? "border-accent shadow-[inset_0_0_0_1px_var(--accent)]" : "border-line"
+                      )}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleShowOutput(node)}
+                        className="flex items-center gap-2 p-2 text-left hover:bg-g2"
+                      >
+                        <div className="relative size-10 shrink-0 overflow-hidden border border-line bg-g0">
+                          {node.outputMedia ? (
+                            <LoadingImage
+                              src={node.outputMedia.thumbUrl}
+                              alt={`节点 ${idx + 1}`}
+                              imageClassName="object-cover"
+                              compact
+                              retry={false}
+                            />
+                          ) : (
+                            <div className="flex size-full items-center justify-center font-mono text-[10px] text-danger">
+                              {node.status === "FAILED" ? "ERR" : "..."}
+                            </div>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1 font-mono text-[11px] text-fg">
+                            <span>#{idx + 1}</span>
+                            <span className="text-subtle">{node.id.slice(0, 5)}</span>
+                          </div>
+                          <div className="truncate font-mono text-[10px] text-muted">
+                            {node.parentJobId ? `↳ #${node.parentJobId.slice(0, 5)}` : "起点"}
+                            {childrenCount > 0 ? ` · ${childrenCount}分支` : ""}
+                          </div>
+                        </div>
+                      </button>
+                      {node.outputMedia && (
+                        <div className="flex items-center justify-between border-t border-line px-2 py-1 text-[10px]">
+                          <button
+                            type="button"
+                            onClick={() => handleContinueEdit(node)}
+                            className="inline-flex items-center gap-1 font-mono text-muted hover:text-accent"
+                          >
+                            <GitBranch className="size-3" />
+                            从此分支改图
+                          </button>
+                          <button
+                            type="button"
+                            title="恢复参数"
+                            onClick={() => void handleReloadJobParams(node)}
+                            className="text-muted hover:text-fg"
+                          >
+                            <RotateCcw className="size-3" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Canvas Bottom Action Bar */}
           {activeJob?.outputMedia && (
@@ -1696,6 +2336,11 @@ export function WorkbenchView() {
                   generating={generating}
                   adoptedTurn={adoptedTurn}
                   generations={chatGenerations}
+                  initialTurns={initialChatTurns}
+                  onTurnsChange={(turns) => {
+                    chatTurnsRef.current = turns;
+                    setChatTurnsVersion((v) => v + 1);
+                  }}
                   scene={{
                     promptZh: /[\u4e00-\u9fff]/.test(prompt) ? prompt.trim().slice(0, 10000) : undefined,
                     promptEn: /[\u4e00-\u9fff]/.test(prompt) ? undefined : prompt.trim().slice(0, 10000),
@@ -1756,7 +2401,8 @@ export function WorkbenchView() {
                     >
                       <button
                         type="button"
-                        onClick={() => handleShowOutput(job)}
+                        onClick={() => void handleReloadJobParams(job)}
+                        title="点击复原该次生成的完整工作台状态"
                         className="relative aspect-[3/4] w-full overflow-hidden bg-g0 text-left"
                       >
                         {job.outputMedia ? (
@@ -1788,7 +2434,7 @@ export function WorkbenchView() {
                           <button
                             type="button"
                             title="恢复本次参数到控制台"
-                            onClick={() => handleReloadJobParams(job)}
+                            onClick={() => void handleReloadJobParams(job)}
                             className="p-0.5 text-muted hover:text-fg"
                           >
                             <RotateCcw className="size-3" />
@@ -1875,7 +2521,7 @@ export function WorkbenchView() {
                     ? "可选：补充整体构图、画风、氛围等全局描述…"
                     : "必填：输入画面描述（支持中英文），或点击左侧添加片段…"
               }
-              className="min-h-28 flex-1 font-mono text-[12.5px]"
+              className="min-h-28 flex-1 font-sans text-[12.5px]"
               required={activeFragmentPromptCount === 0}
             />
 
@@ -1906,7 +2552,7 @@ export function WorkbenchView() {
             <button
               type="button"
               onClick={() => setShowNegative((v) => !v)}
-              className="flex items-center justify-between text-left font-mono text-[11px] uppercase text-muted hover:text-fg"
+              className="flex items-center justify-between text-left font-interface text-xs uppercase text-muted hover:text-fg"
             >
               <span className="flex items-center gap-1.5">
                 <SlidersHorizontal className="size-3" />
@@ -1920,7 +2566,7 @@ export function WorkbenchView() {
                 value={negativePrompt}
                 onChange={(e) => setNegativePrompt(e.target.value)}
                 placeholder="lowres, bad anatomy, extra fingers, watermark..."
-                className="min-h-14 font-mono text-[12px]"
+                className="min-h-14 font-sans text-[12px]"
               />
             )}
           </div>
@@ -2054,6 +2700,136 @@ export function WorkbenchView() {
               </div>
             )}
 
+            {imageProfile && maxN > 1 && (
+              <div className="flex min-h-[44px] items-center justify-between gap-3 border-b border-line bg-g3 px-5 py-2">
+                <div className="flex flex-col">
+                  <span className="text-xs text-muted">生成数量 n</span>
+                  {imageProfile.outputsPerRequest && imageProfile.outputsPerRequest > 1 && (
+                    <span className="font-mono text-[10px] text-subtle">
+                      n=1 返回 {imageProfile.outputsPerRequest} 张
+                    </span>
+                  )}
+                </div>
+                <Input
+                  type="number"
+                  min={1}
+                  max={maxN}
+                  value={effectiveN}
+                  onChange={(e) => {
+                    const num = Number(e.target.value);
+                    if (Number.isFinite(num)) {
+                      setRequestedN(Math.min(maxN, Math.max(1, Math.round(num))));
+                    }
+                  }}
+                  aria-label="生成数量 n"
+                  className="h-8 w-24 border-line bg-g0 font-mono text-xs"
+                />
+              </div>
+            )}
+
+            {visibleExtraParams.length > 0 && (
+              <div className="border-b border-line bg-g3">
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedParams((v) => !v)}
+                  className="flex min-h-[40px] w-full items-center justify-between px-5 py-2 text-left text-xs text-muted hover:text-fg"
+                >
+                  <span>高级参数 ({visibleExtraParams.length})</span>
+                  {showAdvancedParams ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                </button>
+                {showAdvancedParams && (
+                  <div className="space-y-2.5 border-t border-line bg-g2/50 px-5 py-3">
+                    {visibleExtraParams.map((param) => {
+                      const val = Object.hasOwn(extraParamValues, param.key)
+                        ? extraParamValues[param.key]
+                        : param.defaultValue;
+                      const label = param.label || param.key;
+                      if (param.type === "enum" && param.options) {
+                        return (
+                          <div key={param.key} className="flex items-center justify-between gap-3">
+                            <span className="text-xs text-muted">{label}</span>
+                            <Select
+                              value={val !== undefined ? String(val) : "__unset__"}
+                              onValueChange={(next) =>
+                                setExtraParamValues((prev) => {
+                                  const copy = { ...prev };
+                                  if (next === "__unset__") delete copy[param.key];
+                                  else copy[param.key] = next;
+                                  return copy;
+                                })
+                              }
+                            >
+                              <SelectTrigger className="h-8 w-36 border-line bg-g0 font-mono text-xs">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="__unset__">默认</SelectItem>
+                                {param.options.map((opt) => (
+                                  <SelectItem key={opt} value={opt} className="font-mono text-xs">
+                                    {opt}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        );
+                      }
+                      if (param.type === "boolean") {
+                        const checked = Boolean(val);
+                        return (
+                          <div key={param.key} className="flex items-center justify-between gap-3">
+                            <span className="text-xs text-muted">{label}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExtraParamValues((prev) => ({ ...prev, [param.key]: !checked }))
+                              }
+                              className={cn(
+                                "border px-2.5 py-1 font-mono text-[11px]",
+                                checked ? "border-accent bg-accent text-black" : "border-line bg-g0 text-muted"
+                              )}
+                            >
+                              {checked ? "ON" : "OFF"}
+                            </button>
+                          </div>
+                        );
+                      }
+                      return (
+                        <div key={param.key} className="flex items-center justify-between gap-3">
+                          <span className="text-xs text-muted">{label}</span>
+                          <Input
+                            type={param.type === "number" || param.type === "integer" ? "number" : "text"}
+                            min={param.min}
+                            max={param.max}
+                            step={param.step}
+                            value={val !== undefined ? String(val) : ""}
+                            placeholder="默认"
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              setExtraParamValues((prev) => {
+                                const copy = { ...prev };
+                                if (!raw.trim()) {
+                                  delete copy[param.key];
+                                } else if (param.type === "integer") {
+                                  copy[param.key] = Math.round(Number(raw));
+                                } else if (param.type === "number") {
+                                  copy[param.key] = Number(raw);
+                                } else {
+                                  copy[param.key] = raw;
+                                }
+                                return copy;
+                              });
+                            }}
+                            className="h-8 w-36 border-line bg-g0 font-mono text-xs"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="flex min-h-[44px] items-center justify-between gap-3 border-b border-line bg-g4 px-5 py-2">
               <span className="text-xs text-muted">模式</span>
               <span className="font-mono text-xs text-fg">{modeBadgeLabel}</span>
@@ -2061,34 +2837,38 @@ export function WorkbenchView() {
           </div>
 
           {/* STATUS */}
-          <div className="mt-5 flex h-11 items-center justify-between border-y border-line bg-g2 px-5">
+          <div className="mt-5 flex min-h-11 items-center justify-between gap-2 border-y border-line bg-g2 px-5">
             <span className="swiss-mono">Status</span>
-            <span className="font-mono text-[11px] tabular-nums text-accent">
-              {generating ? `${progressPercent}%` : activeJob?.status ?? "READY"}
-            </span>
-          </div>
-
-          <div className="px-5 pt-4">
-            <div className="h-1 w-full overflow-hidden bg-line">
-              <div
-                className="h-full w-full origin-left bg-accent transition-transform duration-300 ease-[var(--ease-out-expo)]"
-                style={{
-                  transform: `scaleX(${Math.max(0, Math.min(100, progressPercent)) / 100})`,
-                }}
-              />
+            <div className="flex items-center gap-2 text-xs">
+              <span role="status" className={generationFailure ? "text-amber-300" : "text-muted"}>
+                {generationLabel}
+              </span>
+              {generating && <span className="font-mono text-[11px] text-muted">{elapsedSec} s</span>}
             </div>
-            <p className="mt-3 font-mono text-[11px] uppercase text-muted">
-              {generating
-                ? `生成中 · 已耗时 ${elapsedSec}S`
-                : activeFragmentPromptCount > 0
-                  ? `已就绪 · 将自动合并 ${activeFragmentPromptCount} 个片段`
-                  : finalPrompt.trim()
-                    ? "已就绪 · 点击生成"
-                    : "请输入画面描述或添加参考片段"}
-            </p>
           </div>
 
-          <div className="mt-auto p-5">
+          {generationFailure ? (
+            <div className="flex flex-wrap items-start gap-2 px-5 pt-4">
+              <p className="min-w-0 flex-1 text-xs leading-relaxed break-words text-amber-300">
+                {generationFailure.message}
+              </p>
+              {generationFailure.canRetry || generationFailure.latest ? (
+                <Button type="button" size="sm" variant="outline" onClick={() => void handleGenerate(generationFailure)}>
+                  {generationFailure.canRetry ? "重试" : "查询任务"}
+                </Button>
+              ) : (
+                <Link className="text-xs underline underline-offset-4" href="/workbench/history">查看历史</Link>
+              )}
+            </div>
+          ) : !generating ? (
+            <p className="px-5 pt-4 text-xs text-muted">
+              {activeFragmentPromptCount > 0
+                ? <>将自动合并 <span className="font-mono">{activeFragmentPromptCount}</span> 个片段</>
+                : finalPrompt.trim() ? "可点击生成" : "请输入画面描述或添加参考片段"}
+            </p>
+          ) : null}
+
+          <div className="p-5">
             <Button
               type="button"
               variant="primary"
@@ -2122,6 +2902,31 @@ export function WorkbenchView() {
         }}
         onUploadDirect={(asset, fileName) => {
           attachReferenceMedia(asset, fileName, null);
+        }}
+      />
+      <ConfirmDialog
+        open={Boolean(replayConfirm)}
+        onOpenChange={(o) => !o && setReplayConfirm(null)}
+        danger={false}
+        title="参数与参考图变更确认"
+        description={
+          replayConfirm ? (
+            <div className="space-y-1.5 text-xs">
+              <p>恢复历史记录 #{replayConfirm.job.id.slice(0, 6)} 前检测到以下差异：</p>
+              <ul className="list-inside list-disc space-y-0.5 text-amber-200">
+                {replayConfirm.warnings.map((w, i) => (
+                  <li key={i}>{w}</li>
+                ))}
+              </ul>
+              <p className="text-muted">确认后将按当前可用配置恢复到控制台。</p>
+            </div>
+          ) : undefined
+        }
+        confirmLabel="仍要恢复参数"
+        onConfirm={() => {
+          if (replayConfirm) {
+            applyReloadedJobParams(replayConfirm.job);
+          }
         }}
       />
     </div>

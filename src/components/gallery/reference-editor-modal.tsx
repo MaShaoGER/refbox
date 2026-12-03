@@ -943,7 +943,7 @@ export function ReferenceEditorModal({
                   value={negativePrompt}
                   onChange={(e) => setNegativePrompt(e.target.value)}
                   placeholder="lowres, bad anatomy, extra fingers, watermark..."
-                  className="min-h-14 font-mono text-[12.5px]"
+                  className="min-h-14 font-sans text-[12.5px]"
                 />
               </Field>
 

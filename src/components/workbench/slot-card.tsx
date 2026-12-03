@@ -90,7 +90,7 @@ export function WorkbenchSlotCard({
     >
       <div className="flex items-center justify-between gap-2 border-b border-line bg-g0 px-3 py-2">
         <div className="min-w-0">
-          <div className={cn("font-mono text-[11px] uppercase tracking-[0.06em] font-semibold", accentClass)}>{title}</div>
+          <div className={cn("font-interface text-xs uppercase tracking-[0.045em] font-bold", accentClass)}>{title}</div>
           <div className="truncate text-[11px] text-muted">{subtitle}</div>
         </div>
         {value && (

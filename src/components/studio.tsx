@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Lock, ShieldAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { SectionDotField, type SectionDotFeedback } from "@/components/section-dot-field";
 import {
   ResizeHandle,
   usePersistedOptionalSize,
@@ -20,14 +21,26 @@ const STAT_BG = ["bg-g1", "bg-g2", "bg-g3", "bg-g4"] as const;
 
 export function SectionHero({
   number,
+  numberDisplay,
+  numberClassName,
+  dotsActive,
+  dotFeedback,
   eyebrow,
+  eyebrowZh,
+  decoration,
   title,
   stats,
   actions,
   className,
 }: {
   number: string;
+  numberDisplay?: React.ReactNode;
+  numberClassName?: string;
+  dotsActive?: boolean;
+  dotFeedback?: SectionDotFeedback;
   eyebrow: string;
+  eyebrowZh: string;
+  decoration?: React.ReactNode;
   title: React.ReactNode;
   stats?: SectionHeroStat[];
   actions?: React.ReactNode;
@@ -51,7 +64,11 @@ export function SectionHero({
         } as React.CSSProperties
       }
     >
-      <div className="relative flex items-baseline justify-between border-b border-line bg-g2 px-6 py-5 lg:block lg:border-b-0 lg:border-r lg:py-8">
+      <div className={cn(
+        "section-dot-surface relative flex items-baseline justify-between border-b border-line bg-g2 px-6 py-5 lg:block lg:border-b-0 lg:border-r lg:py-8",
+        numberClassName,
+      )}>
+        <SectionDotField active={dotsActive} feedback={dotFeedback} />
         <ResizeHandle
           axis="x"
           edge="right"
@@ -60,13 +77,17 @@ export function SectionHero({
           className="hidden lg:block"
         />
         <span className="swiss-mono block">Section</span>
-        <span className="block font-bold leading-none tracking-[-0.04em] text-accent text-4xl lg:mt-2 lg:text-[72px]">
-          {number}
-        </span>
+        {numberDisplay ?? (
+          <span className="section-index-number block lg:mt-2">{number}</span>
+        )}
       </div>
-      <div className="flex flex-col justify-between gap-6 bg-g0 p-6 lg:flex-row lg:items-end lg:p-8">
+      <div className="relative flex flex-col justify-between gap-6 bg-g0 p-6 lg:flex-row lg:items-end lg:p-8">
+        {decoration}
         <div className="min-w-0">
-          <span className="swiss-mono block">{eyebrow}</span>
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <span className="refbox-display text-base tracking-[0.005em] text-fg">{eyebrow}</span>
+            <span className="font-sans text-xs text-muted">／ {eyebrowZh}</span>
+          </div>
           <h1 className="mt-2.5 text-3xl font-bold leading-[1.05] tracking-[-0.03em] text-fg sm:text-[44px]">
             {title}
           </h1>
@@ -84,7 +105,7 @@ export function SectionHero({
                 )}
               >
                 <span className="swiss-mono block">{stat.label}</span>
-                <b className="mt-0.5 block text-2xl font-bold tracking-[-0.02em] tabular-nums text-fg sm:text-[28px]">
+                <b className="mt-0.5 block font-mono text-2xl font-normal tracking-[-0.02em] tabular-nums text-fg sm:text-[28px]">
                   {stat.value}
                 </b>
               </div>
@@ -132,8 +153,9 @@ export function StudioGate({
           {icon ?? <Lock />}
         </div>
         {eyebrow && (
-          <p className="swiss-mono mb-2">
-            {eyebrow}
+          <p className="section-dot-surface relative mx-auto mb-2 w-fit">
+            <SectionDotField />
+            <span className="swiss-mono">{eyebrow}</span>
           </p>
         )}
         <h2 className="text-xl font-bold tracking-tight text-fg">{title}</h2>

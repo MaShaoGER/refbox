@@ -4,6 +4,7 @@ import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useRouter } from "next/navigation";
 import {
+  Bookmark,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -38,6 +39,7 @@ import {
   SPRING_FLY_CLOSE,
   SPRING_SOFT,
 } from "@/lib/motion";
+import { useAuth } from "@/components/auth-provider";
 import { useNsfw } from "@/components/nsfw-provider";
 import { formatDate } from "@/components/labels";
 import { Button } from "@/components/ui/button";
@@ -48,6 +50,7 @@ import { LoadingImage } from "@/components/ui/loading-image";
 import { ResizeHandle, usePersistedColumnWeights } from "@/components/ui/resizable-panel";
 import { UserAvatar } from "@/components/navbar";
 import { CategoryPill, FeaturedBadge, NsfwBadge, VisibilityBadge } from "./badges";
+import { CollectionPickerDialog } from "./collection-picker-dialog";
 import { coverOriginalUrl, coverThumbUrl, itemRatio } from "./reference-card";
 import { ReferenceCoverFlight } from "./reference-cover-flight";
 import type { CopyLang } from "./use-copy-prompt";
@@ -132,7 +135,7 @@ function PromptBlock({
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="text-xs font-medium text-fg">{title}</span>
-          <span className="border border-line bg-g0 px-1.5 py-0.5 font-mono text-[10px] tracking-wider text-muted uppercase">
+          <span className="border border-line bg-g0 px-1.5 py-0.5 font-interface text-[11px] tracking-wider text-muted uppercase">
             {langLabel}
           </span>
         </div>
@@ -150,7 +153,7 @@ function PromptBlock({
         )}
       </div>
       {content.trim() ? (
-        <p className="whitespace-pre-wrap break-words font-mono text-[12.5px] leading-relaxed text-fg select-all">
+        <p className="whitespace-pre-wrap break-words font-sans text-[12.5px] leading-relaxed text-fg select-all">
           {content}
         </p>
       ) : (
@@ -195,11 +198,13 @@ export function ReferenceDetailModal({
 }) {
   const router = useRouter();
   const prefersReduced = useReducedMotion();
+  const { user } = useAuth();
   const { showNsfw, setShowNsfw } = useNsfw();
 
   const [phase, setPhase] = React.useState<Phase>("idle");
   const [cachedItem, setCachedItem] = React.useState<PromptItemDTO | null>(null);
   const [confirmOpen, setConfirmOpen] = React.useState(false);
+  const [collectionPickerOpen, setCollectionPickerOpen] = React.useState(false);
   const [activeMediaId, setActiveMediaId] = React.useState<string | null>(null);
   const [stageImageReady, setStageImageReady] = React.useState(false);
   const [flightActive, setFlightActive] = React.useState(false);
@@ -537,6 +542,11 @@ export function ReferenceDetailModal({
           aria-modal="true"
           className="fixed inset-0 z-50 flex items-center justify-center p-3 outline-none sm:p-4"
           onEscapeKeyDown={(event) => {
+            if (collectionPickerOpen) {
+              event.preventDefault();
+              setCollectionPickerOpen(false);
+              return;
+            }
             // Escape can reach this layer before the confirmation portal registers its own handler.
             if (!confirmOpen) return;
             event.preventDefault();
@@ -560,7 +570,7 @@ export function ReferenceDetailModal({
             backdropPressedRef.current = event.button === 0 && event.target === event.currentTarget;
           }}
           onClick={(event) => {
-            if (backdropPressedRef.current && event.target === event.currentTarget && !confirmOpen) requestClose();
+            if (backdropPressedRef.current && event.target === event.currentTarget && !confirmOpen && !collectionPickerOpen) requestClose();
             backdropPressedRef.current = false;
           }}
           onKeyDown={(event) => {
@@ -1019,7 +1029,7 @@ export function ReferenceDetailModal({
                           variant="secondary"
                           size="sm"
                           onClick={() => {
-                          openerIdRef.current = null;
+                            openerIdRef.current = null;
                             requestClose();
                             router.push(
                               `/workbench?loadPromptId=${encodeURIComponent(item.id)}&mode=edit`
@@ -1028,6 +1038,17 @@ export function ReferenceDetailModal({
                         >
                           <Sparkles />
                           以此图改图
+                        </Button>
+                      )}
+                      {user && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setCollectionPickerOpen(true)}
+                        >
+                          <Bookmark />
+                          收藏
                         </Button>
                       )}
                     </div>
@@ -1081,6 +1102,13 @@ export function ReferenceDetailModal({
         description={`确定要永久删除「${item.title}」吗？此操作无法撤销。`}
         confirmLabel="确认删除"
         onConfirm={handleDelete}
+      />
+
+      <CollectionPickerDialog
+        open={collectionPickerOpen}
+        promptId={item.id}
+        promptTitle={item.title}
+        onOpenChange={setCollectionPickerOpen}
       />
     </Dialog>
   );

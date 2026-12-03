@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  Bookmark,
   ChevronDown,
   Eye,
   EyeOff,
@@ -162,7 +163,7 @@ export function Navbar() {
               )}
             >
               <span
-                className="font-mono text-[11px] uppercase tracking-[0.08em]"
+                className="font-interface text-xs tracking-[0.045em]"
                 style={{ color: item.active ? item.color : "#5A5C5F" }}
               >
                 {item.code}
@@ -187,7 +188,7 @@ export function Navbar() {
             aria-pressed={showNsfw}
             title={showNsfw ? "点击隐藏 NSFW 内容与相关标签" : "点击显示 NSFW 内容"}
             className={cn(
-              "hidden h-8 items-center gap-1.5 rounded-none border px-2.5 font-mono text-[11px] uppercase tracking-[0.06em] transition-[color,background-color,border-color] duration-150 ease-[var(--ease-press)] sm:inline-flex",
+              "hidden h-8 items-center gap-1.5 rounded-none border px-2.5 font-interface text-xs uppercase tracking-[0.045em] transition-[color,background-color,border-color] duration-150 ease-[var(--ease-press)] sm:inline-flex",
               showNsfw
                 ? "border-danger/70 bg-danger/10 text-danger hover:bg-danger/15"
                 : "border-line bg-g1 text-muted hover:text-fg"
@@ -221,7 +222,7 @@ export function Navbar() {
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button className="group flex items-center gap-2 rounded-none px-1.5 py-1 outline-none transition-colors hover:bg-g2 focus-visible:outline-1 focus-visible:outline-accent">
-                    <span className="hidden font-mono text-[11px] uppercase tracking-[0.08em] text-muted sm:inline">
+                    <span className={cn("hidden text-xs uppercase tracking-[0.045em] text-muted sm:inline", isAdmin ? "font-interface" : "font-mono")}>
                       {isAdmin ? "ADMIN" : user.username}
                     </span>
                     <UserAvatar name={user.displayName || user.username} />
@@ -256,6 +257,12 @@ export function Navbar() {
                     <Link href="/?mine=1">
                       <FolderHeart />
                       我的参考
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild>
+                    <Link href="/collections">
+                      <Bookmark />
+                      我的收藏夹
                     </Link>
                   </DropdownMenuItem>
                   {(isAdmin || user.permissions?.batchImport) && (
@@ -338,7 +345,7 @@ export function Navbar() {
                   )}
                 >
                   <span
-                    className="font-mono text-[11px] uppercase tracking-[0.08em]"
+                    className="font-interface text-xs tracking-[0.045em]"
                     style={{ color: l.active ? l.color : "#5A5C5F" }}
                   >
                     {l.code}
@@ -346,6 +353,15 @@ export function Navbar() {
                   <span>{l.label}</span>
                 </Link>
               ))}
+              {user && (
+                <Link
+                  href="/collections"
+                  className="flex items-center gap-3 border-t border-line px-4 py-3 text-sm text-muted transition-colors hover:bg-g2 hover:text-fg"
+                >
+                  <Bookmark className="size-4" />
+                  我的收藏夹
+                </Link>
+              )}
               {!user && allowRegister && (
                 <Link
                   href="/register"
@@ -370,7 +386,7 @@ export function Navbar() {
                   {showNsfw ? <Eye className="size-4" /> : <EyeOff className="size-4" />}
                   NSFW 内容显示
                 </span>
-                <span className="font-mono text-[11px] uppercase">
+                <span className="font-interface text-xs uppercase">
                   {showNsfw ? "ON" : "OFF"}
                 </span>
               </button>

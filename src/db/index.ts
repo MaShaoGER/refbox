@@ -5,16 +5,18 @@ import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3"
 import * as schema from "./schema";
 import { ensureDataDirs, getDbPath } from "@/lib/paths";
 import { encryptSecret } from "@/lib/crypto";
+import { scheduleRetentionCleanup } from "@/lib/maintenance";
 
 export type RefBoxDb = BetterSQLite3Database<typeof schema>;
 
-const CURRENT_SCHEMA_VERSION = 12;
+const CURRENT_SCHEMA_VERSION = 14;
 
 interface DbContainer {
   dbPath: string;
   sqlite: Database.Database;
   db: RefBoxDb;
   schemaVersion?: number;
+  stopRetentionCleanup?: () => void;
 }
 
 declare global {
@@ -204,6 +206,7 @@ CREATE TABLE IF NOT EXISTS generation_jobs (
   id TEXT PRIMARY KEY NOT NULL,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   provider_id TEXT REFERENCES ai_providers(id) ON DELETE SET NULL,
+  group_id TEXT,
   model_id TEXT NOT NULL,
   mode TEXT NOT NULL DEFAULT 'COMPOSE',
   prompt TEXT NOT NULL,
@@ -213,7 +216,10 @@ CREATE TABLE IF NOT EXISTS generation_jobs (
   pose_media_id TEXT REFERENCES media_assets(id) ON DELETE SET NULL,
   outfit_media_id TEXT REFERENCES media_assets(id) ON DELETE SET NULL,
   source_media_id TEXT REFERENCES media_assets(id) ON DELETE SET NULL,
+  parent_job_id TEXT REFERENCES generation_jobs(id) ON DELETE SET NULL,
+  parent_media_id TEXT REFERENCES media_assets(id) ON DELETE SET NULL,
   output_media_id TEXT REFERENCES media_assets(id) ON DELETE SET NULL,
+  candidates_json TEXT,
   status TEXT NOT NULL DEFAULT 'PENDING',
   error_message TEXT,
   params_json TEXT,
@@ -281,6 +287,57 @@ CREATE INDEX IF NOT EXISTS idx_batch_items_user_status ON batch_import_items(use
 CREATE INDEX IF NOT EXISTS idx_batch_items_batch ON batch_import_items(batch_id);
 CREATE INDEX IF NOT EXISTS idx_batch_items_sha256 ON batch_import_items(sha256);
 CREATE INDEX IF NOT EXISTS idx_batch_items_media ON batch_import_items(media_id);
+
+CREATE TABLE IF NOT EXISTS background_tasks (
+  id TEXT PRIMARY KEY NOT NULL,
+  kind TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'PENDING',
+  stage TEXT NOT NULL DEFAULT 'QUEUED',
+  actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  target_type TEXT,
+  target_id TEXT,
+  request_id TEXT,
+  related_job_id TEXT,
+  total_items INTEGER NOT NULL DEFAULT 0,
+  processed_items INTEGER NOT NULL DEFAULT 0,
+  succeeded_items INTEGER NOT NULL DEFAULT 0,
+  failed_items INTEGER NOT NULL DEFAULT 0,
+  current_item TEXT,
+  summary_json TEXT,
+  logs_json TEXT NOT NULL DEFAULT '[]',
+  error_stage TEXT,
+  error_message TEXT,
+  created_at INTEGER NOT NULL,
+  started_at INTEGER,
+  updated_at INTEGER NOT NULL,
+  completed_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_bg_tasks_kind_created ON background_tasks(kind, created_at);
+CREATE INDEX IF NOT EXISTS idx_bg_tasks_status_updated ON background_tasks(status, updated_at);
+CREATE INDEX IF NOT EXISTS idx_bg_tasks_request_id ON background_tasks(request_id);
+CREATE INDEX IF NOT EXISTS idx_bg_tasks_job_id ON background_tasks(related_job_id);
+
+CREATE TABLE IF NOT EXISTS api_call_logs (
+  id TEXT PRIMARY KEY NOT NULL,
+  request_id TEXT NOT NULL,
+  actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  pat_id TEXT,
+  caller_name TEXT,
+  method TEXT NOT NULL,
+  path TEXT NOT NULL,
+  status_code INTEGER NOT NULL,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  related_task_id TEXT,
+  related_job_id TEXT,
+  error_code TEXT,
+  error_summary TEXT,
+  ip_address TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_api_logs_created ON api_call_logs(created_at);
+CREATE INDEX IF NOT EXISTS idx_api_logs_request_id ON api_call_logs(request_id);
+CREATE INDEX IF NOT EXISTS idx_api_logs_status_created ON api_call_logs(status_code, created_at);
+CREATE INDEX IF NOT EXISTS idx_api_logs_path_created ON api_call_logs(path, created_at);
 `;
 
 function ensureDefaultLocalStorage(sqlite: Database.Database): void {
@@ -508,6 +565,106 @@ function ensureSchemaMigrations(sqlite: Database.Database): void {
       }
       sqlite.pragma("user_version = 12");
     }
+
+    if (Number(sqlite.pragma("user_version", { simple: true })) < 13) {
+      const jobColumns = sqlite
+        .prepare("PRAGMA table_info(generation_jobs)")
+        .all() as Array<{ name: string }>;
+      if (!jobColumns.some((col) => col.name === "parent_job_id")) {
+        sqlite.exec("ALTER TABLE generation_jobs ADD COLUMN parent_job_id TEXT REFERENCES generation_jobs(id) ON DELETE SET NULL");
+      }
+      if (!jobColumns.some((col) => col.name === "parent_media_id")) {
+        sqlite.exec("ALTER TABLE generation_jobs ADD COLUMN parent_media_id TEXT REFERENCES media_assets(id) ON DELETE SET NULL");
+      }
+      if (!jobColumns.some((col) => col.name === "candidates_json")) {
+        sqlite.exec("ALTER TABLE generation_jobs ADD COLUMN candidates_json TEXT");
+      }
+
+      sqlite.exec(`
+        CREATE INDEX IF NOT EXISTS idx_generation_jobs_parent ON generation_jobs(parent_job_id);
+        CREATE TABLE IF NOT EXISTS background_tasks (
+          id TEXT PRIMARY KEY NOT NULL,
+          kind TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'PENDING',
+          stage TEXT NOT NULL DEFAULT 'QUEUED',
+          actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+          target_type TEXT,
+          target_id TEXT,
+          request_id TEXT,
+          related_job_id TEXT,
+          total_items INTEGER NOT NULL DEFAULT 0,
+          processed_items INTEGER NOT NULL DEFAULT 0,
+          succeeded_items INTEGER NOT NULL DEFAULT 0,
+          failed_items INTEGER NOT NULL DEFAULT 0,
+          current_item TEXT,
+          summary_json TEXT,
+          logs_json TEXT NOT NULL DEFAULT '[]',
+          error_stage TEXT,
+          error_message TEXT,
+          created_at INTEGER NOT NULL,
+          started_at INTEGER,
+          updated_at INTEGER NOT NULL,
+          completed_at INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_bg_tasks_kind_created ON background_tasks(kind, created_at);
+        CREATE INDEX IF NOT EXISTS idx_bg_tasks_status_updated ON background_tasks(status, updated_at);
+        CREATE INDEX IF NOT EXISTS idx_bg_tasks_request_id ON background_tasks(request_id);
+        CREATE INDEX IF NOT EXISTS idx_bg_tasks_job_id ON background_tasks(related_job_id);
+        CREATE TABLE IF NOT EXISTS api_call_logs (
+          id TEXT PRIMARY KEY NOT NULL,
+          request_id TEXT NOT NULL,
+          actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+          pat_id TEXT,
+          caller_name TEXT,
+          method TEXT NOT NULL,
+          path TEXT NOT NULL,
+          status_code INTEGER NOT NULL,
+          duration_ms INTEGER NOT NULL DEFAULT 0,
+          related_task_id TEXT,
+          related_job_id TEXT,
+          error_code TEXT,
+          error_summary TEXT,
+          ip_address TEXT,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_api_logs_created ON api_call_logs(created_at);
+        CREATE INDEX IF NOT EXISTS idx_api_logs_request_id ON api_call_logs(request_id);
+        CREATE INDEX IF NOT EXISTS idx_api_logs_status_created ON api_call_logs(status_code, created_at);
+        CREATE INDEX IF NOT EXISTS idx_api_logs_path_created ON api_call_logs(path, created_at);
+        PRAGMA user_version = 13;
+      `);
+    }
+
+    if (Number(sqlite.pragma("user_version", { simple: true })) < 14) {
+      sqlite.exec(`
+        CREATE VIRTUAL TABLE IF NOT EXISTS prompts_fts USING fts5(
+          title,
+          prompt_zh,
+          prompt_en,
+          notes,
+          model_hint,
+          content='prompts',
+          content_rowid='rowid',
+          tokenize='trigram'
+        );
+        CREATE TRIGGER IF NOT EXISTS prompts_fts_ai AFTER INSERT ON prompts BEGIN
+          INSERT INTO prompts_fts(rowid, title, prompt_zh, prompt_en, notes, model_hint)
+          VALUES (new.rowid, new.title, new.prompt_zh, new.prompt_en, new.notes, coalesce(new.model_hint, ''));
+        END;
+        CREATE TRIGGER IF NOT EXISTS prompts_fts_ad AFTER DELETE ON prompts BEGIN
+          INSERT INTO prompts_fts(prompts_fts, rowid, title, prompt_zh, prompt_en, notes, model_hint)
+          VALUES ('delete', old.rowid, old.title, old.prompt_zh, old.prompt_en, old.notes, coalesce(old.model_hint, ''));
+        END;
+        CREATE TRIGGER IF NOT EXISTS prompts_fts_au AFTER UPDATE OF title, prompt_zh, prompt_en, notes, model_hint ON prompts BEGIN
+          INSERT INTO prompts_fts(prompts_fts, rowid, title, prompt_zh, prompt_en, notes, model_hint)
+          VALUES ('delete', old.rowid, old.title, old.prompt_zh, old.prompt_en, old.notes, coalesce(old.model_hint, ''));
+          INSERT INTO prompts_fts(rowid, title, prompt_zh, prompt_en, notes, model_hint)
+          VALUES (new.rowid, new.title, new.prompt_zh, new.prompt_en, new.notes, coalesce(new.model_hint, ''));
+        END;
+        INSERT INTO prompts_fts(prompts_fts) VALUES('rebuild');
+        PRAGMA user_version = 14;
+      `);
+    }
   }).immediate();
 }
 
@@ -523,8 +680,10 @@ function getContainer(): DbContainer {
         );
         globalThis.__refboxDbContainer.schemaVersion = CURRENT_SCHEMA_VERSION;
       }
+      globalThis.__refboxDbContainer.stopRetentionCleanup ??= scheduleRetentionCleanup();
       return globalThis.__refboxDbContainer;
     }
+    globalThis.__refboxDbContainer.stopRetentionCleanup?.();
     try {
       globalThis.__refboxDbContainer.sqlite.close();
     } catch {
@@ -554,8 +713,10 @@ function getContainer(): DbContainer {
     sqlite,
     db,
     schemaVersion: CURRENT_SCHEMA_VERSION,
+    stopRetentionCleanup: scheduleRetentionCleanup(),
   };
   globalThis.__refboxDbContainer = container;
+
   return container;
 }
 

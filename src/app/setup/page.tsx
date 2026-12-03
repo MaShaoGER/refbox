@@ -10,11 +10,14 @@ import { cn } from "@/lib/utils";
 import { api, errorMessage } from "@/hooks/api";
 import { useAuth, FullScreenLoader } from "@/components/auth-provider";
 import { BrandMark } from "@/components/brand";
+import { SectionDotField } from "@/components/section-dot-field";
 import { REGISTRATION_META } from "@/components/labels";
 import { Button } from "@/components/ui/button";
 import { Input, Field } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { motion } from "motion/react";
+import { DURATION, EASE_INDUSTRIAL } from "@/lib/motion";
 
 export default function SetupPage() {
   const router = useRouter();
@@ -81,9 +84,15 @@ export default function SetupPage() {
   };
 
   return (
-    <div className="animate-fade-in mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center px-4 py-10 sm:py-14">
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: DURATION.panel, ease: EASE_INDUSTRIAL }}
+      className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center px-4 py-10 sm:py-14"
+    >
       <div className="mb-8">
-        <div className="mb-3 flex items-center gap-2.5">
+        <div className="section-dot-surface relative mb-3 flex w-fit items-center gap-2.5">
+          <SectionDotField />
           <BrandMark className="size-3.5" />
           <span className="swiss-mono">First-Run Studio Setup</span>
         </div>
@@ -245,6 +254,6 @@ export default function SetupPage() {
           完成初始化并进入 {siteName.trim() || "RefBox"}
         </Button>
       </form>
-    </div>
+    </motion.div>
   );
 }

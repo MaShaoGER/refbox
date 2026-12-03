@@ -47,7 +47,16 @@ export const generateReferenceSchema = z.object({
 
 export const generateJobSchema = z.object({
   continuationJobId: z.string().trim().min(1).max(120).optional(),
+  parentJobId: z.string().trim().min(1).max(120).nullable().optional(),
+  parentMediaId: z.string().trim().min(1).max(120).nullable().optional(),
   startNewSeries: z.boolean().optional(),
+  n: z.number().int().min(1).max(50).optional(),
+  extraParams: z
+    .record(
+      z.string().trim().min(1).max(64),
+      z.union([z.string().max(200), z.number().finite(), z.boolean()])
+    )
+    .optional(),
   imageSettings: imageSettingsSchema.optional(),
   providerId: z.string().trim().optional(),
   modelId: z.string().trim().max(120).optional(),
@@ -61,6 +70,10 @@ export const generateJobSchema = z.object({
   outfitMediaId: z.string().trim().nullable().optional(),
   sourceMediaId: z.string().trim().nullable().optional(),
   async: z.boolean().optional(),
+});
+
+export const selectCandidateSchema = z.object({
+  candidateIndex: z.number().int().min(0).max(63),
 });
 
 const targetPointSchema = z.object({

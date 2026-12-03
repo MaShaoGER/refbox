@@ -1,6 +1,6 @@
 import { resolveCategory } from "@/lib/categories";
 import { NextResponse } from "next/server";
-import { and, asc, desc, eq, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, getSqlite } from "@/db";
 import { prompts } from "@/db/schema";
@@ -8,6 +8,7 @@ import { getClientIp, logAudit } from "@/lib/auth";
 import { generateId } from "@/lib/crypto";
 import { handleRouteError, jsonError } from "@/lib/http";
 import { requirePatAuth } from "@/lib/pat";
+import { withV1ApiLogging } from "@/lib/runtime-logs";
 import {
   buildPromptVisibilityWhere,
   canPublishWithVisibility,
@@ -16,6 +17,7 @@ import {
 } from "@/lib/permissions";
 import { buildNsfwExcludeWhere } from "@/lib/nsfw-query";
 import { buildPromptTagFilter } from "@/lib/prompt-tag-filter";
+import { buildPromptKeywordWhere } from "@/lib/prompt-search";
 import {
   getPromptByIdHydrated,
   hydratePrompts,
@@ -49,6 +51,14 @@ const createV1PromptSchema = z.object({
 });
 
 export async function GET(request: Request) {
+  return withV1ApiLogging(request, () => handleGet(request));
+}
+
+export async function POST(request: Request) {
+  return withV1ApiLogging(request, () => handlePost(request));
+}
+
+async function handleGet(request: Request) {
   try {
     const auth = await requirePatAuth(request, "prompts:read");
     if (auth.error) return auth.error;
@@ -98,23 +108,9 @@ export async function GET(request: Request) {
     const tagFilter = buildPromptTagFilter(url.searchParams);
     if (tagFilter) conditions.push(tagFilter);
 
-    if (q) {
-      const pattern = `%${q.toLowerCase()}%`;
-      conditions.push(
-        or(
-          sql`lower(${prompts.title}) LIKE ${pattern}`,
-          sql`lower(${prompts.promptZh}) LIKE ${pattern}`,
-          sql`lower(${prompts.promptEn}) LIKE ${pattern}`,
-          sql`lower(${prompts.notes}) LIKE ${pattern}`,
-          sql`lower(coalesce(${prompts.modelHint}, '')) LIKE ${pattern}`,
-          sql`EXISTS (
-            SELECT 1 FROM prompt_tags pt
-            INNER JOIN tags t ON t.id = pt.tag_id
-            WHERE pt.prompt_id = ${prompts.id}
-              AND (lower(t.name) LIKE ${pattern} OR lower(t.slug) LIKE ${pattern})
-          )`
-        )!
-      );
+    const keywordWhere = buildPromptKeywordWhere(q);
+    if (keywordWhere) {
+      conditions.push(keywordWhere);
     }
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
@@ -157,7 +153,7 @@ export async function GET(request: Request) {
   }
 }
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   try {
     const auth = await requirePatAuth(request, "prompts:write");
     if (auth.error) return auth.error;

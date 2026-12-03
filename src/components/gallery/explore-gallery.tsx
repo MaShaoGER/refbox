@@ -25,6 +25,7 @@ import { useNsfw } from "@/components/nsfw-provider";
 import { filterNsfwTags, filterQuickTagsForNsfw, isNsfwTagName } from "@/lib/nsfw";
 import { useCategoryCatalog } from "@/components/category-catalog";
 import { LoginRequiredGate, SectionHero } from "@/components/studio";
+import { useSectionDotFeedback } from "@/components/section-dot-field";
 import { Button } from "@/components/ui/button";
 import { ResizeHandle, usePersistedOptionalSize, usePersistedSize } from "@/components/ui/resizable-panel";
 import {
@@ -145,6 +146,8 @@ export function ExploreGallery() {
   const data = result?.data ?? null;
   const [tags, setTags] = React.useState<TagDTO[]>([]);
   const [loading, setLoading] = React.useState(true);
+  const [dotFeedback, signalDots] = useSectionDotFeedback();
+  const loadedFilters = React.useRef<string | null>(null);
   const [detailState, setDetailState] = React.useState<{
     item: PromptItemDTO;
     sourceRect: DOMRect | null;
@@ -158,6 +161,7 @@ export function ExploreGallery() {
   const prefersReduced = useReducedMotion();
   const [reloadKey, setReloadKey] = React.useState(0);
   const countScope = JSON.stringify([user?.id, showNsfw, filters.category, filters.q, filters.visibility, filters.tags, reloadKey]);
+  const filterKey = JSON.stringify([filters, showNsfw]);
   const matchingTagCounts = result?.scope === countScope ? data?.tagCounts ?? null : null;
 
   const registerCardRef = React.useCallback((id: string, el: HTMLElement | null) => {
@@ -302,7 +306,10 @@ export function ExploreGallery() {
 
     api<PromptsListResponse>(`/api/prompts?${params.toString()}`)
       .then((res) => {
-        if (active) setResult({ scope: countScope, data: res });
+        if (!active) return;
+        setResult({ scope: countScope, data: res });
+        if (loadedFilters.current !== null && loadedFilters.current !== filterKey) signalDots("update");
+        loadedFilters.current = filterKey;
       })
       .catch((err) => {
         if (active) toast.error(errorMessage(err, "加载参考列表失败"));
@@ -314,7 +321,7 @@ export function ExploreGallery() {
     return () => {
       active = false;
     };
-  }, [authLoading, initialized, guestBlocked, showNsfw, filters, page, pageSize, countScope]);
+  }, [authLoading, initialized, guestBlocked, showNsfw, filters, page, pageSize, countScope, filterKey, signalDots]);
 
   // Fetch visible tags scoped by category, auth state, and NSFW setting
   React.useEffect(() => {
@@ -560,7 +567,9 @@ export function ExploreGallery() {
       >
         <SectionHero
         number="01"
-        eyebrow="Reference Library / 参考库"
+        dotFeedback={dotFeedback}
+        eyebrow="Reference Library"
+        eyebrowZh="参考库"
         title={
           <>
             结构化参考，

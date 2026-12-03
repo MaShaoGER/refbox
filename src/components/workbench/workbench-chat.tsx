@@ -37,7 +37,7 @@ interface DraftPreview {
   error?: string;
 }
 
-interface ChatTurn {
+export interface ChatTurn {
   id: string;
   message: string;
   scope: string[];
@@ -59,6 +59,8 @@ interface Props {
   fragments: AssistContextFragment[];
   generations: Record<string, ChatGeneration>;
   adoptedTurn: string | null;
+  initialTurns?: ChatTurn[];
+  onTurnsChange?: (turns: ChatTurn[]) => void;
   preview: (draft: WorkbenchChatDraft) => DraftPreview;
   adopt: (turnId: string, draft: WorkbenchChatDraft) => void;
 }
@@ -99,7 +101,7 @@ function Suggestion({ turn, preview, adopted, disabled, onAdopt }: {
         <FileText className="size-4 shrink-0 text-accent" aria-hidden />
         <span className="flex-1">拟提交的提示词</span>
         {adopted && <Check className="size-4 text-accent" aria-label="已采用" />}
-        <ChevronDown className="size-4 shrink-0 text-muted transition-transform group-open/draft:rotate-180 motion-reduce:transition-none" aria-hidden />
+        <ChevronDown className="size-4 shrink-0 text-muted transition-transform duration-200 ease-[var(--ease-out-expo)] group-open/draft:rotate-180" aria-hidden />
       </summary>
       <div className="space-y-4 border-t border-line px-3.5 py-3.5">
         {result.promptZh && result.promptEn && (
@@ -149,9 +151,14 @@ function useGenerationRecords(url: string | undefined, revision: string | undefi
 }
 
 export function WorkbenchChat({
-  visible, seriesJob, onViewOutput, disabled, generating, scene, fragments, generations, adoptedTurn, preview, adopt,
+  visible, seriesJob, onViewOutput, disabled, generating, scene, fragments, generations, adoptedTurn, initialTurns, onTurnsChange, preview, adopt,
 }: Props) {
-  const [turns, setTurns] = React.useState<ChatTurn[]>([]);
+  const [turns, setTurns] = React.useState<ChatTurn[]>(() => initialTurns ?? []);
+  const onTurnsChangeRef = React.useRef(onTurnsChange);
+  onTurnsChangeRef.current = onTurnsChange;
+  React.useEffect(() => {
+    onTurnsChangeRef.current?.(turns);
+  }, [turns]);
   const [message, setMessage] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [recordsOpen, setRecordsOpen] = React.useState(false);
@@ -414,7 +421,7 @@ export function WorkbenchChat({
             </div>
           </div>
           <form className="mx-auto w-full max-w-2xl shrink-0 px-3 pb-3 sm:px-6 sm:pb-5" onSubmit={(event) => { event.preventDefault(); void send(message); }}>
-            <div className="space-y-2 rounded-[18px] border border-line bg-g1 p-2.5 transition-colors focus-within:border-accent/55 motion-reduce:transition-none">
+            <div className="space-y-2 rounded-[18px] border border-line bg-g1 p-2.5 transition-colors duration-150 focus-within:border-accent/55">
               {(editTarget || sendImage || selectedReferences.length > 0) && (
                 <div className="flex flex-wrap items-center gap-1.5">
                   {editTarget?.outputMedia && <Button type="button" size="sm" variant="outline" className="h-7 rounded-full px-2.5" onClick={() => { setTarget(undefined); setIgnoreGeneratedTargetId(seriesJob?.id); }}>改图目标 · {roundName(editTarget)} ×</Button>}
@@ -440,11 +447,11 @@ export function WorkbenchChat({
         </section>
 
         <div aria-hidden="true" onClick={recordsOpen ? closeRecords : undefined} className={cn(
-          "absolute inset-0 z-10 bg-black/45 transition-opacity duration-200 motion-reduce:transition-none",
+          "absolute inset-0 z-10 bg-black/45 transition-opacity duration-200 ease-[var(--ease-out-expo)]",
           recordsOpen ? "opacity-100" : "pointer-events-none opacity-0",
         )} />
         <aside id={recordsId} aria-label="生成记录" inert={!recordsOpen} className={cn(
-          "absolute inset-y-0 right-0 z-20 w-full max-w-[332px] overflow-y-auto overscroll-contain border-l border-line bg-g1 shadow-2xl transition-[opacity,translate,visibility] duration-200 ease-out motion-reduce:transition-none",
+          "absolute inset-y-0 right-0 z-20 w-full max-w-[332px] overflow-y-auto overscroll-contain border-l border-line bg-g1 shadow-2xl transition-[opacity,translate,visibility] duration-200 ease-[var(--ease-out-expo)]",
           recordsOpen ? "visible translate-x-0 opacity-100" : "invisible translate-x-full opacity-0",
         )}>
           <div className="sticky top-0 z-10 flex flex-wrap items-center gap-1 border-b border-line bg-g1 p-2.5">

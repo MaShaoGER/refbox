@@ -5,6 +5,7 @@ import { personalAccessTokens, users } from "@/db/schema";
 import { toSafeUser } from "@/lib/auth";
 import { generateId, generateToken, sha256Hex } from "@/lib/crypto";
 import { hasPermission } from "@/lib/permissions";
+import { updateCurrentRequestContext } from "@/lib/runtime-logs";
 import type {
   PatScope,
   PersonalAccessTokenDTO,
@@ -330,9 +331,16 @@ export async function requirePatAuth(
     .where(eq(personalAccessTokens.id, row.pat.id))
     .run();
 
+  const patDto = toPatDTO({ ...row.pat, lastUsedAt: now });
+  updateCurrentRequestContext({
+    actorId: safeUser.id,
+    patId: patDto.id,
+    callerName: patDto.name,
+  });
+
   return {
     user: safeUser,
-    pat: toPatDTO({ ...row.pat, lastUsedAt: now }),
+    pat: patDto,
     scopes,
   };
 }

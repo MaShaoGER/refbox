@@ -41,6 +41,7 @@ import {
   LoginRequiredGate,
   SectionHero,
 } from "@/components/studio";
+import { useSectionDotFeedback } from "@/components/section-dot-field";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -139,6 +140,7 @@ function BatchWorkbenchInner() {
 
   // AI generation queue state
   const [runningAi, setRunningAi] = React.useState(false);
+  const [dotFeedback, signalDots] = useSectionDotFeedback();
   const [pausedAi, setPausedAi] = React.useState(false);
   const pausedRef = React.useRef(false);
   const cancelRunRef = React.useRef(false);
@@ -321,6 +323,7 @@ function BatchWorkbenchInner() {
       `上传完成：新增 ${added} 项${skippedDup > 0 ? `，去重跳过 ${skippedDup} 项` : ""}${failed > 0 ? `，失败 ${failed} 项` : ""}`
     );
     setUploadProgress(null);
+    signalDots(failed > 0 ? "error" : "success");
     await loadList();
   };
 
@@ -418,6 +421,7 @@ function BatchWorkbenchInner() {
     setPausedAi(false);
     pausedRef.current = false;
     toast.success(`批量识图结束：成功 ${okCount} 项，失败 ${errCount} 项`);
+    if (!cancelRunRef.current) signalDots(errCount > 0 ? "error" : "success");
     await loadList();
   };
 
@@ -529,7 +533,10 @@ function BatchWorkbenchInner() {
     <div className="flex w-full flex-1 flex-col bg-g0">
       <SectionHero
         number="02"
-        eyebrow="Batch Staging / 批量审核工作台"
+        dotsActive={Boolean(uploadProgress) || (runningAi && !pausedAi)}
+        dotFeedback={dotFeedback}
+        eyebrow="Batch Staging"
+        eyebrowZh="批量审核工作台"
         title="批量上传、识图与审核入库。"
         stats={[
           { label: "队列总计", value: data?.counts.ALL ?? 0 },

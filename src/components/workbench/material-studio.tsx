@@ -8,6 +8,7 @@ import { FullScreenLoader, useAuth } from "@/components/auth-provider";
 import { useCategoryCatalog } from "@/components/category-catalog";
 import { emitPromptSaved } from "@/components/gallery/events";
 import { LoginRequiredGate, SectionHero } from "@/components/studio";
+import { useSectionDotFeedback } from "@/components/section-dot-field";
 import {
   dataUrlToFile,
   fileToDataUrl,
@@ -89,6 +90,7 @@ function MaterialForm() {
   const [saved, setSaved] = React.useState<PromptItemDTO | null>(null);
   const [pickerOpen, setPickerOpen] = React.useState(false);
   const [busy, setBusy] = React.useState<"upload" | "prepare" | "extract" | "generate" | "save" | null>(null);
+  const [dotFeedback, signalDots] = useSectionDotFeedback();
   const [error, setError] = React.useState("");
   const fileInput = React.useRef<HTMLInputElement>(null);
   const localUrlRef = React.useRef<string | null>(null);
@@ -165,12 +167,13 @@ function MaterialForm() {
     setSaved(null);
   };
 
-  const run = async (task: NonNullable<typeof busy>, action: () => Promise<void>) => {
+  const run = async (task: NonNullable<typeof busy>, action: () => Promise<void | false>) => {
     setBusy(task);
     setError("");
     try {
-      await action();
+      if (await action() !== false) signalDots("success");
     } catch (err) {
+      signalDots("error");
       setError(errorMessage(err));
     } finally {
       setBusy(null);
@@ -263,6 +266,7 @@ function MaterialForm() {
                 },
               }));
             } else if (event.type === "result") {
+              signalDots("success");
               const result = event.data;
               setAssistState((prev) => ({
                 ...prev,
@@ -284,6 +288,7 @@ function MaterialForm() {
                 },
               }));
             } else if (event.type === "error") {
+              signalDots("error");
               setAssistState((prev) => ({
                 ...prev,
                 status: "error",
@@ -299,6 +304,7 @@ function MaterialForm() {
         toast.message("已取消本次 AI 整理");
       } else {
         const msg = errorMessage(err);
+        signalDots("error");
         setAssistState((prev) => ({
           ...prev,
           status: "error",
@@ -339,7 +345,7 @@ function MaterialForm() {
 
   const extractSubject = () =>
     void run("extract", async () => {
-      if (extractMode === "FULL") return;
+      if (extractMode === "FULL") return false;
       if (!reference && !pendingFile) {
         throw new Error("请先选择或上传参考图");
       }
@@ -362,7 +368,7 @@ function MaterialForm() {
 
   const confirmExtractedSubject = () =>
     void run("upload", async () => {
-      if (!extractedPreviewUrl) return;
+      if (!extractedPreviewUrl) return false;
       const file = await dataUrlToFile(
         extractedPreviewUrl,
         `subject-${extractMode.toLowerCase()}.png`
@@ -433,8 +439,8 @@ function MaterialForm() {
         );
         setJob(job);
       } catch (err) {
-        if (err instanceof Error && err.name === "AbortError") {
-          return;
+        if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+          return false;
         }
         throw err;
       } finally {
@@ -445,7 +451,7 @@ function MaterialForm() {
     });
 
   const save = () => void run("save", async () => {
-    if (!job?.outputMedia || saved) return;
+    if (!job?.outputMedia || saved) return false;
     const tags = [...new Set(draft.tags.split(/[,，、\n]/).map((tag) => tag.trim().replace(/^#+/, "")).filter(Boolean))];
     if (tags.length > 20) throw new Error("一条素材最多添加 20 个标签");
     const response = await api<{ item: PromptItemDTO }>("/api/prompts", {
@@ -467,7 +473,10 @@ function MaterialForm() {
     <div className="flex w-full flex-1 flex-col bg-g0">
       <SectionHero
         number="03"
-        eyebrow="Materials / 素材工坊"
+        dotsActive={busy !== null && busy !== "save"}
+        dotFeedback={dotFeedback}
+        eyebrow="Materials"
+        eyebrowZh="素材工坊"
         title="从灵感到结构化素材。"
         actions={
           <Button asChild variant="secondary" size="sm">
@@ -500,7 +509,7 @@ function MaterialForm() {
         <div className="flex flex-col border-b border-line bg-g0 lg:border-r lg:border-b-0">
           <div className="flex h-11 items-center justify-between border-b border-line bg-g2 px-6">
             <span className="swiss-mono">01 · 灵感与参考输入</span>
-            <span className="font-mono text-[11px] text-muted">PREPARE</span>
+            <span className="font-interface text-xs text-muted">PREPARE</span>
           </div>
           <div
             ref={inputBoxRef}
@@ -683,7 +692,7 @@ function MaterialForm() {
 
           <div className="flex h-11 items-center justify-between border-b border-line bg-g2 px-6">
             <span className="swiss-mono">02 · 生成参数</span>
-            <span className="font-mono text-[11px] text-muted">GENERATE</span>
+            <span className="font-interface text-xs text-muted">GENERATE</span>
           </div>
           <div className="space-y-4 bg-g0 p-6">
             <Field label="中文提示词" htmlFor="material-zh">
@@ -716,7 +725,7 @@ function MaterialForm() {
         <div className="flex min-w-0 flex-col bg-g1">
           <div className="flex h-11 items-center justify-between border-b border-line bg-g2 px-6">
             <span className="swiss-mono">03 · 预览与入库</span>
-            <span className="font-mono text-[11px] text-accent">{saved ? "SAVED" : job?.outputMedia ? "READY" : "PREVIEW"}</span>
+            <span className="font-interface text-xs text-accent">{saved ? "SAVED" : job?.outputMedia ? "READY" : "PREVIEW"}</span>
           </div>
           <div className="flex flex-col gap-4 p-6">
             <div

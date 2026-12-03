@@ -336,9 +336,14 @@ export const generationJobs = sqliteTable(
     sourceMediaId: text("source_media_id").references(() => mediaAssets.id, {
       onDelete: "set null",
     }),
+    parentJobId: text("parent_job_id"),
+    parentMediaId: text("parent_media_id").references(() => mediaAssets.id, {
+      onDelete: "set null",
+    }),
     outputMediaId: text("output_media_id").references(() => mediaAssets.id, {
       onDelete: "set null",
     }),
+    candidatesJson: text("candidates_json"),
     status: text("status", {
       enum: ["PENDING", "RUNNING", "SUCCEEDED", "FAILED"],
     })
@@ -353,6 +358,7 @@ export const generationJobs = sqliteTable(
   (table) => [
     index("idx_generation_jobs_user").on(table.userId),
     index("idx_generation_jobs_created").on(table.createdAt),
+    index("idx_generation_jobs_parent").on(table.parentJobId),
     index("idx_jobs_owner_output_created").on(table.userId, table.outputMediaId, table.createdAt),
     index("idx_jobs_owner_created").on(table.userId, table.createdAt),
     index("idx_jobs_owner_group_created").on(table.userId, sql`coalesce(${table.groupId}, ${table.id})`, table.createdAt),
@@ -466,5 +472,83 @@ export const batchImportItems = sqliteTable(
     index("idx_batch_items_batch").on(table.batchId),
     index("idx_batch_items_sha256").on(table.sha256),
     index("idx_batch_items_media").on(table.mediaId),
+  ]
+);
+
+export const backgroundTasks = sqliteTable(
+  "background_tasks",
+  {
+    id: text("id").primaryKey(),
+    kind: text("kind", {
+      enum: [
+        "STORAGE_SYNC",
+        "STORAGE_BACKFILL",
+        "STORAGE_IMPORT",
+        "STORAGE_ORPHANS",
+        "AI_GENERATE",
+        "AI_EDIT",
+      ],
+    }).notNull(),
+    status: text("status", {
+      enum: ["PENDING", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED"],
+    })
+      .notNull()
+      .default("PENDING"),
+    stage: text("stage").notNull().default("QUEUED"),
+    actorId: text("actor_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    targetType: text("target_type"),
+    targetId: text("target_id"),
+    requestId: text("request_id"),
+    relatedJobId: text("related_job_id"),
+    totalItems: integer("total_items").notNull().default(0),
+    processedItems: integer("processed_items").notNull().default(0),
+    succeededItems: integer("succeeded_items").notNull().default(0),
+    failedItems: integer("failed_items").notNull().default(0),
+    currentItem: text("current_item"),
+    summaryJson: text("summary_json"),
+    logsJson: text("logs_json").notNull().default("[]"),
+    errorStage: text("error_stage"),
+    errorMessage: text("error_message"),
+    createdAt: integer("created_at").notNull(),
+    startedAt: integer("started_at"),
+    updatedAt: integer("updated_at").notNull(),
+    completedAt: integer("completed_at"),
+  },
+  (table) => [
+    index("idx_bg_tasks_kind_created").on(table.kind, table.createdAt),
+    index("idx_bg_tasks_status_updated").on(table.status, table.updatedAt),
+    index("idx_bg_tasks_request_id").on(table.requestId),
+    index("idx_bg_tasks_job_id").on(table.relatedJobId),
+  ]
+);
+
+export const apiCallLogs = sqliteTable(
+  "api_call_logs",
+  {
+    id: text("id").primaryKey(),
+    requestId: text("request_id").notNull(),
+    actorId: text("actor_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    patId: text("pat_id"),
+    callerName: text("caller_name"),
+    method: text("method").notNull(),
+    path: text("path").notNull(),
+    statusCode: integer("status_code").notNull(),
+    durationMs: integer("duration_ms").notNull().default(0),
+    relatedTaskId: text("related_task_id"),
+    relatedJobId: text("related_job_id"),
+    errorCode: text("error_code"),
+    errorSummary: text("error_summary"),
+    ipAddress: text("ip_address"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    index("idx_api_logs_created").on(table.createdAt),
+    index("idx_api_logs_request_id").on(table.requestId),
+    index("idx_api_logs_status_created").on(table.statusCode, table.createdAt),
+    index("idx_api_logs_path_created").on(table.path, table.createdAt),
   ]
 );

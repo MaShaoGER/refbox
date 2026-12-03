@@ -1,5 +1,30 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: "Aldrich";
+  src: url("./fonts/Aldrich-Regular.woff2") format("woff2");
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Ubuntu Mono";
+  src: url("./fonts/UbuntuMono-Regular.woff2") format("woff2");
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Ubuntu Mono";
+  src: url("./fonts/UbuntuMono-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("./fonts/IBMPlexMono-Regular.woff2") format("woff2");
+  font-display: swap;
+}
+
 @theme {
   --color-g0: #0E0F10;
   --color-g1: #141516;
@@ -16,7 +41,8 @@
 
   --font-sans: "Helvetica Neue", Inter, "PingFang SC", -apple-system, BlinkMacSystemFont,
     "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  --font-mono: "SF Mono", Menlo, ui-monospace, SFMono-Regular, Monaco, Consolas, monospace;
+  --font-interface: "Ubuntu Mono", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui;
+  --font-mono: "IBM Plex Mono", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", ui-monospace, monospace;
 
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
@@ -240,10 +266,320 @@
 }
 
 @layer components {
+  .refbox-display {
+    font-family: var(--font-interface);
+    font-weight: 700;
+  }
+
+  .section-index-number {
+    color: var(--color-accent);
+    font-family: "Aldrich", var(--font-sans);
+    font-size: 40px;
+    font-weight: 400;
+    line-height: 1;
+    letter-spacing: -0.015em;
+  }
+
+  .workbench-header-ticks {
+    position: absolute;
+    inset: 20px 32px auto auto;
+    width: 84px;
+    height: 8px;
+    pointer-events: none;
+    border-right: 1px solid #393b3a;
+    background: repeating-linear-gradient(90deg, #41423e 0 1px, transparent 1px 7px)
+      left bottom / 100% 4px no-repeat;
+    mask-image: linear-gradient(90deg, transparent, #000 80%);
+  }
+
+  .workbench-header-ticks::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0 auto;
+    width: 21px;
+    border-bottom: 1px solid #3a3c39;
+  }
+
+  .section-dot-surface {
+    --section-dot-pitch: 7px;
+    isolation: isolate;
+  }
+
+  .section-dot-field,
+  .section-dot-sweep,
+  .section-dot-activity,
+  .section-dot-feedback {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(circle at center, var(--section-dot-color) 1px, transparent 1.45px)
+      var(--section-dot-align, right) top / var(--section-dot-pitch) var(--section-dot-pitch);
+  }
+
+  .section-dot-field {
+    --section-dot-color: #3a3c39;
+    z-index: -1;
+    opacity: 0.7;
+  }
+
+  .section-dot-sweep {
+    --section-dot-color: #858780;
+    mask: linear-gradient(90deg, transparent, black 45%, transparent) no-repeat;
+    mask-size: 84px 100%;
+    animation: section-page-sweep 360ms linear both;
+  }
+
+  @keyframes section-page-sweep {
+    0% { mask-position: -84px 0; opacity: 0; }
+    26% { opacity: 0.85; }
+    70% { opacity: 0.65; }
+    100% { mask-position: calc(100% + 84px) 0; opacity: 0; }
+  }
+
+  .section-dot-activity {
+    --section-dot-color: #91856b;
+    mask: linear-gradient(90deg, transparent, black 50%, transparent) no-repeat;
+    mask-size: 49px 100%;
+    animation: section-activity-sweep 2.2s linear infinite;
+  }
+
+  @keyframes section-activity-sweep {
+    0% { mask-position: -49px 0; opacity: 0; }
+    16% { opacity: 0.55; }
+    70% { opacity: 0.55; }
+    82%, 100% { mask-position: calc(100% + 49px) 0; opacity: 0; }
+  }
+
+  .section-dot-feedback {
+    --section-dot-color: #969994;
+    mask-image: linear-gradient(90deg, transparent 52%, black);
+    animation: section-local-feedback 380ms var(--ease-out-quart) both;
+  }
+
+  .section-dot-feedback[data-tone="success"] { --section-dot-color: #b0a479; }
+  .section-dot-feedback[data-tone="error"] { --section-dot-color: #d49858; }
+
+  @keyframes section-local-feedback {
+    0%, 100% { opacity: 0; }
+    22% { opacity: 1; }
+  }
+
+  .workbench-section {
+    --section-glyph-top: 14px;
+    --section-glyph-inset: 21px;
+  }
+
+  .section-generation-display {
+    display: flex;
+    align-items: center;
+    width: 85px;
+    height: 40px;
+    justify-content: flex-end;
+  }
+
+  .section-generation-number,
+  .section-generation-matrix {
+    transition: opacity 140ms var(--ease-out-quart);
+  }
+
+  .section-generation-matrix,
+  .section-generation-pixel-number {
+    position: absolute;
+    top: var(--section-glyph-top);
+    right: var(--section-glyph-inset);
+    display: none;
+    grid-auto-rows: var(--section-dot-pitch);
+    place-items: center;
+    pointer-events: none;
+    opacity: 0;
+  }
+
+  .section-generation-matrix {
+    display: grid;
+    right: calc(var(--section-glyph-inset) + 2 * var(--section-dot-pitch));
+    grid-template-columns: repeat(7, var(--section-dot-pitch));
+  }
+
+  .section-generation-pixel-number {
+    grid-template-columns: repeat(11, var(--section-dot-pitch));
+  }
+
+  .section-generation-display:not([data-phase="idle"]) .section-generation-number {
+    opacity: 0;
+  }
+
+  .section-generation-display:not([data-phase="idle"]) .section-generation-matrix {
+    opacity: 1;
+  }
+
+  .section-generation-display[data-phase="idle"] .section-generation-number {
+    transition-delay: 80ms;
+  }
+
+  .section-generation-dot {
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+  }
+
+  .section-generation-dot::after {
+    content: "";
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+    background: #d0bd89;
+    opacity: 0;
+  }
+
+  .section-generation-dot[data-lit]::after {
+    opacity: 1;
+  }
+
+  .section-generation-pixel-number .section-generation-dot::after {
+    background: var(--color-accent);
+    opacity: 0.75;
+  }
+
+  .section-generation-display[data-phase="failed"] .section-generation-dot::after {
+    background: #e3ab58;
+  }
+
+  .section-generation-display[data-phase="queued"] .section-generation-dot[data-moving]::after {
+    animation: section-queue-dot 1050ms linear infinite;
+    animation-delay: calc(var(--dot-index) * 220ms);
+  }
+
+  .section-generation-display[data-phase="running"] .section-generation-dot[data-moving]::after {
+    animation: section-scan-dot 1120ms linear infinite;
+    animation-delay: calc(var(--dot-index) * 160ms);
+  }
+
+  @keyframes section-queue-dot {
+    0% { opacity: 0.85; }
+    12% { opacity: 0.8; }
+    22%, 100% { opacity: 0; }
+  }
+
+  @keyframes section-scan-dot {
+    0% { opacity: 0.95; }
+    14% { opacity: 0.49; }
+    28% { opacity: 0.2; }
+    42%, 100% { opacity: 0; }
+  }
+
+  @media (width >= 64rem) {
+    .section-dot-surface { --section-dot-align: left; }
+    .workbench-section { --section-glyph-top: 70px; }
+
+    .section-generation-display {
+      height: 72px;
+      margin-top: 8px;
+      justify-content: flex-start;
+    }
+
+    .section-index-number { font-size: 70px; }
+    .section-generation-pixel-number { right: auto; left: var(--section-glyph-inset); }
+    .section-generation-matrix {
+      right: auto;
+      left: calc(var(--section-glyph-inset) + 2 * var(--section-dot-pitch));
+    }
+  }
+
+  .section-generation-display[data-intro] .section-generation-pixel-number {
+    display: grid;
+    animation: section-pixelize-number var(--section-intro-duration) linear both;
+  }
+
+  .section-generation-display[data-intro] .section-generation-matrix {
+    animation: section-reveal-status var(--section-intro-duration) linear both;
+  }
+
+  .workbench-section:has(.section-generation-display[data-phase="succeeded"]:not([data-intro])) .section-dot-field {
+    animation: section-confirm 560ms var(--ease-out-quart);
+  }
+
+  .section-generation-display[data-phase="failed"]:not([data-intro]) .section-generation-matrix {
+    animation: section-failure-signal 240ms linear;
+  }
+
+  .generation-stage-scan {
+    animation: generation-stage-sweep 3.6s linear infinite;
+  }
+
+  .generation-stage-trail {
+    height: 96px;
+    border-bottom: 1px solid color-mix(in srgb, var(--color-accent) 60%, transparent);
+    background:
+      linear-gradient(to top, color-mix(in srgb, var(--color-accent) 9%, transparent), transparent 28px),
+      linear-gradient(to top, color-mix(in srgb, var(--color-accent) 5%, transparent), transparent);
+  }
+
+  .generation-stage-reticle {
+    animation: generation-stage-calibrate 4.8s var(--ease-out-quart) infinite;
+  }
+
+  .generation-stage-beacon {
+    animation: generation-stage-pulse 1.4s ease-in-out infinite;
+  }
+
+  .generation-stage-corner {
+    animation: generation-stage-corner-on 220ms var(--ease-out-quart) both;
+  }
+
+  [data-exiting] :is(.generation-stage-scan, .generation-stage-reticle, .generation-stage-beacon, .generation-stage-corner) {
+    animation-play-state: paused;
+  }
+
+  @keyframes generation-stage-corner-on {
+    0% { opacity: 0.2; }
+    48% { opacity: 1; }
+    100% { opacity: 0.65; }
+  }
+
+  @keyframes section-pixelize-number {
+    0% { opacity: 0; }
+    23.333%, 80% { opacity: 1; }
+    100% { opacity: 0; }
+  }
+
+  @keyframes section-reveal-status {
+    0%, 80% { opacity: 0; }
+    100% { opacity: 1; }
+  }
+
+  @keyframes section-confirm {
+    0%, 100% { opacity: 0.7; }
+    16% { opacity: 1; }
+  }
+
+  @keyframes section-failure-signal {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.55; }
+  }
+
+  @keyframes generation-stage-sweep {
+    from { transform: translateY(-100%); }
+    to { transform: translateY(30%); }
+  }
+
+  @keyframes generation-stage-calibrate {
+    0% { transform: rotate(0deg); }
+    9%, 25% { transform: rotate(90deg); }
+    34%, 50% { transform: rotate(180deg); }
+    59%, 75% { transform: rotate(270deg); }
+    84%, 100% { transform: rotate(360deg); }
+  }
+
+  @keyframes generation-stage-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+  }
+
   .swiss-mono {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    letter-spacing: 0.08em;
+    font-family: var(--font-interface);
+    font-size: 12px;
+    letter-spacing: 0.045em;
     text-transform: uppercase;
     color: var(--color-muted);
   }

@@ -1,6 +1,6 @@
 import { resolveCategory } from "@/lib/categories";
 import { NextResponse } from "next/server";
-import { and, asc, desc, eq, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, getSqlite } from "@/db";
 import { generationJobs, prompts } from "@/db/schema";
@@ -14,6 +14,7 @@ import {
   syncMediaVisibility,
 } from "@/lib/permissions";
 import { buildPromptTagFilter, countMatchingPromptTags } from "@/lib/prompt-tag-filter";
+import { buildPromptKeywordWhere } from "@/lib/prompt-search";
 import {
   getPromptByIdHydrated,
   hydratePrompts,
@@ -94,23 +95,9 @@ export async function GET(request: Request) {
     const tagFilter = buildPromptTagFilter(url.searchParams);
     if (tagFilter) baseConditions.push(tagFilter);
 
-    if (q) {
-      const pattern = `%${q.toLowerCase()}%`;
-      baseConditions.push(
-        or(
-          sql`lower(${prompts.title}) LIKE ${pattern}`,
-          sql`lower(${prompts.promptZh}) LIKE ${pattern}`,
-          sql`lower(${prompts.promptEn}) LIKE ${pattern}`,
-          sql`lower(${prompts.notes}) LIKE ${pattern}`,
-          sql`lower(coalesce(${prompts.modelHint}, '')) LIKE ${pattern}`,
-          sql`EXISTS (
-            SELECT 1 FROM prompt_tags pt
-            INNER JOIN tags t ON t.id = pt.tag_id
-            WHERE pt.prompt_id = ${prompts.id}
-              AND (lower(t.name) LIKE ${pattern} OR lower(t.slug) LIKE ${pattern})
-          )`
-        )!
-      );
+    const keywordWhere = buildPromptKeywordWhere(q);
+    if (keywordWhere) {
+      baseConditions.push(keywordWhere);
     }
 
     const baseWhere =

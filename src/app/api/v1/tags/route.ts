@@ -5,6 +5,7 @@ import { prompts, promptTags, tagAliases, tags } from "@/db/schema";
 import { resolveCategory } from "@/lib/categories";
 import { handleRouteError } from "@/lib/http";
 import { requirePatAuth } from "@/lib/pat";
+import { withV1ApiLogging } from "@/lib/runtime-logs";
 import { buildPromptVisibilityWhere, canViewNsfw } from "@/lib/permissions";
 import { getPublicSiteSettings } from "@/lib/settings";
 import { filterNsfwTags } from "@/lib/nsfw";
@@ -14,6 +15,10 @@ import { parseTagMeta } from "@/lib/tags-service";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
+  return withV1ApiLogging(request, () => handleGet(request));
+}
+
+async function handleGet(request: Request) {
   try {
     const auth = await requirePatAuth(request, "prompts:read");
     if (auth.error) return auth.error;

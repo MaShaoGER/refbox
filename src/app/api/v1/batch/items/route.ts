@@ -9,6 +9,7 @@ import {
 } from "@/lib/batch/service";
 import { handleRouteError, jsonError, withOperationLimit } from "@/lib/http";
 import { requirePatAuth } from "@/lib/pat";
+import { withV1ApiLogging } from "@/lib/runtime-logs";
 import { MediaUploadError } from "@/lib/storage/upload";
 import type {
   BatchImportItemDTO,
@@ -61,6 +62,14 @@ const batchPayloadSchema = z.union([
 ]);
 
 export async function GET(request: Request) {
+  return withV1ApiLogging(request, () => handleGet(request));
+}
+
+export async function POST(request: Request) {
+  return withV1ApiLogging(request, () => handlePost(request));
+}
+
+async function handleGet(request: Request) {
   try {
     const auth = await requirePatAuth(request, "batch:write");
     if (auth.error) return auth.error;
@@ -94,7 +103,7 @@ export async function GET(request: Request) {
   }
 }
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   try {
     const auth = await requirePatAuth(request, "batch:write");
     if (auth.error) return auth.error;

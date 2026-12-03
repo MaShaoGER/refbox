@@ -9,10 +9,13 @@ import type { SafeUser } from "@/types/api";
 import { api, errorMessage } from "@/hooks/api";
 import { useAuth, FullScreenLoader } from "@/components/auth-provider";
 import { BrandMark } from "@/components/brand";
+import { SectionDotField } from "@/components/section-dot-field";
 import { StudioGate } from "@/components/studio";
 import { Button } from "@/components/ui/button";
 import { Input, Field } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
+import { motion } from "motion/react";
+import { DURATION, EASE_INDUSTRIAL } from "@/lib/motion";
 
 function RegisterForm() {
   const router = useRouter();
@@ -103,9 +106,15 @@ function RegisterForm() {
   };
 
   return (
-    <div className="animate-fade-in mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-12">
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: DURATION.panel, ease: EASE_INDUSTRIAL }}
+      className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-12"
+    >
       <div className="mb-7">
-        <div className="mb-3 flex items-center gap-2.5">
+        <div className="section-dot-surface relative mb-3 flex w-fit items-center gap-2.5">
+          <SectionDotField />
           <BrandMark className="size-3.5" />
           <span className="swiss-mono">Section 05 / Register</span>
         </div>
@@ -203,7 +212,7 @@ function RegisterForm() {
           </p>
         </CardContent>
       </Card>
-    </div>
+    </motion.div>
   );
 }
 

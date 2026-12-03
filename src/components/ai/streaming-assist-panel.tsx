@@ -144,7 +144,7 @@ export function StreamingAssistPanel({
 
       {/* Streaming raw preview while running */}
       {state.status === "running" && state.streamText && (
-        <div className="max-h-24 overflow-y-auto border border-line bg-g0 p-2 font-mono text-[11px] leading-relaxed text-muted">
+        <div className="max-h-24 overflow-y-auto border border-line bg-g0 p-2 font-sans text-[11px] leading-relaxed text-muted">
           {state.streamText.slice(-420)}
         </div>
       )}
@@ -241,7 +241,7 @@ export function StreamingAssistPanel({
                           : { promptEn: e.target.value }
                       )
                     }
-                    className="min-h-20 bg-g0 font-mono text-[12px]"
+                    className="min-h-20 bg-g0 font-sans text-[12px]"
                   />
                 </div>
               )}
@@ -256,7 +256,7 @@ export function StreamingAssistPanel({
                     onChange={(e) =>
                       onChangeDraft({ negativePrompt: e.target.value })
                     }
-                    className="h-8 bg-g0 font-mono text-[11px]"
+                    className="h-8 bg-g0 font-sans text-[11px]"
                   />
                 </div>
               )}
@@ -310,7 +310,7 @@ export function StreamingAssistPanel({
                   rows={3}
                   value={state.draft.promptEn}
                   onChange={(e) => onChangeDraft({ promptEn: e.target.value })}
-                  className="min-h-16 bg-g0 font-mono text-[11.5px]"
+                  className="min-h-16 bg-g0 font-sans text-[11.5px]"
                 />
               </div>
 
@@ -322,7 +322,7 @@ export function StreamingAssistPanel({
                     onChange={(e) =>
                       onChangeDraft({ negativePrompt: e.target.value })
                     }
-                    className="h-8 bg-g0 font-mono text-[11px]"
+                    className="h-8 bg-g0 font-sans text-[11px]"
                   />
                 </div>
               )}

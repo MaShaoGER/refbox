@@ -36,7 +36,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog, PanelError, PanelHeader } from "./shared";
 import { AiProviderDialog } from "@/components/ai/ai-provider-dialog";
 
-export function AiProvidersPanel() {
+export function AiProvidersPanel({ onSaveResult }: { onSaveResult?: (result: "success" | "error") => void }) {
   const [items, setItems] = React.useState<AiProviderDTO[] | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
@@ -106,9 +106,11 @@ export function AiProvidersPanel() {
  { method: "PATCH", json: patch }
       );
       toast.success(msg);
+      onSaveResult?.("success");
       await load();
     } catch (err) {
  toast.error(errorMessage(err, "更新渠道失败"));
+      onSaveResult?.("error");
     } finally {
       setPending((p) => ({ ...p, [provider.id]: false }));
     }
@@ -425,7 +427,10 @@ export function AiProvidersPanel() {
  scope="GLOBAL"
         editing={editing}
  defaultCapability={activeTab === "CHAT" ? "CHAT" : "IMAGE"}
-        onSaved={() => void load()}
+        onSaved={() => {
+          onSaveResult?.("success");
+          void load();
+        }}
       />
 
       <ConfirmDialog

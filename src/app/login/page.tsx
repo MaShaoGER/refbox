@@ -8,9 +8,12 @@ import type { SafeUser } from "@/types/api";
 import { api, errorMessage } from "@/hooks/api";
 import { useAuth, FullScreenLoader } from "@/components/auth-provider";
 import { BrandMark } from "@/components/brand";
+import { SectionDotField } from "@/components/section-dot-field";
 import { Button } from "@/components/ui/button";
 import { Input, Field } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
+import { motion } from "motion/react";
+import { DURATION, EASE_INDUSTRIAL } from "@/lib/motion";
 
 function LoginForm() {
   const router = useRouter();
@@ -57,9 +60,15 @@ function LoginForm() {
   };
 
   return (
-    <div className="animate-fade-in mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-14">
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: DURATION.panel, ease: EASE_INDUSTRIAL }}
+      className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-14"
+    >
       <div className="mb-7">
-        <div className="mb-3 flex items-center gap-2.5">
+        <div className="section-dot-surface relative mb-3 flex w-fit items-center gap-2.5">
+          <SectionDotField />
           <BrandMark className="size-3.5" />
           <span className="swiss-mono">Section 05 / Sign In</span>
         </div>
@@ -111,7 +120,7 @@ function LoginForm() {
           )}
         </CardContent>
       </Card>
-    </div>
+    </motion.div>
   );
 }
 

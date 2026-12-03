@@ -27,6 +27,13 @@ import { canViewMedia, canViewPrompt, resolveUserPermissions } from "@/lib/permi
 import { getPublicSiteSettings } from "@/lib/settings";
 import { toMediaAssetDTO } from "@/lib/prompts-service";
 import {
+  completeBackgroundTask,
+  createBackgroundTask,
+  failBackgroundTask,
+  updateBackgroundTaskProgress,
+  updateCurrentRequestContext,
+} from "@/lib/runtime-logs";
+import {
   createDriverForSource,
   generateWebpThumbnail,
   getDefaultStorageSource,
@@ -54,6 +61,7 @@ import type {
   ExtractSubjectResponse,
   GenerateImageRequest,
   GenerateImageResponse,
+  GenerationCandidateDTO,
   GenerationJobDTO,
   GenerationJobsListResponse,
   GenerationMode,
@@ -1141,6 +1149,39 @@ function extractStoredReferences(row: GenerationJobRow): StoredRefMeta[] {
   return legacy;
 }
 
+interface StoredCandidateMeta {
+  index: number;
+  status: "SUCCEEDED" | "FAILED";
+  mediaId: string | null;
+  width: number | null;
+  height: number | null;
+  mimeType: string | null;
+  revisedPrompt?: string | null;
+  errorMessage?: string | null;
+}
+
+function parseCandidatesJson(raw: string | null | undefined): StoredCandidateMeta[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is StoredCandidateMeta => Boolean(item && typeof item === "object"))
+      .map((item, idx) => ({
+        index: typeof item.index === "number" ? item.index : idx,
+        status: item.status === "FAILED" ? "FAILED" : "SUCCEEDED",
+        mediaId: typeof item.mediaId === "string" ? item.mediaId : null,
+        width: typeof item.width === "number" ? item.width : null,
+        height: typeof item.height === "number" ? item.height : null,
+        mimeType: typeof item.mimeType === "string" ? item.mimeType : null,
+        revisedPrompt: typeof item.revisedPrompt === "string" ? item.revisedPrompt : null,
+        errorMessage: typeof item.errorMessage === "string" ? item.errorMessage : null,
+      }));
+  } catch {
+    return [];
+  }
+}
+
 export function hydrateGenerationJobs(rows: GenerationJobRow[]): GenerationJobDTO[] {
   if (rows.length === 0) return [];
   const db = getDb();
@@ -1148,6 +1189,7 @@ export function hydrateGenerationJobs(rows: GenerationJobRow[]): GenerationJobDT
   const mediaIdSet = new Set<string>();
   const providerIdSet = new Set<string>();
   const refsByJobId = new Map<string, StoredRefMeta[]>();
+  const rawCandidatesByJobId = new Map<string, StoredCandidateMeta[]>();
 
   for (const r of rows) {
     if (r.providerId) providerIdSet.add(r.providerId);
@@ -1155,11 +1197,18 @@ export function hydrateGenerationJobs(rows: GenerationJobRow[]): GenerationJobDT
     if (r.poseMediaId) mediaIdSet.add(r.poseMediaId);
     if (r.outfitMediaId) mediaIdSet.add(r.outfitMediaId);
     if (r.sourceMediaId) mediaIdSet.add(r.sourceMediaId);
+    if (r.parentMediaId) mediaIdSet.add(r.parentMediaId);
     if (r.outputMediaId) mediaIdSet.add(r.outputMediaId);
 
     const refs = extractStoredReferences(r);
     refsByJobId.set(r.id, refs);
     for (const ref of refs) mediaIdSet.add(ref.mediaId);
+
+    const storedCandidates = parseCandidatesJson(r.candidatesJson);
+    rawCandidatesByJobId.set(r.id, storedCandidates);
+    for (const c of storedCandidates) {
+      if (c.mediaId) mediaIdSet.add(c.mediaId);
+    }
   }
 
   const mediaMap = new Map<string, MediaAssetDTO>();
@@ -1203,14 +1252,25 @@ export function hydrateGenerationJobs(rows: GenerationJobRow[]): GenerationJobDT
       ? (providerMap.get(r.providerId)?.scope ?? null)
       : null;
     let imageSettings: AppliedImageSettings | undefined;
+    let requestedN = 1;
+    let selectedCandidateIndex = 0;
+
     if (r.paramsJson) {
       try {
         const parsed = JSON.parse(r.paramsJson) as {
           providerName?: string;
           providerScope?: AiProviderScope;
           imageSettings?: AppliedImageSettings;
+          requestedN?: number;
+          selectedCandidateIndex?: number;
         };
         imageSettings = parsed.imageSettings;
+        if (typeof parsed.requestedN === "number" && parsed.requestedN >= 1) {
+          requestedN = parsed.requestedN;
+        }
+        if (typeof parsed.selectedCandidateIndex === "number" && parsed.selectedCandidateIndex >= 0) {
+          selectedCandidateIndex = parsed.selectedCandidateIndex;
+        }
         if (!providerName && parsed.providerName) providerName = parsed.providerName;
         if (!providerScope && parsed.providerScope) providerScope = parsed.providerScope;
       } catch {
@@ -1232,10 +1292,53 @@ export function hydrateGenerationJobs(rows: GenerationJobRow[]): GenerationJobDT
       })
       .filter((x): x is GenerationReferenceDTO => x !== null);
 
+    const storedCandidates = rawCandidatesByJobId.get(r.id) ?? [];
+    const outputMedia = r.outputMediaId ? (mediaMap.get(r.outputMediaId) ?? null) : null;
+
+    let candidates: GenerationCandidateDTO[] = storedCandidates.map((c) => {
+      const media = c.mediaId ? (mediaMap.get(c.mediaId) ?? null) : null;
+      return {
+        index: c.index,
+        status: c.status,
+        mediaId: c.mediaId,
+        media,
+        width: c.width ?? media?.width ?? null,
+        height: c.height ?? media?.height ?? null,
+        mimeType: c.mimeType ?? media?.mimeType ?? null,
+        revisedPrompt: c.revisedPrompt ?? null,
+        errorMessage: c.errorMessage ?? null,
+      };
+    });
+
+    if (candidates.length === 0 && r.outputMediaId && outputMedia) {
+      candidates = [
+        {
+          index: 0,
+          status: "SUCCEEDED",
+          mediaId: r.outputMediaId,
+          media: outputMedia,
+          width: outputMedia.width ?? null,
+          height: outputMedia.height ?? null,
+          mimeType: outputMedia.mimeType ?? null,
+          revisedPrompt: null,
+          errorMessage: null,
+        },
+      ];
+    }
+
+    if (r.outputMediaId && candidates.length > 0) {
+      const matchedIdx = candidates.findIndex((c) => c.mediaId === r.outputMediaId);
+      if (matchedIdx >= 0) selectedCandidateIndex = candidates[matchedIdx].index;
+    }
+
+    const returnedCount = candidates.filter((c) => c.status === "SUCCEEDED").length;
+
     return {
       id: r.id,
       userId: r.userId,
       groupId: r.groupId ?? r.id,
+      parentJobId: r.parentJobId ?? null,
+      parentMediaId: r.parentMediaId ?? null,
       providerId: r.providerId ?? null,
       providerName,
       providerScope,
@@ -1245,6 +1348,10 @@ export function hydrateGenerationJobs(rows: GenerationJobRow[]): GenerationJobDT
       negativePrompt: r.negativePrompt,
       aspectRatio: r.aspectRatio ?? null,
       imageSettings,
+      requestedN,
+      returnedCount,
+      selectedCandidateIndex,
+      candidates,
       references: hydratedRefs,
       subjectMediaId: r.subjectMediaId ?? null,
       subjectMedia: r.subjectMediaId ? (mediaMap.get(r.subjectMediaId) ?? null) : null,
@@ -1255,7 +1362,7 @@ export function hydrateGenerationJobs(rows: GenerationJobRow[]): GenerationJobDT
       sourceMediaId: r.sourceMediaId ?? null,
       sourceMedia: r.sourceMediaId ? (mediaMap.get(r.sourceMediaId) ?? null) : null,
       outputMediaId: r.outputMediaId ?? null,
-      outputMedia: r.outputMediaId ? (mediaMap.get(r.outputMediaId) ?? null) : null,
+      outputMedia,
       status: r.status,
       errorMessage: r.errorMessage ?? null,
       durationMs: r.durationMs ?? null,
@@ -1270,7 +1377,9 @@ function resolveImageGenerationOptions(
   modelId: string,
   referenceCount: number,
   aspectRatio?: string | null,
-  options?: ImageGenerationSettings
+  options?: ImageGenerationSettings,
+  requestedN?: number,
+  extraParams?: Record<string, string | number | boolean>
 ): (NonNullable<DriverGenerateInput["configuredImage"]> & { aspectRatio: string }) | undefined {
   const profiles = provider.imageModelProfiles;
   const profile = profiles && Object.hasOwn(profiles, modelId) ? profiles[modelId] : undefined;
@@ -1294,6 +1403,30 @@ function resolveImageGenerationOptions(
   if (quality && !profile.qualities.includes(quality)) {
     throw new AiServiceError("此模型不支持所选质量", 400, "INVALID_IMAGE_QUALITY");
   }
+  const maxN = profile.maxN ?? 1;
+  const effectiveN = Math.min(maxN, Math.max(1, requestedN ?? options?.n ?? profile.defaultN ?? 1));
+  const mergedExtra = extraParams ?? options?.extraParams;
+  const cleanedExtra: Record<string, string | number | boolean> = {};
+  if (mergedExtra && profile.extraParams) {
+    const allowedMap = new Map(profile.extraParams.map((p) => [p.key, p]));
+    for (const [k, v] of Object.entries(mergedExtra)) {
+      const def = allowedMap.get(k);
+      if (!def) continue;
+      if (def.type === "enum" && def.options && !def.options.includes(String(v))) {
+        throw new AiServiceError(`扩展参数 ${k} 取值不在允许范围内`, 400, "INVALID_EXTRA_PARAM");
+      }
+      if ((def.type === "number" || def.type === "integer") && typeof v === "number") {
+        if (def.min !== undefined && v < def.min) {
+          throw new AiServiceError(`扩展参数 ${k} 不能小于 ${def.min}`, 400, "INVALID_EXTRA_PARAM");
+        }
+        if (def.max !== undefined && v > def.max) {
+          throw new AiServiceError(`扩展参数 ${k} 不能大于 ${def.max}`, 400, "INVALID_EXTRA_PARAM");
+        }
+      }
+      cleanedExtra[k] = v;
+    }
+  }
+
   return {
     profile,
     aspectRatio: selected.aspectRatio,
@@ -1301,6 +1434,8 @@ function resolveImageGenerationOptions(
       size: selected.size,
       resolution: selected.resolution,
       quality: quality ?? profile.defaultQuality,
+      ...(requestedN !== undefined || options?.n !== undefined ? { n: effectiveN } : {}),
+      ...(Object.keys(cleanedExtra).length > 0 ? { extraParams: cleanedExtra } : {}),
     },
   };
 }
@@ -1383,13 +1518,34 @@ async function prepareGenerationJob(params: {
   checkProviderModel(provider, modelId);
 
   const configuredImage = resolveImageGenerationOptions(
-    provider, modelId, normalizedRefs.length, aspectRatio, input.imageSettings
+    provider,
+    modelId,
+    normalizedRefs.length,
+    aspectRatio,
+    input.imageSettings,
+    input.n,
+    input.extraParams
   );
   if (configuredImage) aspectRatio = configuredImage.aspectRatio;
+  const requestedN = configuredImage?.settings.n ?? Math.max(1, input.n ?? input.imageSettings?.n ?? 1);
 
   const continuation = input.continuationJobId ? getOwnedGenerationSeries(user.id, input.continuationJobId) : undefined;
   if (input.continuationJobId && !continuation) {
     throw new AiServiceError("当前生成已不存在，请重新开始一组生成", 404, "GENERATION_SERIES_NOT_FOUND");
+  }
+
+  let explicitParentJobId: string | null = null;
+  let explicitParentGroupId: string | undefined;
+  if (input.parentJobId) {
+    const parentRow = getDb()
+      .select({ id: generationJobs.id, groupId: generationJobs.groupId })
+      .from(generationJobs)
+      .where(and(eq(generationJobs.id, input.parentJobId), eq(generationJobs.userId, user.id)))
+      .get();
+    if (parentRow) {
+      explicitParentJobId = parentRow.id;
+      explicitParentGroupId = parentRow.groupId ?? parentRow.id;
+    }
   }
 
   // Load all dynamic reference images with RBAC check
@@ -1404,27 +1560,34 @@ async function prepareGenerationJob(params: {
   const jobId = generateId();
   const startedAt = Date.now();
   const paramsJson = JSON.stringify({
+    providerId: provider.id,
     providerName: provider.name,
     providerScope: provider.scope,
     providerType: provider.providerType,
     references: normalizedRefs,
     imageSettings: configuredImage?.settings,
+    requestedN,
+    selectedCandidateIndex: 0,
   });
 
   getSqlite().transaction(() => {
-    const previousTurn = sourceMediaId && !continuation && !input.startNewSeries ? db.select({
+    const previousTurn = sourceMediaId && !continuation && !explicitParentGroupId && !input.startNewSeries ? db.select({
       id: generationJobs.id, groupId: generationJobs.groupId,
     }).from(generationJobs).where(and(
       eq(generationJobs.userId, user.id),
       eq(generationJobs.outputMediaId, sourceMediaId),
       eq(generationJobs.status, "SUCCEEDED")
     )).orderBy(desc(generationJobs.createdAt), desc(generationJobs.id)).get() : undefined;
+    const resolvedParentJobId = explicitParentJobId ?? previousTurn?.id ?? null;
+    const resolvedParentMediaId = input.parentMediaId?.trim() || sourceMediaId || null;
     if (provider.scope === "GLOBAL") reserveAiUsage(user.id, jobId, startedAt);
     db.insert(generationJobs)
       .values({
         id: jobId,
         userId: user.id,
-        groupId: continuation ?? previousTurn?.groupId ?? previousTurn?.id ?? jobId,
+        groupId: continuation ?? explicitParentGroupId ?? previousTurn?.groupId ?? previousTurn?.id ?? jobId,
+        parentJobId: resolvedParentJobId,
+        parentMediaId: resolvedParentMediaId,
         providerId: provider.id,
         modelId,
         mode: effectiveMode,
@@ -1436,6 +1599,7 @@ async function prepareGenerationJob(params: {
         outfitMediaId,
         sourceMediaId,
         outputMediaId: null,
+        candidatesJson: null,
         status: "RUNNING",
         errorMessage: null,
         paramsJson,
@@ -1455,8 +1619,27 @@ async function prepareGenerationJob(params: {
 
   const quota = getUserQuotaSummary(user);
 
+  updateCurrentRequestContext({ relatedJobId: jobId });
+  const bgTask = createBackgroundTask({
+    kind: effectiveMode === "EDIT" ? "AI_EDIT" : "AI_GENERATE",
+    stage: "VALIDATING",
+    actorId: user.id,
+    targetType: "generation_job",
+    targetId: jobId,
+    relatedJobId: jobId,
+    totalItems: requestedN,
+    initialLog: `${provider.name} · ${modelId} (n=${requestedN})`,
+  });
+
   const execute = async (): Promise<GenerateImageResponse> => {
+    let currentStage: "VALIDATING" | "CALLING_UPSTREAM" | "SAVING_RESULT" = "CALLING_UPSTREAM";
     try {
+      updateBackgroundTaskProgress(bgTask.id, {
+        stage: "CALLING_UPSTREAM",
+        currentItem: modelId,
+        log: { stage: "CALLING_UPSTREAM", message: `调用 ${provider.name} (${modelId})` },
+      });
+
       const driverResult =
         provider.providerType === "GEMINI"
           ? await generateWithGemini(provider, {
@@ -1465,6 +1648,7 @@ async function prepareGenerationJob(params: {
               prompt: promptText,
               negativePrompt,
               aspectRatio,
+              n: requestedN,
               references,
             })
           : await generateWithOpenAi(provider, {
@@ -1473,27 +1657,139 @@ async function prepareGenerationJob(params: {
               prompt: promptText,
               negativePrompt,
               aspectRatio,
+              n: requestedN,
+              extraParams: configuredImage?.settings.extraParams,
               references,
               configuredImage,
             });
 
-      const savedAsset = await saveGeneratedMediaAsset({
-        rawBuffer: driverResult.imageBuffer,
-        ownerId: user.id,
+      currentStage = "SAVING_RESULT";
+      const rawCandidates =
+        driverResult.candidates && driverResult.candidates.length > 0
+          ? driverResult.candidates
+          : [
+              {
+                imageBuffer: driverResult.imageBuffer,
+                mimeType: driverResult.mimeType,
+                revisedPrompt: driverResult.revisedPrompt,
+              },
+            ];
+
+      updateBackgroundTaskProgress(bgTask.id, {
+        stage: "SAVING_RESULT",
+        totalItems: rawCandidates.length,
+        log: { stage: "SAVING_RESULT", message: `正在保存 ${rawCandidates.length} 个候选结果…` },
       });
+
+      const storedCandidates: StoredCandidateMeta[] = [];
+      let firstSucceededMediaId: string | null = null;
+      let firstSucceededIndex = 0;
+      let succeededCount = 0;
+      let failedCount = 0;
+
+      for (let idx = 0; idx < rawCandidates.length; idx += 1) {
+        const cand = rawCandidates[idx];
+        if (!cand.imageBuffer) {
+          failedCount += 1;
+          storedCandidates.push({
+            index: idx,
+            status: "FAILED",
+            mediaId: null,
+            width: null,
+            height: null,
+            mimeType: null,
+            revisedPrompt: cand.revisedPrompt ?? null,
+            errorMessage: cand.errorMessage || "未返回图像内容",
+          });
+          continue;
+        }
+        try {
+          const saved = await saveGeneratedMediaAsset({
+            rawBuffer: cand.imageBuffer,
+            ownerId: user.id,
+          });
+          succeededCount += 1;
+          if (!firstSucceededMediaId) {
+            firstSucceededMediaId = saved.id;
+            firstSucceededIndex = idx;
+          }
+          storedCandidates.push({
+            index: idx,
+            status: "SUCCEEDED",
+            mediaId: saved.id,
+            width: saved.width ?? null,
+            height: saved.height ?? null,
+            mimeType: saved.mimeType,
+            revisedPrompt: cand.revisedPrompt ?? null,
+            errorMessage: null,
+          });
+        } catch (saveErr) {
+          failedCount += 1;
+          storedCandidates.push({
+            index: idx,
+            status: "FAILED",
+            mediaId: null,
+            width: null,
+            height: null,
+            mimeType: null,
+            revisedPrompt: cand.revisedPrompt ?? null,
+            errorMessage: formatAiError(saveErr),
+          });
+        }
+      }
+
+      if (!firstSucceededMediaId) {
+        throw new AiServiceError(
+          storedCandidates[0]?.errorMessage || "所有候选图片均保存失败",
+          502,
+          "INVALID_AI_IMAGE"
+        );
+      }
 
       const completedAt = Date.now();
       const durationMs = completedAt - startedAt;
+      const updatedParamsJson = JSON.stringify({
+        providerId: provider.id,
+        providerName: provider.name,
+        providerScope: provider.scope,
+        providerType: provider.providerType,
+        references: normalizedRefs,
+        imageSettings: configuredImage?.settings,
+        requestedN,
+        returnedCount: succeededCount,
+        selectedCandidateIndex: firstSucceededIndex,
+      });
 
       db.update(generationJobs)
         .set({
-          outputMediaId: savedAsset.id,
+          outputMediaId: firstSucceededMediaId,
+          candidatesJson: JSON.stringify(storedCandidates),
+          paramsJson: updatedParamsJson,
           status: "SUCCEEDED",
           durationMs,
           completedAt,
         })
         .where(eq(generationJobs.id, jobId))
         .run();
+
+      completeBackgroundTask(bgTask.id, {
+        stage: "DONE",
+        totalItems: rawCandidates.length,
+        processedItems: rawCandidates.length,
+        succeededItems: succeededCount,
+        failedItems: failedCount,
+        summary: {
+          jobId,
+          modelId,
+          providerName: provider.name,
+          durationMs,
+          outputMediaId: firstSucceededMediaId,
+          requestedN,
+          returnedCount: succeededCount,
+          failedCount,
+        },
+        log: `生成成功（${succeededCount}/${rawCandidates.length} 候选），耗时 ${(durationMs / 1000).toFixed(1)}s`,
+      });
 
       logAudit({
         actorId: user.id,
@@ -1507,7 +1803,9 @@ async function prepareGenerationJob(params: {
           providerScope: provider.scope,
           modelId,
           durationMs,
-          outputMediaId: savedAsset.id,
+          outputMediaId: firstSucceededMediaId,
+          requestedN,
+          returnedCount: succeededCount,
         },
         ipAddress: params.ipAddress,
       });
@@ -1535,6 +1833,12 @@ async function prepareGenerationJob(params: {
         })
         .where(eq(generationJobs.id, jobId))
         .run();
+
+      failBackgroundTask(bgTask.id, {
+        errorStage: currentStage,
+        errorMessage: errMsg,
+        summary: { jobId, modelId, providerName: provider.name },
+      });
 
       if (err instanceof AiServiceError) throw err;
       throw new AiServiceError(errMsg, 502, "GENERATION_FAILED");
@@ -1602,6 +1906,56 @@ export function getUserGenerationJob(
   }
   return {
     job: hydrateGenerationJobs([row])[0],
+    quota: getUserQuotaSummary(user),
+  };
+}
+
+export function selectGenerationJobCandidate(
+  user: SafeUser,
+  jobId: string,
+  candidateIndex: number
+): GenerateImageResponse {
+  const db = getDb();
+  const row = db
+    .select()
+    .from(generationJobs)
+    .where(eq(generationJobs.id, jobId))
+    .get();
+  if (!row || (row.userId !== user.id && user.role !== "ADMIN")) {
+    throw new AiServiceError("生成任务不存在", 404, "NOT_FOUND");
+  }
+
+  const hydrated = hydrateGenerationJobs([row])[0];
+  const candidate = hydrated.candidates.find((c) => c.index === candidateIndex);
+  if (!candidate || candidate.status !== "SUCCEEDED" || !candidate.mediaId) {
+    throw new AiServiceError("所选候选图不存在或未生成成功", 400, "INVALID_CANDIDATE");
+  }
+
+  let parsedParams: Record<string, unknown> = {};
+  if (row.paramsJson) {
+    try {
+      parsedParams = JSON.parse(row.paramsJson) as Record<string, unknown>;
+    } catch {
+      parsedParams = {};
+    }
+  }
+  parsedParams.selectedCandidateIndex = candidateIndex;
+
+  db.update(generationJobs)
+    .set({
+      outputMediaId: candidate.mediaId,
+      paramsJson: JSON.stringify(parsedParams),
+    })
+    .where(eq(generationJobs.id, jobId))
+    .run();
+
+  const updated = db
+    .select()
+    .from(generationJobs)
+    .where(eq(generationJobs.id, jobId))
+    .get()!;
+  return {
+    job: hydrateGenerationJobs([updated])[0],
     quota: getUserQuotaSummary(user),
   };
 }
@@ -2557,15 +2911,67 @@ export function buildGenerationParamsFill(
     jobPrompt ? `原始指令：${jobPrompt}` : null,
   ].filter((x): x is string => Boolean(x));
 
+  const hydratedJob = hydrateGenerationJobs([job])[0];
+  const hydratedRefIds = new Set(hydratedJob.references.map((r) => r.mediaId));
+  const missingReferenceIds = slotEntries
+    .map((s) => s.mediaId)
+    .filter((mid) => mid && !hydratedRefIds.has(mid));
+
+  const availableProviders = listAvailableProvidersForUser(user.id);
+  const currentProvider = job.providerId
+    ? availableProviders.find((p) => p.id === job.providerId)
+    : undefined;
+  const replayWarnings: string[] = [];
+  let modelChanged = false;
+  let paramsChanged = false;
+
+  if (missingReferenceIds.length > 0) {
+    replayWarnings.push(`有 ${missingReferenceIds.length} 张历史参考图已丢失或无权访问`);
+  }
+  if (!currentProvider) {
+    modelChanged = true;
+    replayWarnings.push(`原渠道${providerName ? `「${providerName}」` : ""}已不可用，将改用当前默认渠道`);
+  } else if (!currentProvider.models.includes(job.modelId) && currentProvider.defaultModel !== job.modelId) {
+    modelChanged = true;
+    replayWarnings.push(`原模型「${job.modelId}」已不在渠道可用列表中`);
+  } else if (hydratedJob.imageSettings) {
+    const currentProfile = currentProvider.imageModelProfiles?.[job.modelId];
+    if (currentProfile) {
+      const sizeValid = currentProfile.sizes.some(
+        (s) =>
+          s.resolution === hydratedJob.imageSettings?.resolution &&
+          (!aspectRatio || s.aspectRatio === aspectRatio)
+      );
+      const qualityValid =
+        !hydratedJob.imageSettings.quality ||
+        currentProfile.qualities.includes(hydratedJob.imageSettings.quality);
+      if (!sizeValid || !qualityValid) {
+        paramsChanged = true;
+        replayWarnings.push("原分辨率、比例或质量配置与当前模型规则不一致，回填时将按当前配置调整");
+      }
+    }
+  }
+
   return {
     jobId: job.id,
+    groupId: hydratedJob.groupId,
+    parentJobId: hydratedJob.parentJobId,
+    providerId: job.providerId ?? null,
+    providerName,
+    modelId: job.modelId,
+    aspectRatio,
+    imageSettings: hydratedJob.imageSettings,
+    references: hydratedJob.references,
+    missingReferenceIds,
+    modelChanged,
+    paramsChanged,
+    replayWarnings,
     title,
     category: "FULL",
     promptZh: zhLines.join("\n"),
     promptEn: enLines.join("\n"),
     negativePrompt,
     modelHint: job.modelId,
-    aspectRatio,
     tags: Array.from(tagSet).slice(0, 12),
     notes: noteLines.join("\n"),
     matchedSlotCount,
