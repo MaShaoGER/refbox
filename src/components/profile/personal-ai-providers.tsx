@@ -47,6 +47,7 @@ export function PersonalAiProvidersSection() {
   const [globalCount, setGlobalCount] = React.useState(0);
   const [quota, setQuota] = React.useState<UserQuotaSummary | null>(null);
   const [loading, setLoading] = React.useState(true);
+  const [loadFailed, setLoadFailed] = React.useState(false);
 
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<AiProviderDTO | null>(null);
@@ -62,8 +63,9 @@ export function PersonalAiProvidersSection() {
       setPersonal(res.personal);
       setQuota(res.quota);
  setGlobalCount(res.available.filter((a) => a.scope === "GLOBAL").length);
+      setLoadFailed(false);
     } catch {
-      // non-blocking
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -138,7 +140,7 @@ export function PersonalAiProvidersSection() {
   );
 
   return (
-    <Card>
+    <Card id="personal-ai-providers">
  <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
  <CardTitle className="flex items-center gap-2">
@@ -231,6 +233,11 @@ export function PersonalAiProvidersSection() {
 
         {loading ? (
  <Skeleton className="h-24" />
+        ) : loadFailed ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3 border border-line p-3 text-sm text-danger">
+            无法读取个人 AI 渠道。
+            <Button size="sm" variant="outline" onClick={() => void load()}>重试</Button>
+          </div>
         ) : personal.length === 0 ? (
  <div className="flex flex-col items-center gap-2 rounded-none border border-dashed border-line bg-white/[0.015] px-4 py-8 text-center">
  <p className="text-xs text-muted">

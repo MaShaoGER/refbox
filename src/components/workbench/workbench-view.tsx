@@ -46,6 +46,8 @@ import type {
   UserQuotaSummary,
 } from "@/types/api";
 import { api, errorMessage } from "@/hooks/api";
+import { submitAndPollGenerationJob } from "@/hooks/ai-generation";
+import { pickImageSize } from "@/lib/ai/image-model-profiles";
 import {
   buildAutoBasePromptLine,
   getReferenceRolePreset,
@@ -80,10 +82,11 @@ import { DURATION, EASE_EXIT, EASE_INDUSTRIAL } from "@/lib/motion";
 import { BeforeAfterSlider } from "./before-after-slider";
 import { GeneratingStage } from "./generating-stage";
 import { ReferencePickerModal } from "./reference-picker-modal";
+import { WorkbenchChat, type ChatGeneration, type WorkbenchChatDraft } from "./workbench-chat";
 
 const MAX_FRAGMENTS = 12;
 const MAX_REFERENCE_IMAGES = 8;
-const ASPECT_OPTIONS = ["1:1", "3:4", "4:3", "9:16", "16:9"] as const;
+const ASPECT_OPTIONS = ["1:1", "3:4", "4:3", "9:16", "16:9"];
 
 const EDIT_QUICK_CHIPS = [
   "改为暖色调棚拍逆光，增强胶片颗粒感",
@@ -117,6 +120,17 @@ interface PickerRequest {
 
 function makeUid(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function makeEditSource(media: MediaAssetDTO, mediaLabel?: string, uid = makeUid()): WorkbenchFragment {
+  return {
+    uid,
+    roleKey: "source",
+    roleLabel: "基准原图",
+    detail: buildAutoBasePromptLine("source", "基准原图", 1),
+    media,
+    mediaLabel,
+  };
 }
 
 function composeFinalPrompt(
@@ -164,6 +178,7 @@ export function WorkbenchView() {
   );
   const [quota, setQuota] = React.useState<UserQuotaSummary | null>(null);
   const [providersLoaded, setProvidersLoaded] = React.useState(false);
+  const [providersLoadFailed, setProvidersLoadFailed] = React.useState(false);
 
   const [providerId, setProviderId] = React.useState("");
   const [modelId, setModelId] = React.useState("");
@@ -179,7 +194,9 @@ export function WorkbenchView() {
   const [prompt, setPrompt] = React.useState("");
   const [negativePrompt, setNegativePrompt] = React.useState("");
   const [showNegative, setShowNegative] = React.useState(false);
-  const [aspectRatio, setAspectRatio] = React.useState<string>("3:4");
+  const [requestedAspectRatio, setAspectRatio] = React.useState<string>();
+  const [requestedResolution, setResolution] = React.useState<string>();
+  const [requestedQuality, setQuality] = React.useState<string>();
 
   const [pickerReq, setPickerReq] = React.useState<PickerRequest | null>(null);
   const [generating, setGenerating] = React.useState(false);
@@ -192,11 +209,18 @@ export function WorkbenchView() {
   );
   const [assistPrimaryLang, setAssistPrimaryLang] = React.useState<"en" | "zh">("en");
   const assistAbortRef = React.useRef<AbortController | null>(null);
+  const generateAbortRef = React.useRef<AbortController | null>(null);
+  const [chatGenerations, setChatGenerations] = React.useState<Record<string, ChatGeneration>>({});
+  const [adoptedTurn, setAdoptedTurn] = React.useState<string | null>(null);
+  const [seriesJob, setSeriesJob] = React.useState<GenerationJobDTO | null>(null);
+  const [chatSession, setChatSession] = React.useState(0);
+  const [centerView, setCenterView] = React.useState<"output" | "chat">("output");
   const lastAssistActionRef = React.useRef<AiAssistAction>("enhance");
 
   React.useEffect(() => {
     return () => {
       assistAbortRef.current?.abort();
+      generateAbortRef.current?.abort();
     };
   }, []);
 
@@ -253,6 +277,7 @@ export function WorkbenchView() {
   }, [generating]);
 
   const loadProviders = React.useCallback(async () => {
+    setProvidersLoaded(false);
     try {
       const res = await api<AiProvidersResponse>("/api/ai/providers?capability=IMAGE");
       setProviders(res.available);
@@ -273,8 +298,9 @@ export function WorkbenchView() {
           prev && res.available.some((a) => a.id === prev) ? prev : preferred.id
         );
       }
+      setProvidersLoadFailed(false);
     } catch {
-      // non-blocking
+      setProvidersLoadFailed(true);
     } finally {
       setProvidersLoaded(true);
     }
@@ -326,6 +352,20 @@ export function WorkbenchView() {
       );
     }
   }, [selectedProvider, modelId]);
+
+  const profiles = selectedProvider?.imageModelProfiles;
+  const imageProfile = profiles && Object.hasOwn(profiles, modelId) ? profiles[modelId] : undefined;
+  const imageSize = imageProfile ? pickImageSize(imageProfile, requestedAspectRatio, requestedResolution) : undefined;
+  const generalRatio = requestedAspectRatio && ASPECT_OPTIONS.includes(requestedAspectRatio)
+    ? requestedAspectRatio
+    : "3:4";
+  const aspectRatio = imageSize?.aspectRatio ?? generalRatio;
+  const ratioOptions = imageProfile ? [...new Set(imageProfile.sizes.map((size) => size.aspectRatio))] : ASPECT_OPTIONS;
+  const resolutionOptions = imageProfile?.sizes.filter((size) => size.aspectRatio === aspectRatio) ?? [];
+  const quality = requestedQuality && imageProfile?.qualities.includes(requestedQuality)
+    ? requestedQuality
+    : imageProfile?.defaultQuality;
+  const referenceLimit = Math.min(imageProfile?.maxReferences ?? MAX_REFERENCE_IMAGES, MAX_REFERENCE_IMAGES);
 
   // Load reference from ?loadPromptId=<id>&mode=edit
   const loadedIdRef = React.useRef<string | null>(null);
@@ -447,8 +487,8 @@ export function WorkbenchView() {
   };
 
   const openFragmentImagePicker = (frag: WorkbenchFragment) => {
-    if (!frag.media && attachedImageFragments.length >= MAX_REFERENCE_IMAGES) {
-      toast.message(`最多同时挂载 ${MAX_REFERENCE_IMAGES} 张参考图`);
+    if (!frag.media && attachedImageFragments.length >= referenceLimit) {
+      toast.message(referenceLimit === 0 ? "当前模型不支持参考图" : `当前模型最多可挂载 ${referenceLimit} 张参考图`);
       return;
     }
     const preset = getReferenceRolePreset(frag.roleKey);
@@ -618,7 +658,51 @@ export function WorkbenchView() {
     toast.success("已采用 AI 建议提示词");
   };
 
+  const buildChatSubmission = (draft: WorkbenchChatDraft) => {
+    const roleKey = (role: { roleKey: string; roleLabel: string }) =>
+      role.roleKey === "custom" ? `custom:${role.roleLabel}` : role.roleKey;
+    const replacementRoles = new Set(draft.references.map(roleKey));
+    const retained = fragments.filter((fragment) =>
+      !(draft.target && fragment.roleKey === "source") && !replacementRoles.has(roleKey(fragment))
+    );
+    const reused: WorkbenchFragment[] = draft.references.map((reference, index) => ({
+      uid: `chat-${reference.mediaId}-${roleKey(reference)}-${index}`,
+      roleKey: reference.roleKey, roleLabel: reference.roleLabel,
+      detail: "", media: reference.media, mediaLabel: reference.label,
+    }));
+    const source = draft.target?.outputMedia
+      ? [makeEditSource(draft.target.outputMedia, undefined, "chat-source")]
+      : [];
+    const nextFragments = [...source, ...retained, ...reused];
+    const images = nextFragments.flatMap((fragment) => fragment.media
+      ? [{ media: fragment.media, roleLabel: fragment.roleLabel, label: fragment.mediaLabel }]
+      : []);
+    const fullPrompt = composeFinalPrompt(nextFragments, draft.text);
+    const negative = (draft.negativePrompt ?? negativePrompt).trim();
+    const error = images.length > referenceLimit
+      ? `当前模型最多支持 ${referenceLimit} 张参考图。请调整工作台引用或更换模型。`
+      : nextFragments.length > MAX_FRAGMENTS
+        ? `工作台最多支持 ${MAX_FRAGMENTS} 个片段。请先调整工作台片段。`
+        : fullPrompt.length > 10000 || negative.length > 5000
+          ? "提示词超过工作台长度限制。"
+          : undefined;
+
+    return { fragments: nextFragments, prompt: fullPrompt, negativePrompt: negative, images, error };
+  };
+
+  const adoptChatDraft = (turnId: string, draft: WorkbenchChatDraft) => {
+    const submission = buildChatSubmission(draft);
+    if (submission.error) return;
+    setFragments(submission.fragments);
+    setExpandedUid(submission.fragments[0]?.uid ?? null);
+    setPrompt(draft.text);
+    setNegativePrompt(submission.negativePrompt);
+    setAdoptedTurn(turnId);
+    toast.success("已回填工作台，点击「生成」提交");
+  };
+
   const handleGenerate = async () => {
+    if (generateAbortRef.current) return;
     if (!providerId) {
       toast.error("请先配置并选择一个可用的 AI 生图渠道");
       return;
@@ -628,27 +712,54 @@ export function WorkbenchView() {
       return;
     }
 
+    if (attachedImageFragments.length > referenceLimit) {
+      toast.error(referenceLimit === 0 ? "当前模型不支持参考图，请先移除参考图" : `当前模型最多可用 ${referenceLimit} 张参考图`);
+      return;
+    }
+
+    const controller = new AbortController();
+    generateAbortRef.current = controller;
+    const chatTurn = adoptedTurn;
+    let queuedJob: GenerationJobDTO | undefined;
+    const recordChatJob = (job: GenerationJobDTO, error?: string) => {
+      if (chatTurn) setChatGenerations((current) => ({ ...current, [chatTurn]: { job, error } }));
+    };
+
     setGenerating(true);
     try {
-      const res = await api<GenerateImageResponse>("/api/ai/generate", {
-        method: "POST",
-        json: {
+      const res = await submitAndPollGenerationJob(
+        {
           providerId,
           modelId: modelId || undefined,
           mode: inferredMode,
+          continuationJobId: seriesJob?.id,
+          startNewSeries: !seriesJob,
           prompt: finalPrompt,
           negativePrompt: negativePrompt.trim(),
           aspectRatio,
+          imageSettings: imageSize ? { resolution: imageSize.resolution, quality } : undefined,
           references: attachedImageFragments.map((f) => ({
             mediaId: f.media.id,
             roleKey: f.roleKey,
             roleLabel: f.roleLabel,
-            label: f.mediaLabel || f.detail.trim() || f.roleLabel,
+            label: (f.mediaLabel || f.detail.trim() || f.roleLabel).slice(0, 120),
             promptId: f.promptId ?? null,
           })),
         },
-      });
+        {
+          signal: controller.signal,
+          onQueued: (initial) => {
+            queuedJob = initial.job;
+            setSeriesJob(initial.job);
+            setQuota(initial.quota);
+            recordChatJob(initial.job);
+            if (chatTurn) setAdoptedTurn(null);
+          },
+        }
+      );
       setQuota(res.quota);
+      recordChatJob(res.job);
+      setSeriesJob(res.job);
       setActiveJob(res.job);
       setJobs((prev) => [res.job, ...prev.filter((j) => j.id !== res.job.id)]);
       const sourceIdx = res.job.references.findIndex((r) => r.roleKey === "source");
@@ -663,26 +774,48 @@ export function WorkbenchView() {
         `生图完成${res.job.durationMs ? ` (${(res.job.durationMs / 1000).toFixed(1)}s)` : ""}`
       );
     } catch (err) {
-      toast.error(errorMessage(err, "生图请求失败"));
+      if (err instanceof Error && err.name === "AbortError") {
+        return;
+      }
+      const message = errorMessage(err, "生图请求失败");
+      toast.error(message);
+      if (queuedJob) {
+        recordChatJob(queuedJob, message);
+        void api<GenerateImageResponse>(`/api/ai/jobs/${encodeURIComponent(queuedJob.id)}`, { signal: controller.signal })
+          .then(({ job }) => {
+            setSeriesJob((current) => current?.id === job.id ? job : current);
+            recordChatJob(job, job.status === "SUCCEEDED" ? undefined : job.errorMessage || message);
+          })
+          .catch(() => {});
+      }
       void loadJobs();
     } finally {
+      if (generateAbortRef.current === controller) {
+        generateAbortRef.current = null;
+      }
       setGenerating(false);
     }
   };
 
+  const handleShowOutput = (job: GenerationJobDTO) => {
+    setActiveJob(job);
+    const sourceIndex = job.references.findIndex((reference) => reference.roleKey === "source");
+    setViewMode(job.mode === "EDIT" && sourceIndex >= 0 ? "compare" : "single");
+    setCompareIdx(Math.max(sourceIndex, 0));
+    setCenterView("output");
+  };
+
   const handleContinueEdit = (job: GenerationJobDTO) => {
-    if (!job.outputMedia) return;
-    const uid = makeUid();
-    const nextFrag: WorkbenchFragment = {
-      uid,
-      roleKey: "source",
-      roleLabel: "基准原图",
-      detail: buildAutoBasePromptLine("source", "基准原图", 1),
-      media: job.outputMedia,
-      mediaLabel: `成图 #${job.id.slice(0, 6)}`,
-    };
-    setFragments([nextFrag]);
-    setExpandedUid(uid);
+    if (!job.outputMedia || generating) return;
+    if (seriesJob?.groupId !== job.groupId) {
+      setChatSession((session) => session + 1);
+      setChatGenerations({});
+    }
+    setSeriesJob(job);
+    const source = makeEditSource(job.outputMedia, `成图 #${job.id.slice(0, 6)}`);
+    setAdoptedTurn(null);
+    setFragments([source]);
+    setExpandedUid(source.uid);
     setPrompt("");
     toast.message("已将当前成图设为「基准原图」，请在片段中补充要修改的内容");
   };
@@ -707,9 +840,18 @@ export function WorkbenchView() {
   };
 
   const handleReloadJobParams = (job: GenerationJobDTO) => {
+    setAdoptedTurn(null);
     setPrompt(job.prompt);
     setNegativePrompt(job.negativePrompt);
-    if (job.aspectRatio) setAspectRatio(job.aspectRatio);
+    const historyProvider = providers.find((provider) => provider.id === job.providerId);
+    const canRestoreModel = historyProvider?.models.includes(job.modelId);
+    if (historyProvider && canRestoreModel) {
+      setProviderId(historyProvider.id);
+      setModelId(job.modelId);
+    }
+    setAspectRatio(job.aspectRatio ?? undefined);
+    setResolution(canRestoreModel ? job.imageSettings?.resolution : undefined);
+    setQuality(canRestoreModel ? job.imageSettings?.quality : undefined);
     setFragments(
       job.references.map((r) => ({
         uid: makeUid(),
@@ -721,7 +863,26 @@ export function WorkbenchView() {
       }))
     );
     setExpandedUid(null);
-    toast.success("已恢复该次生成的所有参考图与参数");
+    if (!canRestoreModel) {
+      toast.message("已恢复提示词与参考图，原生图模型当前不可用");
+      return;
+    }
+    const historyProfiles = historyProvider?.imageModelProfiles;
+    const currentProfile = historyProfiles && Object.hasOwn(historyProfiles, job.modelId)
+      ? historyProfiles[job.modelId]
+      : undefined;
+    const previousSettings = job.imageSettings;
+    if (previousSettings && (!currentProfile
+      || !currentProfile.sizes.some((size) =>
+        size.resolution === previousSettings.resolution
+        && size.aspectRatio === job.aspectRatio
+        && size.size === previousSettings.size
+      )
+      || (previousSettings.quality && !currentProfile.qualities.includes(previousSettings.quality)))) {
+      toast.message("模型参数配置已变更，请确认恢复后的尺寸和质量");
+      return;
+    }
+    toast.success("已恢复该次生成的参考图与参数");
   };
 
   const handleDeleteJob = async (jobId: string) => {
@@ -736,6 +897,9 @@ export function WorkbenchView() {
         }
         return next;
       });
+      if (seriesJob?.id === jobId) {
+        setSeriesJob(jobs.find((job) => job.id !== jobId && job.groupId === seriesJob.groupId) ?? null);
+      }
       toast.success("已删除历史记录");
     } catch (err) {
       toast.error(errorMessage(err, "删除失败"));
@@ -743,7 +907,7 @@ export function WorkbenchView() {
   };
 
   const canResetWorkbench =
-    Boolean(activeJob) ||
+    Boolean(activeJob || seriesJob) ||
     Boolean(prompt.trim()) ||
     Boolean(negativePrompt.trim()) ||
     fragments.length > 0 ||
@@ -751,6 +915,10 @@ export function WorkbenchView() {
 
   const handleNewSession = () => {
     if (generating) return;
+    setAdoptedTurn(null);
+    setSeriesJob(null);
+    setChatSession((session) => session + 1);
+    setChatGenerations({});
     setActiveJob(null);
     setPrompt("");
     setNegativePrompt("");
@@ -765,6 +933,7 @@ export function WorkbenchView() {
     toast.message("已新建空白画布并清空提示词");
   };
 
+  const historicalJobs = jobs.filter((job) => job.groupId !== seriesJob?.groupId);
   const activeJobRefs = activeJob?.references ?? [];
   const activeBeforeRef = activeJobRefs[compareIdx] ?? activeJobRefs[0] ?? null;
 
@@ -826,7 +995,7 @@ export function WorkbenchView() {
               variant="secondary"
               disabled={generating || !canResetWorkbench}
               onClick={handleNewSession}
-              title="清空当前提示词与参考图，并隐藏上一个生图结果"
+              title="清空画布并开始新一组生成"
             >
               清空
             </Button>
@@ -843,8 +1012,13 @@ export function WorkbenchView() {
         }
       />
 
-      {/* Empty Provider Onboarding Banner */}
-      {providersLoaded && providers.length === 0 && (
+      {providersLoaded && providersLoadFailed && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 border-b border-line bg-g1 px-6 py-4 text-sm text-danger">
+          无法读取 AI 生图渠道。
+          <Button size="sm" variant="outline" onClick={() => void loadProviders()}>重试</Button>
+        </div>
+      )}
+      {providersLoaded && !providersLoadFailed && providers.length === 0 && (
         <div className="flex flex-col items-start justify-between gap-4 border-b border-line bg-g1 px-6 py-4 sm:flex-row sm:items-center">
           <div className="flex items-start gap-3">
             <AlertCircle className="mt-0.5 size-5 shrink-0 text-accent" />
@@ -1256,6 +1430,29 @@ export function WorkbenchView() {
 
         {/* Column 2: Output Canvas / 输出画布 */}
         <div className="flex min-w-0 flex-col border-b border-line bg-g1 xl:border-r xl:border-b-0">
+          <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-line bg-g0 px-4 py-2">
+            <span className="swiss-mono">画布</span>
+            <fieldset className="relative isolate grid grid-cols-2 border border-line bg-g1 p-0.5">
+              <legend className="sr-only">画布视图</legend>
+              <span aria-hidden="true" className={cn(
+                "pointer-events-none absolute inset-y-0.5 left-0.5 -z-10 w-[calc(50%-2px)] bg-accent transition-transform duration-200 ease-out motion-reduce:transition-none",
+                centerView === "chat" && "translate-x-full",
+              )} />
+              {(["output", "chat"] as const).map((view) => (
+                <label key={view} className={cn(
+                  "relative flex min-h-8 cursor-pointer items-center justify-center gap-2 px-3 text-xs font-semibold has-[:focus-visible]:outline has-[:focus-visible]:outline-accent",
+                  centerView === view ? "text-black" : "text-muted hover:text-fg",
+                )}>
+                  <input className="sr-only" name="workbench-center-view" type="radio" checked={centerView === view} onChange={() => setCenterView(view)} />
+                  {view === "output" ? <ImageIcon className="size-3.5" /> : <Sparkles className="size-3.5" />}
+                  {view === "output" ? "输出" : "对话"}
+                </label>
+              ))}
+            </fieldset>
+          </div>
+
+          <div className="grid min-w-0 flex-1 grid-cols-1 grid-rows-1">
+            <section aria-label="输出" hidden={centerView !== "output"} className={cn("col-start-1 row-start-1 min-w-0 flex-col", centerView === "output" && "flex")}>
           {/* Output Top Header */}
           <div className="flex flex-wrap items-center justify-between gap-2 px-6 pt-6 pb-3">
             <div className="flex flex-wrap items-center gap-2.5">
@@ -1271,6 +1468,7 @@ export function WorkbenchView() {
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono text-[11px] text-muted">
                 {activeJob?.aspectRatio || aspectRatio}
+                {activeJob?.imageSettings ? ` · ${activeJob.imageSettings.size}` : ""}
               </span>
               {activeJob?.outputMedia && activeJobRefs.length > 0 && (
                 <>
@@ -1486,12 +1684,43 @@ export function WorkbenchView() {
             </div>
           )}
 
+            </section>
+            <section aria-label="生图对话助手" hidden={centerView !== "chat"} className="relative col-start-1 row-start-1 min-w-0 px-4 py-4 sm:px-6">
+              <div className="@container/chat h-[min(69dvh,560px)] min-h-[400px] xl:h-[var(--wb-stage-h,520px)] xl:min-h-[360px]">
+                <WorkbenchChat
+                  key={`${user.id}-${chatSession}`}
+                  visible={centerView === "chat"}
+                  seriesJob={seriesJob}
+                  onViewOutput={handleShowOutput}
+                  disabled={Boolean(assistBusy)}
+                  generating={generating}
+                  adoptedTurn={adoptedTurn}
+                  generations={chatGenerations}
+                  scene={{
+                    promptZh: /[\u4e00-\u9fff]/.test(prompt) ? prompt.trim().slice(0, 10000) : undefined,
+                    promptEn: /[\u4e00-\u9fff]/.test(prompt) ? undefined : prompt.trim().slice(0, 10000),
+                    negativePrompt: negativePrompt.trim().slice(0, 5000),
+                  }}
+                  fragments={fragments.map((fragment) => ({
+                    roleKey: fragment.roleKey,
+                    roleLabel: fragment.roleLabel,
+                    detail: fragment.detail.slice(0, 2000),
+                    hasImage: Boolean(fragment.media),
+                  }))}
+                  preview={buildChatSubmission}
+                  adopt={adoptChatDraft}
+                />
+              </div>
+              <ResizeHandle axis="y" edge="bottom" onDelta={stageHeight.adjustBy} onReset={stageHeight.reset} className="hidden xl:block" />
+            </section>
+          </div>
+
           {/* Generation History Strip */}
-          <div className="mt-auto border-t border-line bg-g0 p-4">
+          <div hidden={centerView === "chat"} className="mt-auto border-t border-line bg-g0 p-4">
             <div className="mb-3 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <History className="size-3.5 text-accent" />
-                <span className="swiss-mono text-fg">生图历史回溯 ({jobs.length})</span>
+                <span className="swiss-mono text-fg">历史生成 ({historicalJobs.length})</span>
               </div>
               <div className="flex items-center gap-2">
                 <Link href="/workbench/history" className="swiss-mono hover:text-accent">
@@ -1509,13 +1738,13 @@ export function WorkbenchView() {
               </div>
             </div>
 
-            {jobs.length === 0 ? (
+            {historicalJobs.length === 0 ? (
               <p className="py-4 text-center font-mono text-[11px] text-subtle">
                 暂无历史生成记录
               </p>
             ) : (
               <div className="no-scrollbar flex gap-0 overflow-x-auto border border-line">
-                {jobs.map((job, idx) => {
+                {historicalJobs.map((job, idx) => {
                   const selected = activeJob?.id === job.id;
                   return (
                     <div
@@ -1527,19 +1756,7 @@ export function WorkbenchView() {
                     >
                       <button
                         type="button"
-                        onClick={() => {
-                          setActiveJob(job);
-                          const sourceIdx = job.references.findIndex(
-                            (r) => r.roleKey === "source"
-                          );
-                          if (job.mode === "EDIT" && sourceIdx >= 0) {
-                            setViewMode("compare");
-                            setCompareIdx(sourceIdx);
-                          } else {
-                            setViewMode("single");
-                            setCompareIdx(0);
-                          }
-                        }}
+                        onClick={() => handleShowOutput(job)}
                         className="relative aspect-[3/4] w-full overflow-hidden bg-g0 text-left"
                       >
                         {job.outputMedia ? (
@@ -1620,14 +1837,6 @@ export function WorkbenchView() {
               <button
                 type="button"
                 disabled={Boolean(assistBusy) || generating}
-                onClick={() => void handleAssist("enhance")}
-                className="px-1.5 py-0.5 font-mono text-[11px] text-muted hover:bg-g2 hover:text-fg disabled:opacity-40"
-              >
-                润色
-              </button>
-              <button
-                type="button"
-                disabled={Boolean(assistBusy) || generating}
                 onClick={() => void handleAssist("translate")}
                 className="px-1.5 py-0.5 font-mono text-[11px] text-muted hover:bg-g2 hover:text-fg disabled:opacity-40"
               >
@@ -1669,6 +1878,12 @@ export function WorkbenchView() {
               className="min-h-28 flex-1 font-mono text-[12.5px]"
               required={activeFragmentPromptCount === 0}
             />
+
+            {adoptedTurn && (
+              <p role="status" className="flex items-center gap-2 border-l-2 border-accent bg-g1 px-3 py-2 text-xs">
+                <Check className="size-4 shrink-0 text-accent" /> 已采用对话建议。点击「生成」后，结果会回到该条对话。
+              </p>
+            )}
 
             <StreamingAssistPanel
               state={assistState}
@@ -1714,7 +1929,7 @@ export function WorkbenchView() {
           <div className="flex h-11 items-center justify-between border-y border-line bg-g2 px-5">
             <span className="swiss-mono">Parameters</span>
             <Link
-              href={isAdmin ? "/admin?tab=ai" : "/profile"}
+              href={isAdmin && selectedProvider?.scope !== "USER" ? "/admin?tab=ai" : "/profile#personal-ai-providers"}
               className="inline-flex items-center gap-1 font-mono text-[11px] text-muted hover:text-accent"
             >
               <Settings2 className="size-3" />
@@ -1727,7 +1942,13 @@ export function WorkbenchView() {
               <span className="text-xs text-muted">渠道</span>
               <Select
                 value={providerId}
-                onValueChange={setProviderId}
+                onValueChange={(id) => {
+                  const next = providers.find((provider) => provider.id === id);
+                  setProviderId(id);
+                  setModelId(next?.defaultModel ?? next?.models[0] ?? "");
+                  setResolution(undefined);
+                  setQuality(undefined);
+                }}
                 disabled={providers.length === 0}
               >
                 <SelectTrigger className="h-8 w-48 border-line bg-g0 font-mono text-xs">
@@ -1747,7 +1968,11 @@ export function WorkbenchView() {
               <span className="text-xs text-muted">模型</span>
               <Select
                 value={modelId}
-                onValueChange={setModelId}
+                onValueChange={(id) => {
+                  setModelId(id);
+                  setResolution(undefined);
+                  setQuality(undefined);
+                }}
                 disabled={!selectedProvider}
               >
                 <SelectTrigger className="h-8 w-48 border-line bg-g0 font-mono text-xs">
@@ -1766,10 +1991,11 @@ export function WorkbenchView() {
             <div className="flex min-h-[44px] items-center justify-between gap-2 border-b border-line bg-g3 px-5 py-2">
               <span className="text-xs text-muted">比例</span>
               <div className="flex flex-wrap justify-end gap-1">
-                {ASPECT_OPTIONS.map((r) => (
+                {ratioOptions.map((r) => (
                   <button
                     key={r}
                     type="button"
+                    aria-pressed={aspectRatio === r}
                     onClick={() => setAspectRatio(r)}
                     className={cn(
                       "border px-2 py-0.5 font-mono text-[11px] transition-colors",
@@ -1783,6 +2009,50 @@ export function WorkbenchView() {
                 ))}
               </div>
             </div>
+
+            {imageSize && (
+              <div className="flex min-h-[44px] items-center justify-between gap-3 border-b border-line bg-g3 px-5 py-2">
+                <span className="text-xs text-muted">分辨率</span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[11px] text-muted">{imageSize.size.replace("x", " × ")}</span>
+                  <Select value={imageSize.resolution} onValueChange={setResolution}>
+                    <SelectTrigger aria-label="分辨率" className="h-8 w-24 border-line bg-g0 font-mono text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {resolutionOptions.map((size) => (
+                        <SelectItem key={size.resolution} value={size.resolution}>{size.resolution}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            )}
+            {imageProfile && imageProfile.qualities.length > 0 && (
+              <div className="flex min-h-[44px] items-center justify-between gap-3 border-b border-line bg-g3 px-5 py-2">
+                <span className="text-xs text-muted">质量</span>
+                <Select value={quality ? `quality:${quality}` : "default"}
+                  onValueChange={(value) => setQuality(value === "default" ? undefined : value.slice("quality:".length))}>
+                  <SelectTrigger aria-label="质量" className="h-8 w-36 border-line bg-g0 font-mono text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {!imageProfile.defaultQuality && <SelectItem value="default">供应商默认</SelectItem>}
+                    {imageProfile.qualities.map((value) => (
+                      <SelectItem key={value} value={`quality:${value}`}>{value}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            {imageProfile && (
+              <div className="flex justify-between gap-3 border-b border-line bg-g3 px-5 py-2 text-xs text-muted">
+                <span>参考图</span>
+                <span className={cn("font-mono", attachedImageFragments.length > referenceLimit && "text-danger")}>
+                  {referenceLimit === 0 ? "模型不支持" : `${attachedImageFragments.length} / ${referenceLimit}`}
+                </span>
+              </div>
+            )}
 
             <div className="flex min-h-[44px] items-center justify-between gap-3 border-b border-line bg-g4 px-5 py-2">
               <span className="text-xs text-muted">模式</span>

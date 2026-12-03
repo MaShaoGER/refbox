@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { jsonError, withOperationLimit } from "@/lib/http";
 import { getClientIp, requireUser } from "@/lib/auth";
 import { generateJobSchema, handleAiRouteError } from "@/lib/ai/route-schemas";
-import { runGenerationJob } from "@/lib/ai/service";
+import { runGenerationJob, startGenerationJob } from "@/lib/ai/service";
 import { hasPermission } from "@/lib/permissions";
 
 export const dynamic = "force-dynamic";
@@ -18,11 +18,21 @@ export async function POST(request: Request) {
     }
     const body = await request.json();
     const parsed = generateJobSchema.parse(body);
+    const ipAddress = getClientIp(request);
+
+    if (parsed.async) {
+      const result = await startGenerationJob({
+        user,
+        input: parsed,
+        ipAddress,
+      });
+      return NextResponse.json(result, { status: 202 });
+    }
 
     const result = await withOperationLimit("ai", () => runGenerationJob({
       user,
       input: parsed,
-      ipAddress: getClientIp(request),
+      ipAddress,
     }));
 
     return NextResponse.json(result, { status: 201 });

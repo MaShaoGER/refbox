@@ -280,6 +280,7 @@ export const aiProviders = sqliteTable(
     baseUrl: text("base_url"),
     apiKeyEncrypted: text("api_key_encrypted").notNull(),
     modelsJson: text("models_json").notNull().default("[]"),
+    imageModelOverridesJson: text("image_model_overrides_json"),
     defaultModel: text("default_model"),
     capability: text("capability", { enum: ["IMAGE", "CHAT", "BOTH"] })
       .notNull()

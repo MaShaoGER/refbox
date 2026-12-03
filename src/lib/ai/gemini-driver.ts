@@ -142,7 +142,7 @@ export async function generateWithGemini(
           instances: [{ prompt: builtPrompt }],
           parameters,
         }),
-        signal: AbortSignal.timeout(120_000),
+        ...(input.signal ? { signal: input.signal } : {}),
       }
     );
 
@@ -159,6 +159,11 @@ export async function generateWithGemini(
     };
     const pred = payload.predictions?.[0];
     if (!pred?.bytesBase64Encoded) {
+      console.warn("[RefBox AI] Empty Gemini image response", {
+        endpoint: ":predict",
+        modelId,
+        predictionCount: payload.predictions?.length ?? 0,
+      });
       throw new Error("Imagen 未返回图片数据");
     }
     return {
@@ -205,7 +210,7 @@ export async function generateWithGemini(
           contents: [{ role: "user", parts }],
           generationConfig,
         }),
-        signal: AbortSignal.timeout(120_000),
+        ...(input.signal ? { signal: input.signal } : {}),
       }
     );
   };
@@ -244,6 +249,11 @@ export async function generateWithGemini(
   };
 
   if (data.promptFeedback?.blockReason) {
+    console.warn("[RefBox AI] Empty Gemini image response", {
+      endpoint: ":generateContent",
+      modelId,
+      blockReason: data.promptFeedback.blockReason,
+    });
     throw new Error(`请求被安全策略拦截: ${data.promptFeedback.blockReason}`);
   }
 
@@ -268,6 +278,13 @@ export async function generateWithGemini(
   }
 
   const reason = candidate?.finishReason ? ` (${candidate.finishReason})` : "";
+  console.warn("[RefBox AI] Empty Gemini image response", {
+    endpoint: ":generateContent",
+    modelId,
+    finishReason: candidate?.finishReason ?? null,
+    candidateCount: data.candidates?.length ?? 0,
+    textPreview: textNote ? textNote.slice(0, 240) : null,
+  });
   throw new Error(
     textNote
       ? `模型仅返回了文本而未输出图片${reason}: ${textNote.slice(0, 220)}`

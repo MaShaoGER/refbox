@@ -143,13 +143,18 @@ export async function testOpenAiConnection(params: {
   }
 }
 
-async function fetchRemoteImageUrl(urlStr: string): Promise<{
+async function fetchRemoteImageUrl(
+  urlStr: string,
+  signal?: AbortSignal
+): Promise<{
   imageBuffer: Buffer;
   mimeType: string;
 }> {
-  const imgRes = await fetchAiResponse(urlStr, {
-    signal: AbortSignal.timeout(60_000),
-  }, "image");
+  const imgRes = await fetchAiResponse(
+    urlStr,
+    signal ? { signal } : {},
+    "image"
+  );
   if (!imgRes.ok) {
     throw new Error(`下载生成结果图片失败 (${imgRes.status})`);
   }
@@ -161,11 +166,14 @@ async function fetchRemoteImageUrl(urlStr: string): Promise<{
   };
 }
 
-async function resolveImageDataItem(item: {
-  b64_json?: string;
-  url?: string;
-  revised_prompt?: string;
-}): Promise<DriverGenerateResult> {
+async function resolveImageDataItem(
+  item: {
+    b64_json?: string;
+    url?: string;
+    revised_prompt?: string;
+  },
+  signal?: AbortSignal
+): Promise<DriverGenerateResult> {
   if (item.b64_json) {
     return {
       imageBuffer: Buffer.from(item.b64_json, "base64"),
@@ -174,7 +182,7 @@ async function resolveImageDataItem(item: {
     };
   }
   if (item.url) {
-    const fetched = await fetchRemoteImageUrl(item.url);
+    const fetched = await fetchRemoteImageUrl(item.url, signal);
     return {
       ...fetched,
       revisedPrompt: item.revised_prompt,
@@ -262,7 +270,10 @@ function collectChatImagesFromPayload(payload: unknown): {
   return { text: extractTextFromMessageContent(msgObj?.content) };
 }
 
-async function resolveImageFromText(raw: string): Promise<DriverGenerateResult | null> {
+async function resolveImageFromText(
+  raw: string,
+  signal?: AbortSignal
+): Promise<DriverGenerateResult | null> {
   // 1. Check data URI (data:image/...;base64,...)
   const dataUriMatch = raw.match(
     /data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)/
@@ -279,9 +290,107 @@ async function resolveImageFromText(raw: string): Promise<DriverGenerateResult |
   const urlCandidate =
     mdUrlMatch?.[1] ?? raw.match(/https?:\/\/[^\s"'<>)]+/i)?.[0];
   if (urlCandidate) {
-    return fetchRemoteImageUrl(urlCandidate);
+    return fetchRemoteImageUrl(urlCandidate, signal);
   }
   return null;
+}
+
+function extractUpstreamErrorText(payload: Record<string, unknown>): string | null {
+  const errField = payload.error;
+  if (typeof errField === "string" && errField.trim()) {
+    return errField.trim();
+  }
+  if (errField && typeof errField === "object") {
+    const msg = (errField as { message?: unknown }).message;
+    if (typeof msg === "string" && msg.trim()) return msg.trim();
+  }
+  if (typeof payload.message === "string" && payload.message.trim()) {
+    return payload.message.trim();
+  }
+  if (typeof payload.detail === "string" && payload.detail.trim()) {
+    return payload.detail.trim();
+  }
+  return null;
+}
+
+async function parseImagesEndpointResponse(
+  res: Response,
+  opts: {
+    endpoint: string;
+    modelId: string;
+    emptyMessage: string;
+    signal?: AbortSignal;
+  }
+): Promise<DriverGenerateResult> {
+  const rawText = await res.text();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    console.warn("[RefBox AI] Non-JSON response from images endpoint", {
+      endpoint: opts.endpoint,
+      modelId: opts.modelId,
+      status: res.status,
+      contentType: res.headers.get("content-type"),
+      preview: rawText.slice(0, 500),
+    });
+    const resolved = await resolveImageFromText(rawText, opts.signal);
+    if (resolved) return resolved;
+    const preview = rawText.trim().slice(0, 240);
+    throw new Error(
+      preview
+        ? `${opts.emptyMessage}（非 JSON 响应: ${preview}）`
+        : `${opts.emptyMessage}（空响应）`
+    );
+  }
+
+  if (parsed && typeof parsed === "object") {
+    const payload = parsed as Record<string, unknown> & {
+      data?: Array<{ b64_json?: string; url?: string; revised_prompt?: string }>;
+    };
+    const first = Array.isArray(payload.data) ? payload.data[0] : undefined;
+    if (first && (first.b64_json || first.url)) {
+      return resolveImageDataItem(first, opts.signal);
+    }
+
+    const chatWrapped = collectChatImagesFromPayload(payload);
+    if (chatWrapped.b64) {
+      return {
+        imageBuffer: Buffer.from(chatWrapped.b64, "base64"),
+        mimeType: chatWrapped.mimeType || "image/png",
+      };
+    }
+    if (chatWrapped.text) {
+      const resolved = await resolveImageFromText(chatWrapped.text, opts.signal);
+      if (resolved) return resolved;
+    }
+
+    const upstreamMsg = extractUpstreamErrorText(payload);
+    console.warn("[RefBox AI] Empty image data from upstream", {
+      endpoint: opts.endpoint,
+      modelId: opts.modelId,
+      status: res.status,
+      keys: Object.keys(payload),
+      preview: rawText.slice(0, 500),
+    });
+    if (upstreamMsg) {
+      throw new Error(`${opts.emptyMessage}：${upstreamMsg.slice(0, 300)}`);
+    }
+    const preview = rawText.trim().slice(0, 240);
+    throw new Error(
+      preview
+        ? `${opts.emptyMessage}（上游响应: ${preview}）`
+        : opts.emptyMessage
+    );
+  }
+
+  console.warn("[RefBox AI] Unexpected response payload from images endpoint", {
+    endpoint: opts.endpoint,
+    modelId: opts.modelId,
+    status: res.status,
+    preview: rawText.slice(0, 500),
+  });
+  throw new Error(opts.emptyMessage);
 }
 
 class UpstreamHttpError extends Error {
@@ -297,7 +406,8 @@ async function generateViaChatCompletions(
   provider: DecryptedAiProvider,
   modelId: string,
   builtPrompt: string,
-  references: DriverGenerateInput["references"]
+  references: DriverGenerateInput["references"],
+  signal?: AbortSignal
 ): Promise<DriverGenerateResult> {
   const contentParts: Array<Record<string, unknown>> = [];
   references.forEach((ref, idx) => {
@@ -327,7 +437,7 @@ async function generateViaChatCompletions(
         },
       ],
     }),
-    signal: AbortSignal.timeout(120_000),
+    ...(signal ? { signal } : {}),
   });
 
   if (!res.ok) {
@@ -363,8 +473,13 @@ async function generateViaChatCompletions(
         // ignore non-json SSE line
       }
     }
-    const resolved = await resolveImageFromText(combined);
+    const resolved = await resolveImageFromText(combined, signal);
     if (resolved) return resolved;
+    console.warn("[RefBox AI] Empty chat SSE image response", {
+      endpoint: "/chat/completions",
+      modelId,
+      combinedPreview: combined.slice(0, 300),
+    });
     throw new Error(
       combined
         ? `模型未返回有效图像: ${combined.slice(0, 200)}`
@@ -376,7 +491,7 @@ async function generateViaChatCompletions(
   try {
     data = JSON.parse(bodyText);
   } catch {
-    const fallbackResolved = await resolveImageFromText(bodyText);
+    const fallbackResolved = await resolveImageFromText(bodyText, signal);
     if (fallbackResolved) return fallbackResolved;
     throw new Error(`无法解析上游响应: ${bodyText.slice(0, 200)}`);
   }
@@ -388,9 +503,14 @@ async function generateViaChatCompletions(
       mimeType: extracted.mimeType || "image/png",
     };
   }
-  const resolved = await resolveImageFromText(extracted.text);
+  const resolved = await resolveImageFromText(extracted.text, signal);
   if (resolved) return resolved;
 
+  console.warn("[RefBox AI] Empty chat image response", {
+    endpoint: "/chat/completions",
+    modelId,
+    preview: bodyText.slice(0, 500),
+  });
   throw new Error(
     extracted.text
       ? `模型未返回有效图像: ${extracted.text.slice(0, 200)}`
@@ -431,7 +551,8 @@ async function generateViaImagesEndpoint(
   modelId: string,
   builtPrompt: string,
   aspectRatio: string | null | undefined,
-  references: DriverGenerateInput["references"]
+  references: DriverGenerateInput["references"],
+  signal?: AbortSignal
 ): Promise<DriverGenerateResult> {
   const size = aspectRatioToOpenAiSize(aspectRatio, modelId);
   const lower = modelId.toLowerCase();
@@ -459,7 +580,7 @@ async function generateViaImagesEndpoint(
           ...(opts.withSize ? { size } : {}),
           ...(opts.withResponseFormat ? { response_format: "b64_json" } : {}),
         }),
-        signal: AbortSignal.timeout(120_000),
+        ...(signal ? { signal } : {}),
       });
 
     let withResponseFormat = !omitResponseFormatByDefault;
@@ -488,14 +609,12 @@ async function generateViaImagesEndpoint(
       );
     }
 
-    const payload = (await res.json()) as {
-      data?: Array<{ b64_json?: string; url?: string; revised_prompt?: string }>;
-    };
-    const item = payload.data?.[0];
-    if (!item) {
-      throw new Error("OpenAI 兼容接口未返回图像结果");
-    }
-    return resolveImageDataItem(item);
+    return parseImagesEndpointResponse(res, {
+      endpoint: "/images/generations",
+      modelId,
+      emptyMessage: "OpenAI 兼容接口未返回图像结果",
+      signal,
+    });
   }
 
   // 2. Reference / Edit -> multipart /images/edits
@@ -541,7 +660,7 @@ async function generateViaImagesEndpoint(
       Authorization: `Bearer ${provider.apiKey}`,
     },
     body: buildFormData(true),
-    signal: AbortSignal.timeout(120_000),
+    ...(signal ? { signal } : {}),
   });
 
   if (!editRes.ok && editRes.status === 400) {
@@ -554,7 +673,7 @@ async function generateViaImagesEndpoint(
           Authorization: `Bearer ${provider.apiKey}`,
         },
         body: buildFormData(false),
-        signal: AbortSignal.timeout(120_000),
+        ...(signal ? { signal } : {}),
       });
     } else {
       throw new UpstreamHttpError(
@@ -572,14 +691,79 @@ async function generateViaImagesEndpoint(
     );
   }
 
-  const editPayload = (await editRes.json()) as {
-    data?: Array<{ b64_json?: string; url?: string; revised_prompt?: string }>;
+  return parseImagesEndpointResponse(editRes, {
+    endpoint: "/images/edits",
+    modelId,
+    emptyMessage: "图像编辑接口未返回结果",
+    signal,
+  });
+}
+
+async function generateWithImageModelProfile(
+  v1: string,
+  provider: DecryptedAiProvider,
+  input: DriverGenerateInput,
+  builtPrompt: string,
+  configured: NonNullable<DriverGenerateInput["configuredImage"]>
+): Promise<DriverGenerateResult> {
+  const { settings, profile } = configured;
+  const edit = input.references.length > 0 && profile.referenceMode === "edit";
+  const headers = new Headers({ Authorization: `Bearer ${provider.apiKey}` });
+  const fields = {
+    model: input.modelId,
+    prompt: builtPrompt,
+    n: 1,
+    size: settings.size,
+    ...(settings.quality ? { quality: settings.quality } : {}),
+    ...(profile.sendResolutionAndRatio ? {
+      resolution: settings.resolution,
+      aspect_ratio: input.aspectRatio,
+    } : {}),
   };
-  const first = editPayload.data?.[0];
-  if (!first) {
-    throw new Error("图像编辑接口未返回结果");
+
+  let body: FormData | string;
+  if (edit) {
+    const form = new FormData();
+    for (const [key, value] of Object.entries(fields)) {
+      if (value != null) form.append(key, String(value));
+    }
+    input.references.forEach((ref, index) => {
+      const extension = ref.mimeType.split("/")[1] || "jpg";
+      form.append(
+        "image",
+        new Blob([new Uint8Array(ref.buffer)], { type: ref.mimeType }),
+        `ref-${index + 1}.${extension}`
+      );
+    });
+    body = form;
+  } else {
+    headers.set("Content-Type", "application/json");
+    body = JSON.stringify({
+      ...fields,
+      ...(input.references.length > 0 ? {
+        image: input.references.map((ref) => `data:${ref.mimeType};base64,${ref.buffer.toString("base64")}`),
+      } : {}),
+    });
   }
-  return resolveImageDataItem(first);
+
+  const endpoint = `/images/${edit ? "edits" : "generations"}`;
+  const res = await fetchAiResponse(`${v1}${endpoint}`, {
+    method: "POST",
+    headers,
+    body,
+    ...(input.signal ? { signal: input.signal } : {}),
+  });
+  if (!res.ok) {
+    throw new UpstreamHttpError(
+      res.status, `OpenAI 兼容接口调用失败 (${res.status}): ${await readErrorMessage(res)}`
+    );
+  }
+  return parseImagesEndpointResponse(res, {
+    endpoint,
+    modelId: input.modelId,
+    emptyMessage: edit ? "图像编辑接口未返回结果" : "OpenAI 兼容接口未返回图像结果",
+    signal: input.signal,
+  });
 }
 
 const NON_FALLBACK_STATUSES = new Set([401, 403, 429]);
@@ -598,6 +782,10 @@ export async function generateWithOpenAi(
     references: input.references,
   });
 
+  if (input.configuredImage) {
+    return generateWithImageModelProfile(v1, provider, input, builtPrompt, input.configuredImage);
+  }
+
   const preferChat = shouldPreferChatImageEndpoint(modelId);
 
   if (preferChat) {
@@ -607,7 +795,8 @@ export async function generateWithOpenAi(
         provider,
         modelId,
         builtPrompt,
-        input.references
+        input.references,
+        input.signal
       );
     } catch (chatErr) {
       if (
@@ -623,7 +812,8 @@ export async function generateWithOpenAi(
           modelId,
           builtPrompt,
           input.aspectRatio,
-          input.references
+          input.references,
+          input.signal
         );
       } catch {
         throw chatErr;
@@ -638,7 +828,8 @@ export async function generateWithOpenAi(
       modelId,
       builtPrompt,
       input.aspectRatio,
-      input.references
+      input.references,
+      input.signal
     );
   } catch (imgErr) {
     if (
@@ -653,7 +844,8 @@ export async function generateWithOpenAi(
         provider,
         modelId,
         builtPrompt,
-        input.references
+        input.references,
+        input.signal
       );
     } catch (chatErr) {
       const primaryMsg = imgErr instanceof Error ? imgErr.message : String(imgErr);

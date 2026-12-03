@@ -29,6 +29,8 @@ export async function GET(request: Request) {
       page,
       pageSize,
       mode,
+      groupId: url.searchParams.get("groupId") || undefined,
+      excludeGroupId: url.searchParams.get("excludeGroupId") || undefined,
     });
 
     return NextResponse.json(res);

@@ -1,5 +1,7 @@
 import type {
   AiAssistAction,
+  AppliedImageSettings,
+  ImageModelProfile,
   AiProviderCapability,
   AiProviderScope,
   AiProviderType,
@@ -19,12 +21,14 @@ export interface InputReferenceImage {
 }
 
 export interface DriverGenerateInput {
+  configuredImage?: { settings: AppliedImageSettings; profile: ImageModelProfile };
   modelId: string;
   mode: GenerationMode;
   prompt: string;
   negativePrompt?: string;
   aspectRatio?: string | null;
   references: InputReferenceImage[];
+  signal?: AbortSignal;
 }
 
 export interface DriverGenerateResult {
@@ -34,6 +38,7 @@ export interface DriverGenerateResult {
 }
 
 export interface DriverAssistInput {
+  workbenchContext?: string;
   action: AiAssistAction;
   modelId: string;
   prompt?: string;
@@ -52,6 +57,7 @@ export interface DriverAssistInput {
 }
 
 export interface DriverAssistResult {
+  referenceKeys?: string[];
   title?: string;
   category?: PromptCategory;
   promptZh: string;
@@ -73,6 +79,7 @@ export interface DriverProviderTestResult {
 }
 
 export interface DecryptedAiProvider {
+  imageModelProfiles?: Record<string, ImageModelProfile>;
   id: string;
   name: string;
   providerType: AiProviderType;
@@ -122,8 +129,11 @@ export const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
 
 export function formatAiError(err: unknown): string {
   if (err instanceof Error) {
-    if (err.name === "TimeoutError" || err.name === "AbortError") {
+    if (err.name === "TimeoutError") {
       return "请求上游 AI 接口超时，请稍后重试或检查网络连通性";
+    }
+    if (err.name === "AbortError") {
+      return "请求已中断或取消";
     }
     return err.message;
   }

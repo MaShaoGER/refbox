@@ -26,6 +26,12 @@ import type {
   UpdateAiProviderRequest,
 } from "@/types/api";
 import { api, errorMessage } from "@/hooks/api";
+import {
+  ImageModelProfileEditor,
+  parseProfileDrafts,
+  profileDraftsFromOverrides,
+  type ImageModelProfileDrafts,
+} from "./image-model-profile-editor";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -296,6 +302,7 @@ export function AiProviderDialog({
   const [isDefault, setIsDefault] = React.useState(false);
   const [isEnabled, setIsEnabled] = React.useState(true);
 
+  const [imageModelDrafts, setImageModelDrafts] = React.useState<ImageModelProfileDrafts>({});
   const [saving, setSaving] = React.useState(false);
   const [testing, setTesting] = React.useState(false);
   const [fetchingModels, setFetchingModels] = React.useState(false);
@@ -358,6 +365,7 @@ export function AiProviderDialog({
  setModelInput("");
     setRemoteModels([]);
  setRemoteSearch("");
+    setImageModelDrafts(profileDraftsFromOverrides(editing?.imageModelOverrides));
     if (editing) {
  const cap = editing.capability ?? "BOTH";
       setCapability(cap);
@@ -556,6 +564,9 @@ export function AiProviderDialog({
 
     setSaving(true);
     try {
+      const imageModelOverrides = providerType === "OPENAI_COMPAT" && capability !== "CHAT"
+        ? parseProfileDrafts(imageModelDrafts, models)
+        : undefined;
       if (isEdit && editing) {
         const payload: UpdateAiProviderRequest = {
           name: name.trim(),
@@ -563,6 +574,7 @@ export function AiProviderDialog({
           baseUrl: baseUrl.trim() || null,
           ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
           models,
+          imageModelOverrides,
           defaultModel: defaultModel || models[0] || null,
           isDefault,
           isEnabled,
@@ -580,6 +592,7 @@ export function AiProviderDialog({
           baseUrl: baseUrl.trim() || null,
           apiKey: apiKey.trim(),
           models,
+          imageModelOverrides,
           defaultModel: defaultModel || models[0] || null,
           isDefault,
           isEnabled,
@@ -1119,6 +1132,14 @@ export function AiProviderDialog({
                 />
               </div>
             </div>
+            {providerType === "OPENAI_COMPAT" && capability !== "CHAT" && (
+              <ImageModelProfileEditor
+                baseUrl={baseUrl}
+                models={models}
+                drafts={imageModelDrafts}
+                onChange={setImageModelDrafts}
+              />
+            )}
           </DialogBody>
 
           <DialogFooter>

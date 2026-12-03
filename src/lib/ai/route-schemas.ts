@@ -2,8 +2,10 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { handleRouteError, jsonError } from "@/lib/http";
 import { AiServiceError } from "./service";
+import { imageModelOverridesSchema, imageSettingsSchema } from "./image-model-profile-schema";
 
 export const createAiProviderSchema = z.object({
+  imageModelOverrides: imageModelOverridesSchema.optional(),
   name: z.string().trim().min(1, "请填写渠道名称").max(80),
   providerType: z.enum(["GEMINI", "OPENAI_COMPAT"]),
   capability: z.enum(["IMAGE", "CHAT", "BOTH"]).optional(),
@@ -16,6 +18,7 @@ export const createAiProviderSchema = z.object({
 });
 
 export const updateAiProviderSchema = z.object({
+  imageModelOverrides: imageModelOverridesSchema.optional(),
   name: z.string().trim().min(1, "渠道名称不能为空").max(80).optional(),
   capability: z.enum(["IMAGE", "CHAT", "BOTH"]).optional(),
   baseUrl: z.string().trim().max(500).nullable().optional(),
@@ -43,6 +46,9 @@ export const generateReferenceSchema = z.object({
 });
 
 export const generateJobSchema = z.object({
+  continuationJobId: z.string().trim().min(1).max(120).optional(),
+  startNewSeries: z.boolean().optional(),
+  imageSettings: imageSettingsSchema.optional(),
   providerId: z.string().trim().optional(),
   modelId: z.string().trim().max(120).optional(),
   mode: z.enum(["COMPOSE", "TEXT2IMG", "EDIT"]).optional(),
@@ -54,6 +60,7 @@ export const generateJobSchema = z.object({
   poseMediaId: z.string().trim().nullable().optional(),
   outfitMediaId: z.string().trim().nullable().optional(),
   sourceMediaId: z.string().trim().nullable().optional(),
+  async: z.boolean().optional(),
 });
 
 const targetPointSchema = z.object({
@@ -61,7 +68,22 @@ const targetPointSchema = z.object({
   y: z.number().min(0).max(1),
 });
 
+const workbenchAssistId = z.string().trim().min(1).max(120);
+
 export const aiAssistSchema = z.object({
+  workbench: z.object({
+    currentSeriesJobId: workbenchAssistId.optional(),
+    activeJobId: workbenchAssistId.optional(),
+    editTargetJobId: workbenchAssistId.optional(),
+    jobIds: z.array(workbenchAssistId).max(20),
+    readJobIds: z.array(workbenchAssistId).max(4),
+    referenceKeys: z.array(z.string().min(1).max(400)).max(8).optional(),
+    image: z.object({ jobId: workbenchAssistId, mediaId: workbenchAssistId }).optional(),
+    messages: z.array(z.object({
+      role: z.enum(["user", "assistant"]),
+      text: z.string().max(4000),
+    })).max(8),
+  }).optional(),
   action: z.enum(["enhance", "translate", "caption", "prepare"]),
   providerId: z.string().trim().optional(),
   modelId: z.string().trim().max(120).optional(),

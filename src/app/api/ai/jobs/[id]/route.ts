@@ -1,9 +1,26 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { handleAiRouteError } from "@/lib/ai/route-schemas";
-import { deleteUserGenerationJob } from "@/lib/ai/service";
+import { deleteUserGenerationJob, getUserGenerationJob } from "@/lib/ai/service";
 
 export const dynamic = "force-dynamic";
+
+export async function GET(
+  _request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const auth = await requireUser();
+    if (auth.error) return auth.error;
+
+    const { id } = await context.params;
+    const res = getUserGenerationJob(auth.user, id);
+
+    return NextResponse.json(res);
+  } catch (err) {
+    return handleAiRouteError(err);
+  }
+}
 
 export async function DELETE(
   _request: Request,

@@ -33,6 +33,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { VISIBILITY_META } from "@/components/labels";
 import { api, errorMessage } from "@/hooks/api";
+import { submitAndPollGenerationJob } from "@/hooks/ai-generation";
 import { cn } from "@/lib/utils";
 import {
   VISIBILITIES,
@@ -92,6 +93,7 @@ function MaterialForm() {
   const fileInput = React.useRef<HTMLInputElement>(null);
   const localUrlRef = React.useRef<string | null>(null);
   const assistAbortRef = React.useRef<AbortController | null>(null);
+  const generateAbortRef = React.useRef<AbortController | null>(null);
   const splitRef = React.useRef<HTMLDivElement | null>(null);
   const inputBoxRef = React.useRef<HTMLDivElement | null>(null);
   const previewBoxRef = React.useRef<HTMLDivElement | null>(null);
@@ -112,6 +114,7 @@ function MaterialForm() {
     return () => {
       revokeLocalUrl();
       assistAbortRef.current?.abort();
+      generateAbortRef.current?.abort();
     };
   }, [revokeLocalUrl]);
 
@@ -395,36 +398,50 @@ function MaterialForm() {
           };
         }
       }
-      const { job } = await api<GenerateImageResponse>("/api/ai/generate", {
-        method: "POST",
-        json: {
-          prompt: seedPrompt,
-          negativePrompt: draft.negativePrompt.trim(),
-          aspectRatio: ratio || null,
-          mode: refForGen ? "COMPOSE" : "TEXT2IMG",
-          references: refForGen
-            ? [
-                {
-                  mediaId: refForGen.asset.id,
-                  promptId: refForGen.promptId,
-                  roleKey:
-                    extractMode === "PERSON"
-                      ? "subject"
-                      : extractMode === "OBJECT"
-                        ? "custom"
-                        : "custom",
-                  roleLabel:
-                    extractMode === "PERSON"
-                      ? "主体人物"
-                      : extractMode === "OBJECT"
-                        ? "主体物体"
-                        : "视觉参考",
-                },
-              ]
-            : [],
-        },
-      });
-      setJob(job);
+      generateAbortRef.current?.abort();
+      const controller = new AbortController();
+      generateAbortRef.current = controller;
+      try {
+        const { job } = await submitAndPollGenerationJob(
+          {
+            prompt: seedPrompt,
+            negativePrompt: draft.negativePrompt.trim(),
+            aspectRatio: ratio || null,
+            mode: refForGen ? "COMPOSE" : "TEXT2IMG",
+            references: refForGen
+              ? [
+                  {
+                    mediaId: refForGen.asset.id,
+                    promptId: refForGen.promptId,
+                    roleKey:
+                      extractMode === "PERSON"
+                        ? "subject"
+                        : extractMode === "OBJECT"
+                          ? "custom"
+                          : "custom",
+                    roleLabel:
+                      extractMode === "PERSON"
+                        ? "主体人物"
+                        : extractMode === "OBJECT"
+                          ? "主体物体"
+                          : "视觉参考",
+                  },
+                ]
+              : [],
+          },
+          { signal: controller.signal }
+        );
+        setJob(job);
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") {
+          return;
+        }
+        throw err;
+      } finally {
+        if (generateAbortRef.current === controller) {
+          generateAbortRef.current = null;
+        }
+      }
     });
 
   const save = () => void run("save", async () => {

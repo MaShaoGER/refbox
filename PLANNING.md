@@ -115,6 +115,23 @@
 - **现状**：`src/components/profile/personal-access-tokens.tsx` 中的「新建访问令牌」弹窗直接在 `<DialogContent>` 下放置 `<form>`，未使用 `<DialogBody>`（`flex-1 overflow-y-auto`）和 `min-h-0 flex-1` 弹性容器；当权限作用域较多或屏幕高度较小时，底部「生成令牌」按钮被裁切且无法滚动。
 - **改进方向**：将表单拆分为 `<form className="flex min-h-0 flex-1 flex-col">` 包裹 `<DialogHeader>`、`<DialogBody>`（滚动区域）和 `<DialogFooter>`（固定底栏），并同步排查全站其余 `<DialogContent>` 弹窗是否存在同类缺 `<DialogBody>` 导致无法滚动的问题。
 
+### 11. 生图工作台的生成链、分支与多候选（待办）
+
+- **现状**　工作台已支持「继续 AI 改图」，并能根据基准图把编辑结果归入同一组历史。结果区还需要呈现每张图的直接来源和后续分支。当前生图请求只保存供应商返回的第一张图。
+- **优先实现生成链和分支**　在现有结果区展示可点击的生成记录，能看到当前图基于哪张图生成，并从任意已有成图继续改图。同一张图可以分别尝试换背景和换服装，两个结果都能回到各自的起点。继续使用工作台现有的人物、服装、姿势等参考槽。
+- **收起对话的生成记录侧栏**（已完成）　「当前多轮／历史生成」面板默认收起，留出更多对话空间。需要查轮次、参数或参考图时，用户可手动展开。
+- **随后支持多候选**　一次任务返回的多张图归在同一轮，保留已经成功的候选并标出失败项。用户可选择主图，从任一候选继续改图或收录。先用 Midjourney 一次返回四张的场景验证，再开放工作台的生成数量设置。
+- **参数和参考图可回放**　后台配置渠道能力，工作台选择本次参数。每轮保存实际采用的渠道、模型、提示词、比例、像素尺寸、分辨率、质量及参考图引用。重新生成前，如果历史参考图缺失或模型参数已变更，提示用户确认后再提交。
+- **参考**　[infinite-canvas 节点操作手册](https://github.com/basketikun/infinite-canvas/blob/a848b46/apps/docs/content/docs/canvas/canvas-node-manual.mdx) · [批次候选与失败状态实现](https://github.com/basketikun/infinite-canvas/blob/a848b46/packages/workbench/src/pages/canvas/hooks/use-node-generation.ts#L434)
+
+### 12. 生图请求超时限制取消与长耗时生成适配（已完成）
+- **现状**：
+  - `src/lib/ai/openai-driver.ts` 与 `src/lib/ai/gemini-driver.ts` 中的生图及图像编辑请求目前硬编码了 `AbortSignal.timeout(120_000)`（120 秒）等超时限制。
+  - 实际使用中（尤其是多图编辑、高分辨率生图或上游中转站排队时），单次任务耗时经常超过 1 分钟（如实测上游任务耗时 1m 25s 已结算扣费，但接口返回空结果或前端报错 `图像编辑接口未返回结果`），长耗时场景下极易触发超时失败。
+- **改进方向**：
+  - **取消生图硬编码超时**：移除 `openai-driver.ts` 与 `gemini-driver.ts` 中图像生成/编辑请求的硬编码 `AbortSignal.timeout` 限制（默认不设超时限制，仅保留外部主动取消信号）。
+  - **异步任务解耦与网关超时规避**：依托服务端后台任务机制（`/api/ai/jobs`）执行生图调用并由前端轮询状态，避免长耗时请求触发 Nginx / Cloudflare（100s）等反代网关超时；同步完善上游返回空 `data` 时的详细日志与错误提示。
+
 ---
 
 ## 四、架构优化与长期治理清单

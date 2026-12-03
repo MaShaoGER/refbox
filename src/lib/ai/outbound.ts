@@ -81,7 +81,11 @@ const lookupPublicAddress: LookupFunction = (hostname, options, callback) => {
   }, (error: Error) => callback(error, []));
 };
 
-const dispatcher = new Agent({ connect: { lookup: lookupPublicAddress } });
+const dispatcher = new Agent({
+  connect: { lookup: lookupPublicAddress },
+  headersTimeout: 0,
+  bodyTimeout: 0,
+});
 
 function parsePublicHttpsUrl(value: string): URL {
   const url = new URL(value);

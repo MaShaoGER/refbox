@@ -146,6 +146,15 @@ export function buildOpenApiSpec(serverUrl: string) {
             prompt: { type: "string" },
             negativePrompt: { type: "string" },
             aspectRatio: { type: ["string", "null"] },
+            imageSettings: {
+              type: "object",
+              description: "仅用于已配置生图参数的渠道模型，可用选项随模型变化",
+              additionalProperties: false,
+              properties: {
+                resolution: { type: "string", maxLength: 24 },
+                quality: { type: "string", maxLength: 32 },
+              },
+            },
             subjectMediaId: { type: ["string", "null"] },
             poseMediaId: { type: ["string", "null"] },
             outfitMediaId: { type: ["string", "null"] },

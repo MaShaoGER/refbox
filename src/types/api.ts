@@ -625,7 +625,37 @@ export type GenerationMode = "COMPOSE" | "TEXT2IMG" | "EDIT";
 export type GenerationJobStatus = "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED";
 export type AiAssistAction = "enhance" | "translate" | "caption" | "prepare";
 
+export interface ImageModelSize {
+  resolution: string;
+  aspectRatio: string;
+  size: string;
+}
+
+export interface ImageModelProfile {
+  sizes: ImageModelSize[];
+  defaultResolution: string;
+  defaultAspectRatio: string;
+  qualities: string[];
+  defaultQuality?: string;
+  maxReferences: number;
+  referenceMode: "edit" | "generation";
+  sendResolutionAndRatio: boolean;
+}
+
+export type ImageModelOverrides = Record<string, ImageModelProfile | null>;
+
+export interface ImageGenerationSettings {
+  resolution?: string;
+  quality?: string;
+}
+
+export interface AppliedImageSettings extends ImageGenerationSettings {
+  size: string;
+  resolution: string;
+}
+
 export interface AiProviderDTO {
+  imageModelOverrides?: ImageModelOverrides;
   id: string;
   name: string;
   providerType: AiProviderType;
@@ -648,6 +678,7 @@ export interface AiProviderDTO {
 }
 
 export interface AvailableAiProviderOption {
+  imageModelProfiles?: Record<string, ImageModelProfile>;
   id: string;
   name: string;
   providerType: AiProviderType;
@@ -668,6 +699,7 @@ export interface UserQuotaSummary {
 }
 
 export interface CreateAiProviderRequest {
+  imageModelOverrides?: ImageModelOverrides;
   name: string;
   providerType: AiProviderType;
   capability?: AiProviderCapability;
@@ -680,6 +712,7 @@ export interface CreateAiProviderRequest {
 }
 
 export interface UpdateAiProviderRequest {
+  imageModelOverrides?: ImageModelOverrides;
   name?: string;
   capability?: AiProviderCapability;
   baseUrl?: string | null;
@@ -733,6 +766,9 @@ export interface GenerationReferenceDTO {
 }
 
 export interface GenerateImageRequest {
+  continuationJobId?: string;
+  startNewSeries?: boolean;
+  imageSettings?: ImageGenerationSettings;
   providerId?: string;
   modelId?: string;
   mode?: GenerationMode;
@@ -744,9 +780,12 @@ export interface GenerateImageRequest {
   poseMediaId?: string | null;
   outfitMediaId?: string | null;
   sourceMediaId?: string | null;
+  async?: boolean;
 }
 
 export interface GenerationJobDTO {
+  groupId: string;
+  imageSettings?: AppliedImageSettings;
   id: string;
   userId: string;
   providerId: string | null;
@@ -837,7 +876,19 @@ export interface AssistExistingFields {
   tags?: string[];
 }
 
+export interface WorkbenchAssistContext {
+  currentSeriesJobId?: string;
+  activeJobId?: string;
+  editTargetJobId?: string;
+  jobIds: string[];
+  readJobIds: string[];
+  image?: { jobId: string; mediaId: string };
+  referenceKeys?: string[];
+  messages: Array<{ role: "user" | "assistant"; text: string }>;
+}
+
 export interface AiAssistRequest {
+  workbench?: WorkbenchAssistContext;
   action: AiAssistAction;
   providerId?: string;
   modelId?: string;
@@ -855,6 +906,7 @@ export interface AiAssistRequest {
 }
 
 export interface AiAssistResponse {
+  workbenchReferences?: GenerationReferenceDTO[];
   title?: string;
   category?: PromptCategory;
   promptZh: string;

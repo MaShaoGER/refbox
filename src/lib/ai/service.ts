@@ -15,7 +15,7 @@ import {
   users,
 } from "@/db/schema";
 import { logAudit } from "@/lib/auth";
-import { withOperationLimit } from "@/lib/http";
+import { acquireOperationSlot, withOperationLimit } from "@/lib/http";
 import {
   decryptSecret,
   encryptSecret,
@@ -40,6 +40,10 @@ import type {
   AiAssistStreamEvent,
   AiProviderCapability,
   AiProviderDTO,
+  AppliedImageSettings,
+  ImageModelOverrides,
+  ImageModelProfile,
+  ImageGenerationSettings,
   AiProviderScope,
   AiProviderTask,
   AiProviderType,
@@ -61,8 +65,10 @@ import type {
   TestAiProviderRequest,
   UpdateAiProviderRequest,
   UserQuotaSummary,
+  WorkbenchAssistContext,
 } from "@/types/api";
 import { DEFAULT_DAILY_AI_QUOTA } from "@/types/api";
+import { mentionedWorkbenchRounds, workbenchReferenceKey } from "./workbench-reference";
 import { getReferenceRolePreset } from "./reference-presets";
 import { extractPartialInsightFromStream } from "./prompt-builder";
 import {
@@ -80,6 +86,8 @@ import {
   normalizeOpenAiBaseUrl,
   testOpenAiConnection,
 } from "./openai-driver";
+import { getImageModelPreset, pickImageSize } from "./image-model-profiles";
+import { imageModelOverridesSchema } from "./image-model-profile-schema";
 import {
   formatAiError,
   GEMINI_CHAT_MODELS,
@@ -90,6 +98,7 @@ import {
   OPENAI_RECOMMENDED_MODELS,
   type DecryptedAiProvider,
   type DriverAssistResult,
+  type DriverGenerateInput,
   type DriverProviderTestResult,
   type InputReferenceImage,
 } from "./types";
@@ -206,6 +215,44 @@ function checkProviderModel(provider: DecryptedAiProvider, modelId: string): voi
   }
 }
 
+function readImageModelOverrides(raw: string | null): ImageModelOverrides {
+  if (!raw) return {};
+  try {
+    const parsed = imageModelOverridesSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : {};
+  } catch {
+    return {};
+  }
+}
+
+function imageModelProfilesForProvider(row: AiProviderRow, models: string[]) {
+  if (row.providerType !== "OPENAI_COMPAT" || row.capability === "CHAT") return undefined;
+  const overrides = readImageModelOverrides(row.imageModelOverridesJson);
+  const profiles: Array<[string, ImageModelProfile]> = [];
+  for (const model of models) {
+    const profile = Object.hasOwn(overrides, model)
+      ? overrides[model]
+      : getImageModelPreset(row.baseUrl, model);
+    if (profile) profiles.push([model, profile]);
+  }
+  return profiles.length > 0 ? Object.fromEntries(profiles) : undefined;
+}
+
+function serializeImageModelOverrides(
+  overrides: ImageModelOverrides,
+  models: string[],
+  providerType: AiProviderType,
+  capability: AiProviderCapability
+): string | null {
+  if (providerType !== "OPENAI_COMPAT" || capability === "CHAT") return null;
+  const parsed = imageModelOverridesSchema.safeParse(overrides);
+  if (!parsed.success) {
+    throw new AiServiceError("生图模型参数配置有误", 400, "INVALID_IMAGE_MODEL_PROFILE");
+  }
+  const entries = Object.entries(parsed.data).filter(([model]) => models.includes(model));
+  return entries.length > 0 ? JSON.stringify(Object.fromEntries(entries)) : null;
+}
+
 export function decryptAiProvider(row: AiProviderRow): DecryptedAiProvider {
   const capability = row.capability ?? "BOTH";
   const apiKey = decryptSecret(row.apiKeyEncrypted);
@@ -218,6 +265,7 @@ export function decryptAiProvider(row: AiProviderRow): DecryptedAiProvider {
     apiKey,
     models,
     defaultModel: row.defaultModel || models[0] || null,
+    imageModelProfiles: imageModelProfilesForProvider(row, models),
     capability,
     scope: row.scope,
     ownerId: row.ownerId ?? null,
@@ -263,6 +311,7 @@ export function toAiProviderDTO(
     providerType: row.providerType,
     baseUrl: row.baseUrl ?? null,
     apiKeyMasked: masked,
+    imageModelOverrides: readImageModelOverrides(row.imageModelOverridesJson),
     hasApiKey,
     models,
     defaultModel: row.defaultModel ?? models[0] ?? null,
@@ -393,6 +442,7 @@ export function listAvailableProvidersForUser(
       models,
       defaultModel: row.defaultModel ?? models[0] ?? null,
       isDefault: row.isDefault,
+      imageModelProfiles: imageModelProfilesForProvider(row, models),
     };
   });
 }
@@ -502,6 +552,9 @@ export function createAiProvider(params: {
       ? params.input.defaultModel.trim()
       : models[0] ?? null;
 
+  const imageModelOverridesJson = serializeImageModelOverrides(
+    params.input.imageModelOverrides ?? {}, models, params.input.providerType, capability
+  );
   const isEnabled = params.input.isDefault ? true : params.input.isEnabled !== false;
   const isDefault = Boolean(params.input.isDefault);
   const id = generateId();
@@ -547,6 +600,7 @@ export function createAiProvider(params: {
         baseUrl,
         apiKeyEncrypted: encrypted,
         modelsJson: JSON.stringify(models),
+        imageModelOverridesJson,
         defaultModel,
         capability,
         scope: params.scope,
@@ -612,6 +666,14 @@ export function updateAiProvider(params: {
           nextCapability
         );
 
+  const nextImageModelOverridesJson = params.input.imageModelOverrides !== undefined
+    || params.input.models !== undefined || nextCapability !== existing.capability
+    ? serializeImageModelOverrides(
+      params.input.imageModelOverrides ?? readImageModelOverrides(existing.imageModelOverridesJson),
+      nextModels, existing.providerType, nextCapability
+    )
+    : existing.imageModelOverridesJson;
+
   let nextDefaultModel = existing.defaultModel;
   if (params.input.defaultModel !== undefined) {
     const trimmed = params.input.defaultModel?.trim() || "";
@@ -661,6 +723,7 @@ export function updateAiProvider(params: {
         baseUrl: nextBaseUrl,
         apiKeyEncrypted: nextApiKeyEncrypted,
         modelsJson: JSON.stringify(nextModels),
+        imageModelOverridesJson: nextImageModelOverridesJson,
         defaultModel: nextDefaultModel,
         capability: nextCapability,
         isDefault: nextIsDefault,
@@ -1139,12 +1202,15 @@ export function hydrateGenerationJobs(rows: GenerationJobRow[]): GenerationJobDT
     let providerScope: AiProviderScope | null = r.providerId
       ? (providerMap.get(r.providerId)?.scope ?? null)
       : null;
+    let imageSettings: AppliedImageSettings | undefined;
     if (r.paramsJson) {
       try {
         const parsed = JSON.parse(r.paramsJson) as {
           providerName?: string;
           providerScope?: AiProviderScope;
+          imageSettings?: AppliedImageSettings;
         };
+        imageSettings = parsed.imageSettings;
         if (!providerName && parsed.providerName) providerName = parsed.providerName;
         if (!providerScope && parsed.providerScope) providerScope = parsed.providerScope;
       } catch {
@@ -1169,6 +1235,7 @@ export function hydrateGenerationJobs(rows: GenerationJobRow[]): GenerationJobDT
     return {
       id: r.id,
       userId: r.userId,
+      groupId: r.groupId ?? r.id,
       providerId: r.providerId ?? null,
       providerName,
       providerScope,
@@ -1177,6 +1244,7 @@ export function hydrateGenerationJobs(rows: GenerationJobRow[]): GenerationJobDT
       prompt: r.prompt,
       negativePrompt: r.negativePrompt,
       aspectRatio: r.aspectRatio ?? null,
+      imageSettings,
       references: hydratedRefs,
       subjectMediaId: r.subjectMediaId ?? null,
       subjectMedia: r.subjectMediaId ? (mediaMap.get(r.subjectMediaId) ?? null) : null,
@@ -1197,15 +1265,62 @@ export function hydrateGenerationJobs(rows: GenerationJobRow[]): GenerationJobDT
   });
 }
 
-export async function runGenerationJob(params: {
+function resolveImageGenerationOptions(
+  provider: DecryptedAiProvider,
+  modelId: string,
+  referenceCount: number,
+  aspectRatio?: string | null,
+  options?: ImageGenerationSettings
+): (NonNullable<DriverGenerateInput["configuredImage"]> & { aspectRatio: string }) | undefined {
+  const profiles = provider.imageModelProfiles;
+  const profile = profiles && Object.hasOwn(profiles, modelId) ? profiles[modelId] : undefined;
+  const { resolution, quality } = options ?? {};
+  if (!profile) {
+    if (resolution || quality) {
+      throw new AiServiceError("此模型未配置分辨率或质量选项", 400, "IMAGE_SETTINGS_UNAVAILABLE");
+    }
+    return undefined;
+  }
+  if (referenceCount > profile.maxReferences) {
+    const message = profile.maxReferences === 0
+      ? "此模型不支持参考图"
+      : `此模型最多支持 ${profile.maxReferences} 张参考图`;
+    throw new AiServiceError(message, 400, "MODEL_REFERENCE_LIMIT");
+  }
+  const selected = pickImageSize(profile, aspectRatio, resolution);
+  if ((aspectRatio && selected.aspectRatio !== aspectRatio) || (resolution && selected.resolution !== resolution)) {
+    throw new AiServiceError("此模型不支持所选分辨率和比例组合", 400, "INVALID_IMAGE_SIZE_OPTION");
+  }
+  if (quality && !profile.qualities.includes(quality)) {
+    throw new AiServiceError("此模型不支持所选质量", 400, "INVALID_IMAGE_QUALITY");
+  }
+  return {
+    profile,
+    aspectRatio: selected.aspectRatio,
+    settings: {
+      size: selected.size,
+      resolution: selected.resolution,
+      quality: quality ?? profile.defaultQuality,
+    },
+  };
+}
+
+interface PreparedGenerationJob {
+  jobId: string;
+  job: GenerationJobDTO;
+  quota: UserQuotaSummary;
+  execute: () => Promise<GenerateImageResponse>;
+}
+
+async function prepareGenerationJob(params: {
   user: SafeUser;
   input: GenerateImageRequest;
   ipAddress?: string | null;
-}): Promise<GenerateImageResponse> {
+}): Promise<PreparedGenerationJob> {
   const { user, input } = params;
   const promptText = (input.prompt ?? "").trim();
   const negativePrompt = (input.negativePrompt ?? "").trim();
-  const aspectRatio = input.aspectRatio?.trim() || null;
+  let aspectRatio = input.aspectRatio?.trim() || null;
 
   if (!promptText) {
     throw new AiServiceError("请输入画面提示词", 400, "PROMPT_REQUIRED");
@@ -1267,6 +1382,16 @@ export async function runGenerationJob(params: {
     (provider.providerType === "GEMINI" ? "gemini-2.5-flash-image" : "gpt-image-1");
   checkProviderModel(provider, modelId);
 
+  const configuredImage = resolveImageGenerationOptions(
+    provider, modelId, normalizedRefs.length, aspectRatio, input.imageSettings
+  );
+  if (configuredImage) aspectRatio = configuredImage.aspectRatio;
+
+  const continuation = input.continuationJobId ? getOwnedGenerationSeries(user.id, input.continuationJobId) : undefined;
+  if (input.continuationJobId && !continuation) {
+    throw new AiServiceError("当前生成已不存在，请重新开始一组生成", 404, "GENERATION_SERIES_NOT_FOUND");
+  }
+
   // Load all dynamic reference images with RBAC check
   const references: InputReferenceImage[] = [];
   for (const ref of normalizedRefs) {
@@ -1283,10 +1408,11 @@ export async function runGenerationJob(params: {
     providerScope: provider.scope,
     providerType: provider.providerType,
     references: normalizedRefs,
+    imageSettings: configuredImage?.settings,
   });
 
   getSqlite().transaction(() => {
-    const previousTurn = sourceMediaId ? db.select({
+    const previousTurn = sourceMediaId && !continuation && !input.startNewSeries ? db.select({
       id: generationJobs.id, groupId: generationJobs.groupId,
     }).from(generationJobs).where(and(
       eq(generationJobs.userId, user.id),
@@ -1298,7 +1424,7 @@ export async function runGenerationJob(params: {
       .values({
         id: jobId,
         userId: user.id,
-        groupId: previousTurn?.groupId ?? previousTurn?.id ?? jobId,
+        groupId: continuation ?? previousTurn?.groupId ?? previousTurn?.id ?? jobId,
         providerId: provider.id,
         modelId,
         mode: effectiveMode,
@@ -1320,88 +1446,172 @@ export async function runGenerationJob(params: {
       .run();
   }).immediate();
 
+  const initialRow = db
+    .select()
+    .from(generationJobs)
+    .where(eq(generationJobs.id, jobId))
+    .get();
+  if (!initialRow) throw new AiServiceError("创建生成任务失败", 500, "JOB_MISSING");
+
+  const quota = getUserQuotaSummary(user);
+
+  const execute = async (): Promise<GenerateImageResponse> => {
+    try {
+      const driverResult =
+        provider.providerType === "GEMINI"
+          ? await generateWithGemini(provider, {
+              modelId,
+              mode: effectiveMode,
+              prompt: promptText,
+              negativePrompt,
+              aspectRatio,
+              references,
+            })
+          : await generateWithOpenAi(provider, {
+              modelId,
+              mode: effectiveMode,
+              prompt: promptText,
+              negativePrompt,
+              aspectRatio,
+              references,
+              configuredImage,
+            });
+
+      const savedAsset = await saveGeneratedMediaAsset({
+        rawBuffer: driverResult.imageBuffer,
+        ownerId: user.id,
+      });
+
+      const completedAt = Date.now();
+      const durationMs = completedAt - startedAt;
+
+      db.update(generationJobs)
+        .set({
+          outputMediaId: savedAsset.id,
+          status: "SUCCEEDED",
+          durationMs,
+          completedAt,
+        })
+        .where(eq(generationJobs.id, jobId))
+        .run();
+
+      logAudit({
+        actorId: user.id,
+        action: "ai.generate",
+        targetType: "generation_job",
+        targetId: jobId,
+        detail: {
+          mode: effectiveMode,
+          referenceCount: normalizedRefs.length,
+          providerName: provider.name,
+          providerScope: provider.scope,
+          modelId,
+          durationMs,
+          outputMediaId: savedAsset.id,
+        },
+        ipAddress: params.ipAddress,
+      });
+
+      const row = db
+        .select()
+        .from(generationJobs)
+        .where(eq(generationJobs.id, jobId))
+        .get();
+      if (!row) throw new AiServiceError("读取生成任务失败", 500, "JOB_MISSING");
+
+      return {
+        job: hydrateGenerationJobs([row])[0],
+        quota: getUserQuotaSummary(user),
+      };
+    } catch (err) {
+      const completedAt = Date.now();
+      const errMsg = formatAiError(err);
+      db.update(generationJobs)
+        .set({
+          status: "FAILED",
+          errorMessage: errMsg.slice(0, 1000),
+          durationMs: completedAt - startedAt,
+          completedAt,
+        })
+        .where(eq(generationJobs.id, jobId))
+        .run();
+
+      if (err instanceof AiServiceError) throw err;
+      throw new AiServiceError(errMsg, 502, "GENERATION_FAILED");
+    }
+  };
+
+  return {
+    jobId,
+    job: hydrateGenerationJobs([initialRow])[0],
+    quota,
+    execute,
+  };
+}
+
+export async function runGenerationJob(params: {
+  user: SafeUser;
+  input: GenerateImageRequest;
+  ipAddress?: string | null;
+}): Promise<GenerateImageResponse> {
+  const prepared = await prepareGenerationJob(params);
+  return prepared.execute();
+}
+
+export async function startGenerationJob(params: {
+  user: SafeUser;
+  input: GenerateImageRequest;
+  ipAddress?: string | null;
+}): Promise<GenerateImageResponse> {
+  const release = acquireOperationSlot("ai");
+  let prepared: PreparedGenerationJob;
   try {
-    const driverResult =
-      provider.providerType === "GEMINI"
-        ? await generateWithGemini(provider, {
-            modelId,
-            mode: effectiveMode,
-            prompt: promptText,
-            negativePrompt,
-            aspectRatio,
-            references,
-          })
-        : await generateWithOpenAi(provider, {
-            modelId,
-            mode: effectiveMode,
-            prompt: promptText,
-            negativePrompt,
-            aspectRatio,
-            references,
-          });
-
-    const savedAsset = await saveGeneratedMediaAsset({
-      rawBuffer: driverResult.imageBuffer,
-      ownerId: user.id,
-    });
-
-    const completedAt = Date.now();
-    const durationMs = completedAt - startedAt;
-
-    db.update(generationJobs)
-      .set({
-        outputMediaId: savedAsset.id,
-        status: "SUCCEEDED",
-        durationMs,
-        completedAt,
-      })
-      .where(eq(generationJobs.id, jobId))
-      .run();
-
-    logAudit({
-      actorId: user.id,
-      action: "ai.generate",
-      targetType: "generation_job",
-      targetId: jobId,
-      detail: {
-        mode: effectiveMode,
-        referenceCount: normalizedRefs.length,
-        providerName: provider.name,
-        providerScope: provider.scope,
-        modelId,
-        durationMs,
-        outputMediaId: savedAsset.id,
-      },
-      ipAddress: params.ipAddress,
-    });
-
-    const row = db
-      .select()
-      .from(generationJobs)
-      .where(eq(generationJobs.id, jobId))
-      .get();
-    if (!row) throw new AiServiceError("读取生成任务失败", 500, "JOB_MISSING");
-
-    return {
-      job: hydrateGenerationJobs([row])[0],
-      quota: getUserQuotaSummary(user),
-    };
+    prepared = await prepareGenerationJob(params);
   } catch (err) {
-    const completedAt = Date.now();
-    const errMsg = formatAiError(err);
-    db.update(generationJobs)
-      .set({
-        status: "FAILED",
-        errorMessage: errMsg.slice(0, 1000),
-        durationMs: completedAt - startedAt,
-        completedAt,
-      })
-      .where(eq(generationJobs.id, jobId))
-      .run();
-
-    if (err instanceof AiServiceError) throw err;
-    throw new AiServiceError(errMsg, 502, "GENERATION_FAILED");
+    release();
+    throw err;
   }
+
+  void prepared
+    .execute()
+    .catch((err) => {
+      console.error("[RefBox AI] Async generation job failed", prepared.jobId, err);
+    })
+    .finally(() => {
+      release();
+    });
+
+  return {
+    job: prepared.job,
+    quota: prepared.quota,
+  };
+}
+
+export function getUserGenerationJob(
+  user: SafeUser,
+  jobId: string
+): GenerateImageResponse {
+  const db = getDb();
+  const row = db
+    .select()
+    .from(generationJobs)
+    .where(eq(generationJobs.id, jobId))
+    .get();
+  if (!row || (row.userId !== user.id && user.role !== "ADMIN")) {
+    throw new AiServiceError("生成任务不存在", 404, "NOT_FOUND");
+  }
+  return {
+    job: hydrateGenerationJobs([row])[0],
+    quota: getUserQuotaSummary(user),
+  };
+}
+
+function getOwnedGenerationSeries(userId: string, jobId: string): string | undefined {
+  return getDb().select({
+    groupId: sql<string>`coalesce(${generationJobs.groupId}, ${generationJobs.id})`,
+  }).from(generationJobs).where(and(
+    eq(generationJobs.userId, userId), eq(generationJobs.id, jobId),
+  )).get()?.groupId;
 }
 
 export function listUserGenerationJobs(params: {
@@ -1409,17 +1619,20 @@ export function listUserGenerationJobs(params: {
   page?: number;
   pageSize?: number;
   mode?: GenerationMode;
+  groupId?: string;
+  excludeGroupId?: string;
 }): GenerationJobsListResponse {
   const db = getDb();
   const page = Math.max(1, params.page ?? 1);
   const pageSize = Math.min(50, Math.max(1, params.pageSize ?? 16));
 
-  const whereClause = params.mode
-    ? and(
-        eq(generationJobs.userId, params.userId),
-        eq(generationJobs.mode, params.mode)
-      )
-    : eq(generationJobs.userId, params.userId);
+  const group = sql<string>`coalesce(${generationJobs.groupId}, ${generationJobs.id})`;
+  const whereClause = and(
+    eq(generationJobs.userId, params.userId),
+    params.mode ? eq(generationJobs.mode, params.mode) : undefined,
+    params.groupId ? eq(group, params.groupId) : undefined,
+    params.excludeGroupId ? ne(group, params.excludeGroupId) : undefined,
+  );
 
   const totalRow = db
     .select({ count: sql<number>`count(*)` })
@@ -1433,7 +1646,7 @@ export function listUserGenerationJobs(params: {
     .select()
     .from(generationJobs)
     .where(whereClause)
-    .orderBy(desc(generationJobs.createdAt))
+    .orderBy(desc(generationJobs.createdAt), desc(generationJobs.id))
     .limit(pageSize)
     .offset((page - 1) * pageSize)
     .all();
@@ -1512,6 +1725,168 @@ async function resolveAssistImageInput(
     return { buffer, mimeType };
   }
   return undefined;
+}
+
+export function readWorkbenchAssistHistory(
+  user: SafeUser,
+  input: WorkbenchAssistContext,
+  message: string,
+) {
+  const indexedIds = new Set(input.jobIds);
+  const detailedIds = new Set([
+    ...input.readJobIds,
+    input.activeJobId,
+    input.editTargetJobId,
+    input.image?.jobId,
+  ].filter((id): id is string => Boolean(id)));
+  const jobIds = [...new Set([...indexedIds, ...detailedIds])];
+  const mentioned = mentionedWorkbenchRounds(message);
+
+  const groupId = input.currentSeriesJobId
+    ? getOwnedGenerationSeries(user.id, input.currentSeriesJobId)
+    : undefined;
+  const records = jobIds.length || (groupId && mentioned.length)
+    ? getSqlite().prepare(`
+        WITH numbered AS (
+          SELECT id, row_number() OVER (ORDER BY created_at, id) AS round
+          FROM generation_jobs WHERE user_id = @userId AND coalesce(group_id, id) = @groupId
+        )
+        SELECT j.id, numbered.round
+        FROM generation_jobs AS j LEFT JOIN numbered ON numbered.id = j.id
+        WHERE j.user_id = @userId AND (
+          j.id IN (${jobIds.map((_, i) => `@job${i}`).join(",") || "NULL"})
+          OR numbered.round IN (${mentioned.map((_, i) => `@round${i}`).join(",") || "NULL"})
+        )
+        ORDER BY j.created_at, j.id
+      `).all({
+        userId: user.id, groupId: groupId ?? null,
+        ...Object.fromEntries(jobIds.map((id, i) => [`job${i}`, id])),
+        ...Object.fromEntries(mentioned.map((round, i) => [`round${i}`, round])),
+      }) as Array<{ id: string; round: number | null }>
+    : [];
+  const roundById = new Map(records.flatMap(({ id, round }) => round === null ? [] : [[id, round] as const]));
+  const scopeForId = (id: string) => {
+    const round = roundById.get(id);
+    return round === undefined ? { jobId: id, scope: "history" } : { jobId: id, scope: "current", round };
+  };
+  for (const { id, round } of records) {
+    if (round !== null && mentioned.includes(round)) detailedIds.add(id);
+  }
+
+  const referenceChoices = new Map<string, GenerationReferenceDTO>();
+  const readIds = records.filter(({ id }) => detailedIds.has(id)).map(({ id }) => id);
+  const db = getDb();
+  const rows = readIds.length
+    ? db.select().from(generationJobs).where(and(
+        eq(generationJobs.userId, user.id), inArray(generationJobs.id, readIds)
+      )).all()
+    : [];
+  const rowsById = new Map(rows.map((row) => [row.id, row]));
+  const storedRefs = new Map(rows.map((row) => [row.id, extractStoredReferences(row)]));
+  const mediaIds = [...new Set(rows.flatMap((row) => [
+    ...(storedRefs.get(row.id) ?? []).map((ref) => ref.mediaId),
+    ...(row.outputMediaId ? [row.outputMediaId] : []),
+  ]))];
+  const readable = new Set(mediaIds.length
+    ? db.select().from(mediaAssets).where(inArray(mediaAssets.id, mediaIds)).all()
+        .filter((asset) => canViewMedia(user, asset)).map((asset) => asset.id)
+    : []);
+  const describeMedia = (id: string | null) => id
+    ? { mediaId: id, available: readable.has(id) }
+    : null;
+
+  let imageForInspection: { scope: string; round?: number; mediaId: string } | undefined;
+  const details = hydrateGenerationJobs(rows).map((job) => {
+    const scope = scopeForId(job.id);
+    const selected = input.image?.jobId === job.id ? input.image.mediaId : undefined;
+    const references = storedRefs.get(job.id) ?? [];
+    if (selected && readable.has(selected) && (
+      job.outputMediaId === selected || references.some((ref) => ref.mediaId === selected)
+    )) {
+      imageForInspection = { ...scope, mediaId: selected };
+    }
+
+    for (const ref of job.references) {
+      if (ref.roleKey !== "source" && readable.has(ref.mediaId)) {
+        referenceChoices.set(workbenchReferenceKey(job.id, ref), ref);
+      }
+    }
+    const savedProvider = rowsById.get(job.id)?.paramsJson;
+    let providerName = job.providerName;
+    try {
+      if (savedProvider) providerName = JSON.parse(savedProvider).providerName || providerName;
+    } catch {
+      // Older jobs may lack a valid provider snapshot.
+    }
+    return {
+      ...scope,
+      createdAt: job.createdAt,
+      status: job.status,
+      mode: job.mode,
+      prompt: job.prompt,
+      negativePrompt: job.negativePrompt,
+      providerName,
+      modelId: job.modelId,
+      aspectRatio: job.aspectRatio,
+      imageSettings: job.imageSettings,
+      source: describeMedia(job.sourceMediaId),
+      output: describeMedia(job.outputMediaId),
+      references: references.map((ref) => {
+        const key = workbenchReferenceKey(job.id, ref);
+        return {
+          ...describeMedia(ref.mediaId),
+          roleKey: ref.roleKey,
+          roleLabel: ref.roleLabel,
+          label: ref.label,
+          key: referenceChoices.has(key) ? key : undefined,
+        };
+      }),
+    };
+  });
+
+  if (input.image && !imageForInspection) {
+    throw new AiServiceError("所选图片不属于该轮记录或已不可用，请重新选图", 400, "INVALID_WORKBENCH_IMAGE");
+  }
+  if (input.editTargetJobId) {
+    const target = rowsById.get(input.editTargetJobId);
+    if (target?.status !== "SUCCEEDED" || !target.outputMediaId || !readable.has(target.outputMediaId)) {
+      throw new AiServiceError("改图目标已不可用，请重新选择成图", 400, "INVALID_WORKBENCH_TARGET");
+    }
+  }
+
+  const manuallySelectedReferenceKeys = [...new Set(input.referenceKeys)].filter((key) => referenceChoices.has(key));
+  if (manuallySelectedReferenceKeys.length !== new Set(input.referenceKeys).size) {
+    throw new AiServiceError("所选历史参考图已不可用，请重新选择", 400, "INVALID_WORKBENCH_REFERENCE");
+  }
+  const summaries = records.filter(({ id }) => indexedIds.has(id) && !detailedIds.has(id));
+  const summaryRows = summaries.length
+    ? db.select({
+        id: generationJobs.id, modelId: generationJobs.modelId, status: generationJobs.status,
+        createdAt: generationJobs.createdAt, prompt: sql<string>`substr(${generationJobs.prompt}, 1, 100)`,
+      }).from(generationJobs).where(and(
+        eq(generationJobs.userId, user.id),
+        inArray(generationJobs.id, summaries.map(({ id }) => id)),
+      )).all()
+    : [];
+
+  return {
+    imageMediaId: imageForInspection?.mediaId,
+    referenceChoices,
+    manuallySelectedReferenceKeys,
+    context: JSON.stringify({
+      currentRound: input.activeJobId ? roundById.get(input.activeJobId) : undefined,
+      editTargetRound: input.editTargetJobId ? roundById.get(input.editTargetJobId) : undefined,
+      imageForInspection,
+      manuallySelectedReferenceKeys,
+      focusedRecord: input.activeJobId && rowsById.has(input.activeJobId) ? scopeForId(input.activeJobId) : undefined,
+      editTarget: input.editTargetJobId ? scopeForId(input.editTargetJobId) : undefined,
+      details: details.sort((a, b) => a.createdAt - b.createdAt),
+      index: summaryRows.map(({ id, ...row }) => ({ ...scopeForId(id), ...row }))
+        .sort((a, b) => a.createdAt - b.createdAt),
+      unavailableRounds: mentioned.filter((round) => !records.some((entry) => entry.round === round)),
+      recentMessages: input.messages,
+    }),
+  };
 }
 
 function formatAssistResponse(
@@ -1620,13 +1995,16 @@ export async function runAiAssistStream(params: {
   const hasText = [input.prompt, input.promptZh, input.promptEn].some((value) =>
     Boolean(value?.trim())
   );
+  const workbench = input.action === "enhance" && input.workbench
+    ? readWorkbenchAssistHistory(user, input.workbench, input.prompt ?? "")
+    : undefined;
   const needsImage = input.action === "caption" || input.action === "prepare";
-  if (needsImage && (input.mediaId?.trim() || input.imageDataUrl?.trim())) {
+  if (workbench?.imageMediaId || (needsImage && (input.mediaId?.trim() || input.imageDataUrl?.trim()))) {
     onEvent({ type: "step", step: "正在加载并校验参考图…" });
   }
-  const image = needsImage
-    ? await resolveAssistImageInput(user, input.mediaId, input.imageDataUrl)
-    : undefined;
+  const image = workbench?.imageMediaId
+    ? await resolveAssistImageInput(user, workbench.imageMediaId)
+    : needsImage ? await resolveAssistImageInput(user, input.mediaId, input.imageDataUrl) : undefined;
 
   if (input.action === "caption" && !image) {
     throw new AiServiceError("请先上传或选择图片后再执行反推", 400, "MEDIA_REQUIRED");
@@ -1696,6 +2074,7 @@ export async function runAiAssistStream(params: {
       targetHint: input.targetHint,
       existingFields: input.existingFields,
       contextFragments: input.contextFragments,
+      workbenchContext: workbench?.context,
       signal,
       onDelta,
     };
@@ -1721,17 +2100,22 @@ export async function runAiAssistStream(params: {
       type: "clarify",
       question:
         res.clarificationQuestion ||
-        "图中存在多个可能目标，请点选目标位置或补充文字描述后重试",
+        (workbench ? "你希望修改哪一轮的画面？" : "图中存在多个可能目标，请点选目标位置或补充文字描述后重试"),
       candidates: res.clarificationCandidates ?? [],
       insight: res.insight,
     });
     return;
   }
 
-  onEvent({
-    type: "result",
-    data: formatAssistResponse(input.action, res, provider.name),
-  });
+  const data = formatAssistResponse(input.action, res, provider.name);
+  if (workbench && (data.promptZh || data.promptEn)) {
+    const keys = [...new Set([...workbench.manuallySelectedReferenceKeys, ...res.referenceKeys ?? []])];
+    data.workbenchReferences = keys.flatMap((key) => {
+      const reference = workbench.referenceChoices.get(key);
+      return reference ? [reference] : [];
+    }).slice(0, 8);
+  }
+  onEvent({ type: "result", data });
 }
 
 export async function runSubjectExtract(params: {
@@ -1755,6 +2139,7 @@ export async function runSubjectExtract(params: {
     provider.models[0] ||
     (provider.providerType === "GEMINI" ? "gemini-2.5-flash-image" : "gpt-image-1");
   checkProviderModel(provider, modelId);
+  const configuredImage = resolveImageGenerationOptions(provider, modelId, 1);
 
   if (provider.scope === "GLOBAL") {
     getSqlite()
@@ -1788,6 +2173,8 @@ export async function runSubjectExtract(params: {
       modelId,
       mode: "EDIT" as const,
       prompt: extractPrompt,
+      aspectRatio: configuredImage?.aspectRatio,
+      configuredImage,
       references: [
         {
           slot: "source",

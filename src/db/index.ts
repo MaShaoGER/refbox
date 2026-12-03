@@ -8,7 +8,7 @@ import { encryptSecret } from "@/lib/crypto";
 
 export type RefBoxDb = BetterSQLite3Database<typeof schema>;
 
-const CURRENT_SCHEMA_VERSION = 11;
+const CURRENT_SCHEMA_VERSION = 12;
 
 interface DbContainer {
   dbPath: string;
@@ -185,6 +185,7 @@ CREATE TABLE IF NOT EXISTS ai_providers (
   base_url TEXT,
   api_key_encrypted TEXT NOT NULL,
   models_json TEXT NOT NULL DEFAULT '[]',
+  image_model_overrides_json TEXT,
   default_model TEXT,
   capability TEXT NOT NULL DEFAULT 'BOTH',
   scope TEXT NOT NULL DEFAULT 'GLOBAL',
@@ -499,6 +500,13 @@ function ensureSchemaMigrations(sqlite: Database.Database): void {
         CREATE INDEX IF NOT EXISTS idx_tag_aliases_tag_id ON tag_aliases(tag_id);
         PRAGMA user_version = 11;
       `);
+    }
+
+    if (Number(sqlite.pragma("user_version", { simple: true })) < 12) {
+      if (!columns.some((col) => col.name === "image_model_overrides_json")) {
+        sqlite.exec("ALTER TABLE ai_providers ADD COLUMN image_model_overrides_json TEXT");
+      }
+      sqlite.pragma("user_version = 12");
     }
   }).immediate();
 }

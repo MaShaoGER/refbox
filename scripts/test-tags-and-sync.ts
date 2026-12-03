@@ -519,7 +519,7 @@ describe("Todo 6 & 7: Extensible Tag System, Sidecar Backfill & Auto-Sync", () =
     }
   });
 
-  it("upgrades an existing v10 SQLite database to v11 without failing on BOOTSTRAP_SQL indexes", () => {
+  it("upgrades an existing v10 SQLite database without failing on BOOTSTRAP_SQL indexes", () => {
     const legacyDbPath = path.join(tmpDir, "legacy-v10.db");
     const raw = new Database(legacyDbPath);
     raw.exec(`
@@ -652,7 +652,7 @@ describe("Todo 6 & 7: Extensible Tag System, Sidecar Backfill & Auto-Sync", () =
     assert.ok(sourceCols.some((c) => c.name === "sync_config_json"));
     assert.equal(
       Number(getSqlite().pragma("user_version", { simple: true })),
-      11
+      12
     );
 
     delete process.env.REFBOX_DB_PATH;
