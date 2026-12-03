@@ -1,0 +1,98 @@
+name: Build RefBox candidate
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: refbox-candidate-${{ github.event_name }}-${{ github.sha }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: write
+    env:
+      NEXT_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Test and type-check
+        run: |
+          npm install --global pnpm@11.10.0
+          pnpm install --frozen-lockfile
+          pnpm exec next typegen
+          pnpm typecheck
+          pnpm test
+
+      - name: Build the Linux image
+        env:
+          SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          image_tag="$image:sha-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker buildx build --platform linux/amd64 --load \
+            --label "org.opencontainers.image.source=$SOURCE_URL" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$image_tag" .
+          printf 'CANDIDATE_IMAGE=%s\nCANDIDATE_TAG=%s\n' "$image" "$image_tag" >> "$GITHUB_ENV"
+
+      - name: Smoke-test the image with a new SQLite database
+        run: |
+          container=$(docker run --detach --publish 127.0.0.1::3000 "$CANDIDATE_TAG")
+          trap 'docker rm --force --volumes "$container" >/dev/null' EXIT
+          address=$(docker port "$container" 3000/tcp)
+          if ! curl --fail --silent --show-error --retry 15 --retry-all-errors \
+              --retry-delay 2 --max-time 3 "http://$address/api/setup/status" \
+              | jq --exit-status '.initialized == false'; then
+            docker logs "$container"
+            exit 1
+          fi
+
+      - name: Push to GHCR and publish the candidate
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_COMMIT: ${{ github.event.before }}
+        run: |
+          release_tag="refbox-candidate-$GITHUB_SHA"
+          existing_draft=$(gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" \
+            --json isDraft --jq '.isDraft' 2>/dev/null) || existing_draft=missing
+          if [[ "$existing_draft" == false ]]; then
+            echo "Candidate $release_tag has already been published."
+            exit 0
+          fi
+
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$CANDIDATE_TAG"
+          digest=$(docker buildx imagetools inspect "$CANDIDATE_TAG" --format '{{.Manifest.Digest}}')
+
+          manifest="$RUNNER_TEMP/refbox-candidate.json"
+          notes="$RUNNER_TEMP/refbox-candidate-notes.md"
+          node deploy/candidate-manifest.mjs "$CANDIDATE_IMAGE@$digest" "$GITHUB_SHA" "$BASE_COMMIT" > "$manifest"
+          git log -1 --format=%B "$GITHUB_SHA" > "$notes"
+
+          if [[ "$existing_draft" == true ]]; then
+            gh release upload "$release_tag" "$manifest" --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$release_tag" --draft=false --latest=false --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$release_tag" "$manifest" --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "RefBox candidate ${GITHUB_SHA:0:12}" --notes-file "$notes"
+          fi
