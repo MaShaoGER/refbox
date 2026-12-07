@@ -52,6 +52,7 @@ const TASK_KIND_LABEL: Record<BackgroundTaskKind, string> = {
   STORAGE_ORPHANS: "孤立清理",
   AI_GENERATE: "AI 生图",
   AI_EDIT: "AI 改图",
+  AI_BATCH_GENERATE: "批量分镜生图",
 };
 
 function taskStatusBadge(status: BackgroundTaskDTO["status"]) {
@@ -284,6 +285,7 @@ export function RuntimeLogsPanel() {
                     <SelectItem value="ALL">全部任务</SelectItem>
                     <SelectItem value="AI_GENERATE">AI 生图</SelectItem>
                     <SelectItem value="AI_EDIT">AI 改图</SelectItem>
+                    <SelectItem value="AI_BATCH_GENERATE">批量分镜生图</SelectItem>
                     <SelectItem value="STORAGE_SYNC">存储同步</SelectItem>
                     <SelectItem value="STORAGE_BACKFILL">补写打标</SelectItem>
                     <SelectItem value="STORAGE_IMPORT">目录导入</SelectItem>

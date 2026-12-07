@@ -175,6 +175,65 @@ export function buildOpenApiSpec(serverUrl: string) {
             mediaId: { type: "string" },
           },
         },
+        CreateGenerationBatchBody: {
+          type: "object",
+          properties: {
+            title: { type: "string", maxLength: 200 },
+            source: { type: "string", enum: ["UI_CROSS", "UI_LIST", "API"] },
+            globalStylePrompt: { type: "string" },
+            globalRefs: { type: "array", items: { type: "object" } },
+            providerId: { type: ["string", "null"] },
+            modelId: { type: ["string", "null"] },
+            aspectRatio: { type: ["string", "null"] },
+            resolution: { type: ["string", "null"] },
+            concurrency: { type: "integer", minimum: 1, maximum: 4 },
+            costOptions: {
+              type: "object",
+              properties: {
+                onlyDirty: { type: "boolean" },
+                pilotFirst: { type: "boolean" },
+                reuseSeed: { type: "boolean" },
+                seed: { type: ["integer", "null"] },
+                n: { type: "integer", minimum: 1, maximum: 4 },
+              },
+            },
+            idempotencyKey: { type: "string", maxLength: 160 },
+            webhookUrl: { type: ["string", "null"], maxLength: 1000 },
+            items: {
+              type: "array",
+              maxItems: 100,
+              items: {
+                type: "object",
+                properties: {
+                  code: { type: "string" },
+                  title: { type: "string" },
+                  shotSize: { type: "string" },
+                  cameraAngle: { type: "string" },
+                  prompt: { type: "string" },
+                  negativePrompt: { type: "string" },
+                  dialogue: { type: "string" },
+                  chainPrev: { type: "boolean" },
+                  mutedGlobalRefIds: { type: "array", items: { type: "string" } },
+                  panelRefs: { type: "array", items: { type: "object" } },
+                },
+              },
+            },
+            autoRun: { type: "boolean" },
+          },
+        },
+        BatchActionBody: {
+          type: "object",
+          required: ["action"],
+          properties: {
+            action: {
+              type: "string",
+              enum: ["run", "pause", "resume", "cancel", "retry_failed", "run_item"],
+            },
+            itemId: { type: "string" },
+            pilotFirst: { type: "boolean" },
+            onlyDirty: { type: "boolean" },
+          },
+        },
         StorageImportBody: {
           type: "object",
           required: ["storageSourceId", "paths"],
@@ -407,6 +466,132 @@ export function buildOpenApiSpec(serverUrl: string) {
             "200": { description: "AI 辅助结果" },
             "403": { description: "缺少 ai:assist 作用域或对应权限" },
             "429": { description: "超出每日共享 AI 配额或并发上限" },
+          },
+        },
+      },
+      "/api/v1/ai/batches": {
+        get: {
+          tags: ["AI"],
+          summary: "分页查询当前用户的分镜批量生图批次（需要 ai:generate）",
+          parameters: [
+            { name: "page", in: "query", schema: { type: "integer", default: 1 } },
+            { name: "pageSize", in: "query", schema: { type: "integer", default: 20 } },
+            {
+              name: "status",
+              in: "query",
+              schema: {
+                type: "string",
+                enum: ["DRAFT", "RUNNING", "PAUSED", "SUCCEEDED", "PARTIAL_FAILED", "CANCELLED"],
+              },
+            },
+          ],
+          responses: {
+            "200": { description: "分镜批次分页列表" },
+          },
+        },
+        post: {
+          tags: ["AI"],
+          summary: "创建分镜批量生图批次，可选 autoRun 立即执行（需要 ai:generate）",
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/CreateGenerationBatchBody" },
+              },
+            },
+          },
+          responses: {
+            "201": { description: "批次已创建" },
+            "202": { description: "批次已创建并异步启动执行" },
+            "403": { description: "缺少 ai:generate 作用域或生图权限" },
+          },
+        },
+      },
+      "/api/v1/ai/batches/{id}": {
+        get: {
+          tags: ["AI"],
+          summary: "获取分镜批次详情、进度与各格出图结果（需要 ai:generate）",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+          responses: {
+            "200": { description: "分镜批次详情" },
+            "404": { description: "批次不存在" },
+          },
+        },
+        patch: {
+          tags: ["AI"],
+          summary: "更新分镜批次全局配置（需要 ai:generate）",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+          responses: {
+            "200": { description: "更新后的批次详情" },
+          },
+        },
+        delete: {
+          tags: ["AI"],
+          summary: "删除分镜批次（需要 ai:generate）",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+          responses: {
+            "200": { description: "删除成功" },
+          },
+        },
+      },
+      "/api/v1/ai/batches/{id}/actions": {
+        post: {
+          tags: ["AI"],
+          summary: "执行批次控制动作（run / pause / resume / cancel / retry_failed / run_item，需要 ai:generate）",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/BatchActionBody" },
+              },
+            },
+          },
+          responses: {
+            "200": { description: "控制动作已生效" },
+            "202": { description: "批次已异步启动执行" },
+          },
+        },
+      },
+      "/api/v1/ai/batches/{id}/items": {
+        post: {
+          tags: ["AI"],
+          summary: "向分镜批次追加或插入单格（需要 ai:generate）",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+          responses: {
+            "201": { description: "添加成功并返回最新批次详情" },
+          },
+        },
+        put: {
+          tags: ["AI"],
+          summary: "重排分镜批次内各格顺序（需要 ai:generate）",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+          responses: {
+            "200": { description: "重排成功并返回最新批次详情" },
+          },
+        },
+      },
+      "/api/v1/ai/batches/{id}/items/{itemId}": {
+        patch: {
+          tags: ["AI"],
+          summary: "修改分镜批次内指定格的参数或提示词（需要 ai:generate）",
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "string" } },
+            { name: "itemId", in: "path", required: true, schema: { type: "string" } },
+          ],
+          responses: {
+            "200": { description: "更新后的批次详情" },
+          },
+        },
+        delete: {
+          tags: ["AI"],
+          summary: "删除分镜批次内指定格（需要 ai:generate）",
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "string" } },
+            { name: "itemId", in: "path", required: true, schema: { type: "string" } },
+          ],
+          responses: {
+            "200": { description: "删除后的批次详情" },
           },
         },
       },

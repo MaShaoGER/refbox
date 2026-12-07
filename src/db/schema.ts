@@ -487,6 +487,7 @@ export const backgroundTasks = sqliteTable(
         "STORAGE_ORPHANS",
         "AI_GENERATE",
         "AI_EDIT",
+        "AI_BATCH_GENERATE",
       ],
     }).notNull(),
     status: text("status", {
@@ -550,5 +551,93 @@ export const apiCallLogs = sqliteTable(
     index("idx_api_logs_request_id").on(table.requestId),
     index("idx_api_logs_status_created").on(table.statusCode, table.createdAt),
     index("idx_api_logs_path_created").on(table.path, table.createdAt),
+  ]
+);
+
+// Comic / Storyboard Batch Generation Workbench
+export const generationBatches = sqliteTable(
+  "generation_batches",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    title: text("title").notNull().default("未命名分镜故事"),
+    source: text("source", {
+      enum: ["UI_CROSS", "UI_LIST", "API"],
+    })
+      .notNull()
+      .default("UI_CROSS"),
+    status: text("status", {
+      enum: ["DRAFT", "RUNNING", "PAUSED", "SUCCEEDED", "PARTIAL_FAILED", "CANCELLED"],
+    })
+      .notNull()
+      .default("DRAFT"),
+    globalStylePrompt: text("global_style_prompt").notNull().default(""),
+    globalRefsJson: text("global_refs_json").notNull().default("[]"),
+    providerId: text("provider_id").references(() => aiProviders.id, {
+      onDelete: "set null",
+    }),
+    modelId: text("model_id"),
+    aspectRatio: text("aspect_ratio"),
+    resolution: text("resolution"),
+    concurrency: integer("concurrency").notNull().default(2),
+    costOptionsJson: text("cost_options_json").notNull().default("{}"),
+    totalItems: integer("total_items").notNull().default(0),
+    doneItems: integer("done_items").notNull().default(0),
+    failedItems: integer("failed_items").notNull().default(0),
+    backgroundTaskId: text("background_task_id").references(() => backgroundTasks.id, {
+      onDelete: "set null",
+    }),
+    idempotencyKey: text("idempotency_key"),
+    webhookUrl: text("webhook_url"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    completedAt: integer("completed_at"),
+  },
+  (table) => [
+    index("idx_gen_batches_user_created").on(table.userId, table.createdAt),
+    index("idx_gen_batches_status").on(table.status),
+    uniqueIndex("idx_gen_batches_user_idem")
+      .on(table.userId, table.idempotencyKey)
+      .where(sql`${table.idempotencyKey} IS NOT NULL`),
+  ]
+);
+
+export const generationBatchItems = sqliteTable(
+  "generation_batch_items",
+  {
+    id: text("id").primaryKey(),
+    batchId: text("batch_id")
+      .notNull()
+      .references(() => generationBatches.id, { onDelete: "cascade" }),
+    sortOrder: integer("sort_order").notNull().default(0),
+    code: text("code").notNull().default("P01"),
+    title: text("title").notNull().default(""),
+    shotSize: text("shot_size").notNull().default(""),
+    cameraAngle: text("camera_angle").notNull().default(""),
+    prompt: text("prompt").notNull().default(""),
+    negativePrompt: text("negative_prompt").notNull().default(""),
+    dialogue: text("dialogue").notNull().default(""),
+    chainPrev: integer("chain_prev", { mode: "boolean" }).notNull().default(false),
+    mutedGlobalRefIdsJson: text("muted_global_ref_ids_json").notNull().default("[]"),
+    panelRefsJson: text("panel_refs_json").notNull().default("[]"),
+    status: text("status", {
+      enum: ["DRAFT", "DIRTY", "PENDING", "RUNNING", "DONE", "FAILED"],
+    })
+      .notNull()
+      .default("DRAFT"),
+    jobId: text("job_id").references(() => generationJobs.id, {
+      onDelete: "set null",
+    }),
+    retryCount: integer("retry_count").notNull().default(0),
+    errorMessage: text("error_message"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    index("idx_gen_batch_items_batch_order").on(table.batchId, table.sortOrder),
+    index("idx_gen_batch_items_status").on(table.status),
+    index("idx_gen_batch_items_job").on(table.jobId),
   ]
 );

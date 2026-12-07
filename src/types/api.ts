@@ -1233,7 +1233,8 @@ export type BackgroundTaskKind =
   | "STORAGE_IMPORT"
   | "STORAGE_ORPHANS"
   | "AI_GENERATE"
-  | "AI_EDIT";
+  | "AI_EDIT"
+  | "AI_BATCH_GENERATE";
 
 export type BackgroundTaskStatus =
   | "PENDING"
@@ -1326,4 +1327,125 @@ export interface CollectionDTO {
 export interface CollectionDetailDTO {
   collection: CollectionDTO;
   items: PromptItemDTO[];
+}
+
+// --- Storyboard / Comic Batch Generation ---
+
+export type GenerationBatchSource = "UI_CROSS" | "UI_LIST" | "API";
+
+export type GenerationBatchStatus =
+  | "DRAFT"
+  | "RUNNING"
+  | "PAUSED"
+  | "SUCCEEDED"
+  | "PARTIAL_FAILED"
+  | "CANCELLED";
+
+export type GenerationBatchItemStatus =
+  | "DRAFT"
+  | "DIRTY"
+  | "PENDING"
+  | "RUNNING"
+  | "DONE"
+  | "FAILED";
+
+export type GenerationBatchAction =
+  | "run"
+  | "pause"
+  | "resume"
+  | "cancel"
+  | "retry_failed"
+  | "run_item";
+
+export interface GenerationBatchRefSlot {
+  id: string;
+  mediaId: string;
+  roleKey: string;
+  roleLabel: string;
+  label?: string;
+  promptId?: string | null;
+}
+
+export interface GenerationBatchCostOptions {
+  onlyDirty: boolean;
+  pilotFirst: boolean;
+  reuseSeed: boolean;
+  seed?: number | null;
+  n?: number;
+}
+
+export interface GenerationBatchItemDTO {
+  id: string;
+  batchId: string;
+  sortOrder: number;
+  code: string;
+  title: string;
+  shotSize: string;
+  cameraAngle: string;
+  prompt: string;
+  negativePrompt: string;
+  dialogue: string;
+  chainPrev: boolean;
+  mutedGlobalRefIds: string[];
+  panelRefs: GenerationBatchRefSlot[];
+  status: GenerationBatchItemStatus;
+  jobId: string | null;
+  job: GenerationJobDTO | null;
+  outputMediaId: string | null;
+  outputMedia: MediaAssetDTO | null;
+  retryCount: number;
+  errorMessage: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface GenerationBatchItemCounts {
+  draft: number;
+  dirty: number;
+  pending: number;
+  running: number;
+  done: number;
+  failed: number;
+}
+
+export interface GenerationBatchDTO {
+  id: string;
+  userId: string;
+  title: string;
+  source: GenerationBatchSource;
+  status: GenerationBatchStatus;
+  globalStylePrompt: string;
+  globalRefs: GenerationBatchRefSlot[];
+  providerId: string | null;
+  modelId: string | null;
+  aspectRatio: string | null;
+  resolution: string | null;
+  concurrency: number;
+  costOptions: GenerationBatchCostOptions;
+  totalItems: number;
+  doneItems: number;
+  failedItems: number;
+  counts: GenerationBatchItemCounts;
+  backgroundTaskId: string | null;
+  idempotencyKey: string | null;
+  webhookUrl: string | null;
+  createdAt: number;
+  updatedAt: number;
+  completedAt: number | null;
+  items?: GenerationBatchItemDTO[];
+}
+
+export interface GenerationBatchListResponse {
+  items: GenerationBatchDTO[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface GenerationBatchResponse {
+  batch: GenerationBatchDTO;
+  quota?: UserQuotaSummary;
+  started?: boolean;
+  pausedReason?: string | null;
 }

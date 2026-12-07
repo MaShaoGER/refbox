@@ -143,6 +143,93 @@ export const extractSubjectSchema = z.object({
   modelId: z.string().trim().max(120).optional(),
 });
 
+// --- Storyboard / Comic Batch Generation Schemas ---
+
+export const batchRefSlotSchema = z.object({
+  id: z.string().trim().min(1).max(120).optional(),
+  mediaId: z.string().trim().min(1).max(120),
+  roleKey: z.string().trim().min(1).max(40),
+  roleLabel: z.string().trim().min(1).max(40),
+  label: z.string().trim().max(120).optional(),
+  promptId: z.string().trim().nullable().optional(),
+});
+
+export const batchCostOptionsSchema = z.object({
+  onlyDirty: z.boolean().optional(),
+  pilotFirst: z.boolean().optional(),
+  reuseSeed: z.boolean().optional(),
+  seed: z.number().int().min(0).max(2147483647).nullable().optional(),
+  n: z.number().int().min(1).max(4).optional(),
+});
+
+export const createBatchItemSchema = z.object({
+  code: z.string().trim().min(1).max(24).optional(),
+  title: z.string().trim().max(200).optional(),
+  shotSize: z.string().trim().max(60).optional(),
+  cameraAngle: z.string().trim().max(60).optional(),
+  prompt: z.string().max(10000).optional(),
+  negativePrompt: z.string().max(5000).optional(),
+  dialogue: z.string().max(2000).optional(),
+  chainPrev: z.boolean().optional(),
+  mutedGlobalRefIds: z.array(z.string().trim().min(1).max(120)).max(16).optional(),
+  panelRefs: z.array(batchRefSlotSchema).max(8).optional(),
+  insertAfterItemId: z.string().trim().min(1).max(120).optional(),
+});
+
+export const updateBatchItemSchema = z.object({
+  code: z.string().trim().min(1).max(24).optional(),
+  title: z.string().trim().max(200).optional(),
+  shotSize: z.string().trim().max(60).optional(),
+  cameraAngle: z.string().trim().max(60).optional(),
+  prompt: z.string().max(10000).optional(),
+  negativePrompt: z.string().max(5000).optional(),
+  dialogue: z.string().max(2000).optional(),
+  chainPrev: z.boolean().optional(),
+  mutedGlobalRefIds: z.array(z.string().trim().min(1).max(120)).max(16).optional(),
+  panelRefs: z.array(batchRefSlotSchema).max(8).optional(),
+});
+
+export const createGenerationBatchSchema = z.object({
+  title: z.string().trim().min(1, "请填写故事标题").max(200).optional(),
+  source: z.enum(["UI_CROSS", "UI_LIST", "API"]).optional(),
+  globalStylePrompt: z.string().max(5000).optional(),
+  globalRefs: z.array(batchRefSlotSchema).max(8).optional(),
+  providerId: z.string().trim().max(120).nullable().optional(),
+  modelId: z.string().trim().max(120).nullable().optional(),
+  aspectRatio: z.string().trim().max(24).nullable().optional(),
+  resolution: z.string().trim().max(24).nullable().optional(),
+  concurrency: z.number().int().min(1).max(4).optional(),
+  costOptions: batchCostOptionsSchema.optional(),
+  idempotencyKey: z.string().trim().min(1).max(160).optional(),
+  webhookUrl: z.string().trim().url("Webhook URL 格式无效").max(1000).nullable().optional(),
+  items: z.array(createBatchItemSchema).max(100).optional(),
+  autoRun: z.boolean().optional(),
+});
+
+export const updateGenerationBatchSchema = z.object({
+  title: z.string().trim().min(1, "故事标题不能为空").max(200).optional(),
+  globalStylePrompt: z.string().max(5000).optional(),
+  globalRefs: z.array(batchRefSlotSchema).max(8).optional(),
+  providerId: z.string().trim().max(120).nullable().optional(),
+  modelId: z.string().trim().max(120).nullable().optional(),
+  aspectRatio: z.string().trim().max(24).nullable().optional(),
+  resolution: z.string().trim().max(24).nullable().optional(),
+  concurrency: z.number().int().min(1).max(4).optional(),
+  costOptions: batchCostOptionsSchema.optional(),
+  webhookUrl: z.string().trim().url("Webhook URL 格式无效").max(1000).nullable().optional(),
+});
+
+export const reorderBatchItemsSchema = z.object({
+  itemIds: z.array(z.string().trim().min(1).max(120)).min(1).max(100),
+});
+
+export const batchActionSchema = z.object({
+  action: z.enum(["run", "pause", "resume", "cancel", "retry_failed", "run_item"]),
+  itemId: z.string().trim().min(1).max(120).optional(),
+  pilotFirst: z.boolean().optional(),
+  onlyDirty: z.boolean().optional(),
+});
+
 export function handleAiRouteError(err: unknown): NextResponse {
   if (err instanceof AiServiceError) {
     return jsonError(err.message, err.status, err.code);

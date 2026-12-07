@@ -90,7 +90,9 @@ import { GeneratingStage } from "./generating-stage";
 import { SECTION_INTRO_MS, SectionGenerationDisplay, type GenerationPhase } from "./section-generation-display";
 import { ReferencePickerModal } from "./reference-picker-modal";
 import { WorkbenchChat, type ChatGeneration, type ChatTurn, type WorkbenchChatDraft } from "./workbench-chat";
+import { CrossBatchWorkbench } from "./cross/cross-batch-workbench";
 
+const WORKBENCH_MODE_STORAGE_KEY = "refbox.workbench.mode.v1";
 const WORKBENCH_STATE_PREFIX = "refbox.workbench.state.v1:";
 const WORKBENCH_CHAT_ARCHIVE_PREFIX = "refbox.workbench.chatByGroup.v1:";
 const MAX_CHAT_ARCHIVE_GROUPS = 30;
@@ -320,6 +322,32 @@ function WorkbenchWorkspace({ user, isAdmin }: { user: SafeUser; isAdmin: boolea
   const loadPromptId = searchParams.get("loadPromptId");
   const restoreJobId = searchParams.get("restoreJobId");
   const requestedMode = searchParams.get("mode");
+
+  const [workbenchMode, setWorkbenchMode] = React.useState<"single" | "cross">(() => {
+    if (requestedMode === "cross") return "cross";
+    if (requestedMode === "edit" || loadPromptId || restoreJobId) return "single";
+    if (typeof window !== "undefined") {
+      try {
+        if (window.localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY) === "cross") {
+          return "cross";
+        }
+      } catch {
+        // ignore storage access errors
+      }
+    }
+    return "single";
+  });
+
+  const handleChangeWorkbenchMode = React.useCallback((next: "single" | "cross") => {
+    setWorkbenchMode(next);
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(WORKBENCH_MODE_STORAGE_KEY, next);
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
 
   const [providers, setProviders] = React.useState<AvailableAiProviderOption[]>(
     []
@@ -1461,6 +1489,20 @@ function WorkbenchWorkspace({ user, isAdmin }: { user: SafeUser; isAdmin: boolea
   const SLOT_LETTERS = "ABCDEFGHIJKL";
   const SLOT_BG = ["bg-g1", "bg-g2", "bg-g3", "bg-g4", "bg-g5"] as const;
 
+  if (workbenchMode === "cross") {
+    return (
+      <CrossBatchWorkbench
+        user={user}
+        isAdmin={isAdmin}
+        providers={providers}
+        providersLoaded={providersLoaded}
+        quota={quota}
+        onQuotaChange={setQuota}
+        onSwitchToSingle={() => handleChangeWorkbenchMode("single")}
+      />
+    );
+  }
+
   return (
     <div className="flex w-full flex-1 flex-col bg-g0">
       <SectionHero
@@ -1473,6 +1515,21 @@ function WorkbenchWorkspace({ user, isAdmin }: { user: SafeUser; isAdmin: boolea
         title="组合参考，生成画面。"
         actions={
           <div className="flex flex-wrap items-center gap-3">
+            <div className="inline-flex h-11 items-center border border-line bg-[#090A0B]">
+              <button
+                type="button"
+                className="h-full bg-g4 px-3 text-xs font-semibold text-fg shadow-[inset_0_0_0_1px_var(--color-fg)]"
+              >
+                单图模式
+              </button>
+              <button
+                type="button"
+                onClick={() => handleChangeWorkbenchMode("cross")}
+                className="h-full border-l border-[#1D1F21] px-3 text-xs text-muted transition-colors hover:bg-g1 hover:text-fg"
+              >
+                十字分镜
+              </button>
+            </div>
             {(user.role === "ADMIN" || user.permissions?.batchImport) && (
               <Button asChild variant="secondary">
                 <Link href="/workbench/batch">

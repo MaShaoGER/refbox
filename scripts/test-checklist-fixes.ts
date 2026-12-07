@@ -122,7 +122,7 @@ describe("checklist fixes verification", () => {
   it("supports FTS5 trigram search, <3 char fallback, and insert/update/delete triggers", async () => {
     const sqlite = getSqlite();
     const db = getDb();
-    assert.equal(Number(sqlite.pragma("user_version", { simple: true })), 14);
+    assert.ok(Number(sqlite.pragma("user_version", { simple: true })) >= 14);
 
     const user = await createTestUser("fts_tester");
     const now = Date.now();

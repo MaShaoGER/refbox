@@ -9,7 +9,7 @@ import { scheduleRetentionCleanup } from "@/lib/maintenance";
 
 export type RefBoxDb = BetterSQLite3Database<typeof schema>;
 
-const CURRENT_SCHEMA_VERSION = 14;
+const CURRENT_SCHEMA_VERSION = 15;
 
 interface DbContainer {
   dbPath: string;
@@ -338,6 +338,59 @@ CREATE INDEX IF NOT EXISTS idx_api_logs_created ON api_call_logs(created_at);
 CREATE INDEX IF NOT EXISTS idx_api_logs_request_id ON api_call_logs(request_id);
 CREATE INDEX IF NOT EXISTS idx_api_logs_status_created ON api_call_logs(status_code, created_at);
 CREATE INDEX IF NOT EXISTS idx_api_logs_path_created ON api_call_logs(path, created_at);
+
+CREATE TABLE IF NOT EXISTS generation_batches (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL DEFAULT '未命名分镜故事',
+  source TEXT NOT NULL DEFAULT 'UI_CROSS',
+  status TEXT NOT NULL DEFAULT 'DRAFT',
+  global_style_prompt TEXT NOT NULL DEFAULT '',
+  global_refs_json TEXT NOT NULL DEFAULT '[]',
+  provider_id TEXT REFERENCES ai_providers(id) ON DELETE SET NULL,
+  model_id TEXT,
+  aspect_ratio TEXT,
+  resolution TEXT,
+  concurrency INTEGER NOT NULL DEFAULT 2,
+  cost_options_json TEXT NOT NULL DEFAULT '{}',
+  total_items INTEGER NOT NULL DEFAULT 0,
+  done_items INTEGER NOT NULL DEFAULT 0,
+  failed_items INTEGER NOT NULL DEFAULT 0,
+  background_task_id TEXT REFERENCES background_tasks(id) ON DELETE SET NULL,
+  idempotency_key TEXT,
+  webhook_url TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  completed_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_gen_batches_user_created ON generation_batches(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_gen_batches_status ON generation_batches(status);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_gen_batches_user_idem ON generation_batches(user_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS generation_batch_items (
+  id TEXT PRIMARY KEY NOT NULL,
+  batch_id TEXT NOT NULL REFERENCES generation_batches(id) ON DELETE CASCADE,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  code TEXT NOT NULL DEFAULT 'P01',
+  title TEXT NOT NULL DEFAULT '',
+  shot_size TEXT NOT NULL DEFAULT '',
+  camera_angle TEXT NOT NULL DEFAULT '',
+  prompt TEXT NOT NULL DEFAULT '',
+  negative_prompt TEXT NOT NULL DEFAULT '',
+  dialogue TEXT NOT NULL DEFAULT '',
+  chain_prev INTEGER NOT NULL DEFAULT 0,
+  muted_global_ref_ids_json TEXT NOT NULL DEFAULT '[]',
+  panel_refs_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'DRAFT',
+  job_id TEXT REFERENCES generation_jobs(id) ON DELETE SET NULL,
+  retry_count INTEGER NOT NULL DEFAULT 0,
+  error_message TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gen_batch_items_batch_order ON generation_batch_items(batch_id, sort_order);
+CREATE INDEX IF NOT EXISTS idx_gen_batch_items_status ON generation_batch_items(status);
+CREATE INDEX IF NOT EXISTS idx_gen_batch_items_job ON generation_batch_items(job_id);
 `;
 
 function ensureDefaultLocalStorage(sqlite: Database.Database): void {
@@ -663,6 +716,64 @@ function ensureSchemaMigrations(sqlite: Database.Database): void {
         END;
         INSERT INTO prompts_fts(prompts_fts) VALUES('rebuild');
         PRAGMA user_version = 14;
+      `);
+    }
+
+    if (Number(sqlite.pragma("user_version", { simple: true })) < 15) {
+      sqlite.exec(`
+        CREATE TABLE IF NOT EXISTS generation_batches (
+          id TEXT PRIMARY KEY NOT NULL,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          title TEXT NOT NULL DEFAULT '未命名分镜故事',
+          source TEXT NOT NULL DEFAULT 'UI_CROSS',
+          status TEXT NOT NULL DEFAULT 'DRAFT',
+          global_style_prompt TEXT NOT NULL DEFAULT '',
+          global_refs_json TEXT NOT NULL DEFAULT '[]',
+          provider_id TEXT REFERENCES ai_providers(id) ON DELETE SET NULL,
+          model_id TEXT,
+          aspect_ratio TEXT,
+          resolution TEXT,
+          concurrency INTEGER NOT NULL DEFAULT 2,
+          cost_options_json TEXT NOT NULL DEFAULT '{}',
+          total_items INTEGER NOT NULL DEFAULT 0,
+          done_items INTEGER NOT NULL DEFAULT 0,
+          failed_items INTEGER NOT NULL DEFAULT 0,
+          background_task_id TEXT REFERENCES background_tasks(id) ON DELETE SET NULL,
+          idempotency_key TEXT,
+          webhook_url TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          completed_at INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_gen_batches_user_created ON generation_batches(user_id, created_at);
+        CREATE INDEX IF NOT EXISTS idx_gen_batches_status ON generation_batches(status);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_gen_batches_user_idem ON generation_batches(user_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
+
+        CREATE TABLE IF NOT EXISTS generation_batch_items (
+          id TEXT PRIMARY KEY NOT NULL,
+          batch_id TEXT NOT NULL REFERENCES generation_batches(id) ON DELETE CASCADE,
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          code TEXT NOT NULL DEFAULT 'P01',
+          title TEXT NOT NULL DEFAULT '',
+          shot_size TEXT NOT NULL DEFAULT '',
+          camera_angle TEXT NOT NULL DEFAULT '',
+          prompt TEXT NOT NULL DEFAULT '',
+          negative_prompt TEXT NOT NULL DEFAULT '',
+          dialogue TEXT NOT NULL DEFAULT '',
+          chain_prev INTEGER NOT NULL DEFAULT 0,
+          muted_global_ref_ids_json TEXT NOT NULL DEFAULT '[]',
+          panel_refs_json TEXT NOT NULL DEFAULT '[]',
+          status TEXT NOT NULL DEFAULT 'DRAFT',
+          job_id TEXT REFERENCES generation_jobs(id) ON DELETE SET NULL,
+          retry_count INTEGER NOT NULL DEFAULT 0,
+          error_message TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_gen_batch_items_batch_order ON generation_batch_items(batch_id, sort_order);
+        CREATE INDEX IF NOT EXISTS idx_gen_batch_items_status ON generation_batch_items(status);
+        CREATE INDEX IF NOT EXISTS idx_gen_batch_items_job ON generation_batch_items(job_id);
+        PRAGMA user_version = 15;
       `);
     }
   }).immediate();

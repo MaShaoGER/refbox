@@ -25,6 +25,7 @@ const KIND_LABELS: Record<BackgroundTaskKind, string> = {
   STORAGE_ORPHANS: "孤立媒体清理",
   AI_GENERATE: "AI 生图",
   AI_EDIT: "AI 改图",
+  AI_BATCH_GENERATE: "批量分镜生图",
 };
 
 const STAGE_LABELS: Record<string, string> = {

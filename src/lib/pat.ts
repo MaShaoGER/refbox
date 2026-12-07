@@ -45,7 +45,7 @@ export const PAT_SCOPE_LABELS: Record<
   },
   "ai:generate": {
     label: "调用 AI 生图",
-    description: "发起生图任务与查询生图历史记录",
+    description: "发起单次或批量生图任务、管理分镜批次与查询生图历史记录",
   },
   "ai:assist": {
     label: "调用 AI 辅助",

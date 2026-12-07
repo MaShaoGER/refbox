@@ -1,0 +1,2882 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RefBox · 02 故事分镜工作台（十字批量交互原型）</title>
+  <style>
+    :root {
+      --chrome: #090A0B;
+      --recess: #0B0C0D;
+      --g0: #0E0F10;
+      --g1: #141516;
+      --g2: #1A1C1D;
+      --g3: #202224;
+      --g4: #272A2C;
+      --g5: #2E3235;
+      --fg: #ECEBE8;
+      --muted: #8A8C8F;
+      --subtle: #5A5C5F;
+      --line-strong: #3B3E42;
+      --line: #282A2D;
+      --line-soft: #1D1F21;
+      --danger: #E5484D;
+      --ok: #00B8A9;
+      --accent: #FFC400;
+      --sans: "Helvetica Neue", Inter, "PingFang SC", -apple-system, BlinkMacSystemFont, "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --mono: "IBM Plex Mono", "Ubuntu Mono", "SF Mono", Menlo, ui-monospace, monospace;
+      --left-w: 340px;
+      --right-w: 280px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      border-radius: 0 !important;
+    }
+
+    html, body {
+      height: 100%;
+      background: var(--g0);
+      color: var(--fg);
+      font: 13px/1.45 var(--sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, textarea, select {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: none;
+      outline: none;
+    }
+
+    button { cursor: pointer; }
+    button:disabled { cursor: not-allowed; opacity: 0.45; }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: var(--chrome); }
+    ::-webkit-scrollbar-thumb { background: var(--g4); }
+    ::-webkit-scrollbar-thumb:hover { background: var(--g5); }
+
+    .mono {
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .app-shell {
+      min-width: 1140px;
+      height: 100vh;
+      min-height: 760px;
+      display: flex;
+      flex-direction: column;
+      background: var(--g0);
+    }
+
+    /* ============================================================
+       L0: Global Site Top Navbar (44px, deepest chrome, 2px divider)
+       ============================================================ */
+    .topnav {
+      height: 44px;
+      display: grid;
+      grid-template-columns: var(--left-w) 1fr auto;
+      border-bottom: 2px solid var(--line-strong);
+      background: var(--chrome);
+      flex-shrink: 0;
+    }
+
+    .brand-cell {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 18px;
+      border-right: 1px solid var(--line);
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-mark {
+      width: 10px;
+      height: 10px;
+      background: var(--accent);
+      flex-shrink: 0;
+    }
+
+    .nav-tabs {
+      display: flex;
+      height: 100%;
+    }
+
+    .nav-tab {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 0 18px;
+      border-right: 1px solid var(--line-soft);
+      color: #707378;
+      font-size: 12px;
+      position: relative;
+      transition: color 120ms ease-out, background 120ms ease-out;
+    }
+
+    .nav-tab:hover { color: var(--fg); background: var(--g0); }
+    .nav-tab b { font-family: var(--mono); font-size: 10px; color: var(--subtle); font-weight: 400; }
+    .nav-tab.active { color: var(--fg); background: var(--g0); font-weight: 600; }
+    .nav-tab.active b { color: var(--accent); }
+    .nav-tab.active::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 2px;
+      background: var(--accent);
+    }
+
+    .nav-user {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 0 18px;
+      border-left: 1px solid var(--line);
+    }
+
+    .avatar-sq {
+      width: 24px;
+      height: 24px;
+      background: var(--fg);
+      color: #000;
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 11px;
+    }
+
+    /* ============================================================
+       L1: Compact Page Hero (50px, 2px bottom skeleton rule)
+       ============================================================ */
+    .hero {
+      height: 50px;
+      display: grid;
+      grid-template-columns: var(--left-w) 1fr;
+      border-bottom: 2px solid var(--line-strong);
+      background: var(--g1);
+      flex-shrink: 0;
+    }
+
+    .hero-no {
+      padding: 0 18px;
+      border-right: 1px solid var(--line-strong);
+      background: var(--g2);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .hero-no-left {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+
+    .hero-no big {
+      font-size: 26px;
+      line-height: 1;
+      font-weight: 700;
+      letter-spacing: -0.04em;
+      color: var(--accent);
+    }
+
+    .hero-main {
+      padding: 0 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .hero-title-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    h1 {
+      font-size: 17px;
+      line-height: 1.1;
+      letter-spacing: -0.02em;
+      font-weight: 700;
+    }
+
+    .mode-switch {
+      display: inline-flex;
+      border: 1px solid var(--line);
+      background: var(--chrome);
+    }
+
+    .mode-btn {
+      height: 25px;
+      padding: 0 11px;
+      font-size: 12px;
+      color: var(--muted);
+      border-right: 1px solid var(--line-soft);
+      transition: background 120ms ease-out, color 120ms ease-out;
+    }
+    .mode-btn:last-child { border-right: none; }
+    .mode-btn:hover { color: var(--fg); background: var(--g1); }
+    .mode-btn.active {
+      background: var(--g4);
+      color: var(--fg);
+      font-weight: 600;
+      box-shadow: inset 0 0 0 1px var(--fg);
+    }
+
+    .hero-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .quota-box {
+      height: 30px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 12px;
+      border: 1px solid var(--line);
+      background: var(--g0);
+    }
+
+    .quota-val {
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--fg);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Buttons (strictly monochrome except the single Primary CTA) */
+    .btn {
+      height: 32px;
+      padding: 0 13px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--line);
+      background: var(--g1);
+      color: var(--fg);
+      transition: border-color 120ms ease-out, background 120ms ease-out;
+      white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) { border-color: var(--muted); background: var(--g2); }
+    .btn.sm { height: 28px; padding: 0 10px; font-size: 12px; }
+    .btn.xs { height: 22px; padding: 0 8px; font-size: 11px; }
+
+    .btn.mono-solid {
+      background: var(--fg);
+      border-color: var(--fg);
+      color: #000;
+      font-weight: 700;
+    }
+    .btn.mono-solid:hover:not(:disabled) {
+      background: #ffffff;
+      border-color: #ffffff;
+    }
+
+    .btn.active-mono {
+      background: var(--g4);
+      border-color: var(--fg);
+      color: var(--fg);
+    }
+
+    .btn.primary {
+      height: 42px;
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #000;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+    .btn.primary:hover:not(:disabled) {
+      background: #ffd133;
+      border-color: #ffd133;
+    }
+
+    .btn.danger-outline {
+      border-color: var(--line);
+      color: var(--danger);
+    }
+    .btn.danger-outline:hover:not(:disabled) {
+      border-color: var(--danger);
+      background: rgba(229, 72, 77, 0.08);
+    }
+
+    /* ============================================================
+       L1/L2 Structural Headers & Gutters
+       ============================================================ */
+    .l1-region-bar {
+      height: 34px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--line-strong);
+      background: var(--g2);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .l1-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .l1-index-tag {
+      width: 18px;
+      height: 18px;
+      border: 1px solid var(--line-strong);
+      background: var(--chrome);
+      color: var(--fg);
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 700;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .l1-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--fg);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .l1-sub {
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--subtle);
+      white-space: nowrap;
+    }
+
+    .l2-gutter {
+      height: 10px;
+      background: var(--chrome);
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      flex-shrink: 0;
+    }
+
+    .l2-group-head {
+      height: 32px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--line);
+      background: var(--g1);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .l2-head-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .l2-marker {
+      width: 6px;
+      height: 6px;
+      flex-shrink: 0;
+      background: var(--muted);
+    }
+    .l2-marker.panel { background: var(--fg); }
+    .l2-marker.global { background: var(--ok); }
+    .l2-marker.cost { background: var(--muted); }
+
+    .l2-label {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--fg);
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .l2-count {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--subtle);
+      letter-spacing: 0.05em;
+    }
+
+    /* ============================================================
+       Cross-Axis Main Grid (340px | 1fr | 280px ; 156px | 1fr)
+       ============================================================ */
+    .cross-grid {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: var(--left-w) minmax(480px, 1fr) var(--right-w);
+      grid-template-rows: 156px 1fr;
+      border-bottom: 1px solid var(--line-strong);
+    }
+
+    /* Row 1, Col 1: Intersection Hub */
+    .cross-hub {
+      grid-column: 1;
+      grid-row: 1;
+      border-right: 1px solid var(--line-strong);
+      border-bottom: 1px solid var(--line-strong);
+      background: var(--g1);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    .cross-hub::before {
+      content: "";
+      position: absolute;
+      right: -1px;
+      bottom: -1px;
+      width: 10px;
+      height: 10px;
+      border-right: 2px solid var(--accent);
+      border-bottom: 2px solid var(--accent);
+      pointer-events: none;
+    }
+
+    .hub-body {
+      padding: 10px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex: 1;
+      justify-content: space-between;
+    }
+
+    .story-title-input {
+      width: 100%;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--fg);
+      background: var(--chrome);
+      border: 1px solid var(--line);
+      padding: 5px 8px;
+      transition: border-color 120ms ease-out;
+    }
+    .story-title-input:focus { border-color: var(--line-strong); }
+
+    .view-toggle-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      border: 1px solid var(--line);
+    }
+
+    .view-toggle-btn {
+      height: 27px;
+      font-size: 12px;
+      color: var(--muted);
+      background: var(--g0);
+      border-right: 1px solid var(--line-soft);
+      transition: background 120ms ease-out, color 120ms ease-out;
+    }
+    .view-toggle-btn:last-child { border-right: none; }
+    .view-toggle-btn:hover { color: var(--fg); background: var(--g2); }
+    .view-toggle-btn.active {
+      background: var(--g4);
+      color: var(--fg);
+      font-weight: 600;
+      box-shadow: inset 0 -2px 0 var(--fg);
+    }
+
+    .kbd-hint {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: var(--subtle);
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.04em;
+    }
+
+    /* Row 1, Col 2-3: Horizontal Story Strip */
+    .h-strip-wrap {
+      grid-column: 2 / 4;
+      grid-row: 1;
+      border-bottom: 1px solid var(--line-strong);
+      background: var(--g0);
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .h-strip-scroll {
+      flex: 1;
+      display: flex;
+      align-items: stretch;
+      overflow-x: auto;
+      overflow-y: hidden;
+      background: var(--chrome);
+    }
+
+    .panel-tile {
+      width: 168px;
+      min-width: 168px;
+      border-right: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      cursor: pointer;
+      transition: background 120ms ease-out;
+      user-select: none;
+    }
+
+    .panel-tile:nth-child(5n+1) { background: var(--g1); }
+    .panel-tile:nth-child(5n+2) { background: var(--g2); }
+    .panel-tile:nth-child(5n+3) { background: var(--g3); }
+    .panel-tile:nth-child(5n+4) { background: var(--g4); }
+    .panel-tile:nth-child(5n+5) { background: var(--g5); }
+
+    .panel-tile:hover { background: var(--g3); }
+
+    /* Tier 2: Active X coordinate */
+    .panel-tile.active {
+      box-shadow: inset 0 2px 0 var(--accent), inset 0 0 0 1px var(--accent);
+      background: var(--g2);
+    }
+
+    .panel-tile-top {
+      height: 22px;
+      padding: 0 8px;
+      border-bottom: 1px solid var(--line-soft);
+      background: rgba(9, 10, 11, 0.72);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+    }
+
+    .panel-id {
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--fg);
+    }
+
+    .status-dot-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-family: var(--mono);
+      font-size: 9px;
+      letter-spacing: 0.05em;
+    }
+    .status-dot-label.status-DONE { color: var(--ok); }
+    .status-dot-label.status-DRAFT { color: var(--subtle); }
+    .status-dot-label.status-DIRTY { color: var(--fg); }
+    .status-dot-label.status-RUNNING { color: var(--accent); font-weight: 700; }
+
+    .panel-thumb {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--g0);
+    }
+
+    .panel-thumb svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .panel-tile-actions {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      display: none;
+      gap: 2px;
+      z-index: 3;
+    }
+    .panel-tile:hover .panel-tile-actions { display: flex; }
+
+    .tile-mini-btn {
+      width: 19px;
+      height: 19px;
+      background: rgba(9, 10, 11, 0.92);
+      border: 1px solid var(--line);
+      color: var(--fg);
+      font-size: 11px;
+      display: grid;
+      place-items: center;
+    }
+    .tile-mini-btn:hover { border-color: var(--fg); }
+    .tile-mini-btn.del:hover { border-color: var(--danger); color: var(--danger); }
+
+    .panel-progress-line {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 3px;
+      background: var(--line);
+      z-index: 4;
+    }
+    .panel-progress-line i {
+      display: block;
+      height: 100%;
+      background: var(--accent);
+      transition: width 100ms linear;
+    }
+
+    .panel-tile-foot {
+      height: 34px;
+      padding: 3px 8px;
+      border-top: 1px solid var(--line-soft);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 1px;
+    }
+
+    .panel-summary {
+      font-size: 11px;
+      color: var(--fg);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .panel-meta-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--mono);
+      font-size: 9px;
+      color: var(--muted);
+    }
+
+    .panel-add-tile {
+      width: 104px;
+      min-width: 104px;
+      border-right: 1px solid var(--line);
+      background: repeating-linear-gradient(135deg, rgba(255,255,255,0.02) 0 1px, transparent 1px 12px), var(--g0);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      color: var(--muted);
+      transition: color 120ms ease-out, background 120ms ease-out;
+    }
+    .panel-add-tile:hover {
+      color: var(--fg);
+      background: var(--g2);
+    }
+
+    /* ============================================================
+       Row 2, Col 1: Left Vertical Strip (340px) — No redundant .ph bar
+       ============================================================ */
+    .v-strip {
+      grid-column: 1;
+      grid-row: 2;
+      border-right: 1px solid var(--line-strong);
+      background: var(--g0);
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      min-height: 0;
+    }
+
+    .slot-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* L3: Sibling Slots separated by soft 1px hairline */
+    .acc-slot {
+      border-bottom: 1px solid var(--line-soft);
+      transition: background 120ms ease-out;
+    }
+
+    .slot-list .acc-slot:nth-child(5n+1) { background: var(--g1); }
+    .slot-list .acc-slot:nth-child(5n+2) { background: var(--g2); }
+    .slot-list .acc-slot:nth-child(5n+3) { background: var(--g3); }
+    .slot-list .acc-slot:nth-child(5n+4) { background: var(--g4); }
+    .slot-list .acc-slot:nth-child(5n+5) { background: var(--g5); }
+
+    .acc-slot.focused:not(.expanded) {
+      box-shadow: inset 3px 0 0 var(--accent);
+      background: var(--g2) !important;
+    }
+
+    /* L4 Parent-Child Containment when expanded */
+    .acc-slot.expanded {
+      background: var(--recess) !important;
+      border-bottom: 1px solid var(--line-strong);
+    }
+    .acc-slot.expanded > .acc-summary {
+      background: var(--g2);
+      box-shadow: inset 3px 0 0 var(--accent);
+    }
+    .acc-slot.muted-slot > .acc-summary { opacity: 0.45; }
+
+    .acc-summary {
+      display: grid;
+      grid-template-columns: 46px 1fr auto;
+      align-items: center;
+      min-height: 52px;
+      cursor: pointer;
+    }
+    .acc-summary:hover { background: rgba(255, 255, 255, 0.025); }
+
+    .slot-thumb-48 {
+      width: 46px;
+      height: 52px;
+      border-right: 1px solid var(--line-soft);
+      background: var(--chrome);
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    .typo-badge {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .acc-slot.expanded .typo-badge,
+    .acc-slot.focused .typo-badge {
+      color: var(--fg);
+    }
+
+    .acc-meta {
+      padding: 6px 10px;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .acc-top {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .slot-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--fg);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .role-tag {
+      font-family: var(--mono);
+      font-size: 9px;
+      padding: 1px 5px;
+      border: 1px solid var(--line);
+      color: var(--muted);
+      background: var(--chrome);
+      flex-shrink: 0;
+    }
+
+    .acc-preview {
+      font-size: 10px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .acc-right {
+      padding: 0 10px 0 4px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .chevron {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--subtle);
+      width: 14px;
+      text-align: center;
+    }
+    .acc-slot.expanded .chevron { color: var(--fg); }
+
+    .toggle-pill {
+      font-family: var(--mono);
+      font-size: 9px;
+      padding: 2px 6px;
+      border: 1px solid var(--line);
+      color: var(--muted);
+      background: var(--chrome);
+    }
+    .toggle-pill.on {
+      border-color: var(--fg);
+      color: var(--fg);
+      background: var(--g4);
+    }
+
+    /* L4 Child Drawer: recessed surface + indented tree guide rail */
+    .acc-drawer {
+      margin-left: 14px;
+      padding: 10px 12px 12px 14px;
+      border-top: 1px solid var(--line);
+      border-left: 2px solid var(--line-strong);
+      background: var(--recess);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      animation: fadeIn 120ms ease-out;
+    }
+    .acc-slot.focused .acc-drawer {
+      border-left-color: var(--accent);
+    }
+
+    .drawer-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .l4-label {
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--subtle);
+    }
+
+    .field-area {
+      width: 100%;
+      min-height: 74px;
+      border: 1px solid var(--line);
+      background: var(--g0);
+      padding: 8px 10px;
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--fg);
+      resize: vertical;
+      transition: border-color 120ms ease-out;
+    }
+    .field-area:focus { border-color: var(--line-strong); }
+
+    .field-input {
+      width: 100%;
+      border: 1px solid var(--line);
+      background: var(--g0);
+      padding: 6px 9px;
+      font-size: 12px;
+      color: var(--fg);
+      transition: border-color 120ms ease-out;
+    }
+    .field-input:focus { border-color: var(--line-strong); }
+
+    .chip-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+
+    .opt-chip {
+      height: 23px;
+      padding: 0 9px;
+      border: 1px solid var(--line);
+      background: var(--g0);
+      font-size: 11px;
+      color: var(--muted);
+      transition: border-color 120ms ease-out, color 120ms ease-out, background 120ms ease-out;
+    }
+    .opt-chip:hover { color: var(--fg); border-color: var(--muted); }
+    .opt-chip.on {
+      background: var(--g4);
+      border-color: var(--fg);
+      color: var(--fg);
+      font-weight: 600;
+    }
+
+    .add-slot-bar {
+      padding: 8px 14px;
+      background: var(--g0);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .preset-chip {
+      padding: 2px 7px;
+      border: 1px solid var(--line-soft);
+      background: var(--g1);
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--muted);
+    }
+    .preset-chip:hover {
+      border-color: var(--fg);
+      color: var(--fg);
+    }
+
+    /* ============================================================
+       Row 2, Col 2: Center Stage (Primary Focal Point)
+       ============================================================ */
+    .stage-col {
+      grid-column: 2;
+      grid-row: 2;
+      border-right: 1px solid var(--line-strong);
+      background: var(--g1);
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+    }
+
+    .stage-ref-chips {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+
+    .ref-chip {
+      font-family: var(--mono);
+      font-size: 10px;
+      padding: 1px 6px;
+      border: 1px solid var(--line);
+      background: var(--chrome);
+      color: var(--muted);
+    }
+    .ref-chip.active {
+      border-color: var(--fg);
+      color: var(--fg);
+    }
+
+    .stage-body {
+      flex: 1;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow-y: auto;
+      min-height: 0;
+    }
+
+    .canvas-frame {
+      flex: 1;
+      min-height: 340px;
+      border: 1px solid var(--line);
+      background: repeating-conic-gradient(var(--g0) 0 25%, #121314 0 50%) 0 0 / 32px 32px;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 22px;
+    }
+
+    .corner {
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      pointer-events: none;
+      border-color: var(--subtle);
+      transition: border-color 120ms ease-out;
+    }
+    .canvas-frame.generating .corner { border-color: var(--accent); }
+    .corner.tl { top: 8px; left: 8px; border-top: 2px solid; border-left: 2px solid; }
+    .corner.tr { top: 8px; right: 8px; border-top: 2px solid; border-right: 2px solid; }
+    .corner.bl { bottom: 8px; left: 8px; border-bottom: 2px solid; border-left: 2px solid; }
+    .corner.br { bottom: 8px; right: 8px; border-bottom: 2px solid; border-right: 2px solid; }
+
+    .artwork-wrap {
+      width: 100%;
+      max-width: 660px;
+      border: 1px solid var(--line-strong);
+      background: var(--g0);
+      position: relative;
+    }
+
+    .artwork-split {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      width: 100%;
+      max-width: 820px;
+      border: 1px solid var(--line-strong);
+      background: var(--g0);
+    }
+
+    .split-pane {
+      position: relative;
+      border-right: 1px solid var(--line);
+    }
+    .split-pane:last-child { border-right: none; }
+    .split-label {
+      position: absolute;
+      top: 0;
+      left: 0;
+      background: rgba(9, 10, 11, 0.92);
+      border-right: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      padding: 3px 8px;
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--muted);
+      z-index: 2;
+    }
+    .split-label.cur { color: var(--fg); }
+
+    .speech-bubble-preview {
+      position: absolute;
+      bottom: 12px;
+      left: 12px;
+      right: 12px;
+      background: rgba(9, 10, 11, 0.9);
+      border: 1px solid var(--fg);
+      padding: 7px 11px;
+      font-size: 12px;
+      color: var(--fg);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .candidate-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border: 1px solid var(--line);
+      background: var(--g0);
+      padding: 7px 12px;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+
+    .candidate-list {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .cand-thumb {
+      width: 56px;
+      height: 36px;
+      border: 1px solid var(--line);
+      background: var(--g2);
+      position: relative;
+      overflow: hidden;
+    }
+    .cand-thumb.active { border: 2px solid var(--fg); }
+    .cand-thumb span {
+      position: absolute;
+      bottom: 1px;
+      right: 2px;
+      font-family: var(--mono);
+      font-size: 9px;
+      background: var(--chrome);
+      padding: 0 3px;
+    }
+
+    /* Storyboard Overview Mode */
+    .storyboard-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .storyboard-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      border-top: 1px solid var(--line);
+      border-left: 1px solid var(--line);
+    }
+
+    .storyboard-grid.webtoon {
+      grid-template-columns: 1fr;
+      max-width: 520px;
+      margin: 0 auto;
+      width: 100%;
+    }
+
+    .sb-card {
+      border-right: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      background: var(--g0);
+      display: flex;
+      flex-direction: column;
+      cursor: pointer;
+    }
+    .sb-card:hover { background: var(--g2); }
+    .sb-card.active { box-shadow: inset 0 2px 0 var(--accent), inset 0 0 0 1px var(--accent); }
+    .sb-card-head {
+      height: 28px;
+      padding: 0 10px;
+      border-bottom: 1px solid var(--line-soft);
+      background: var(--g2);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .sb-card-art {
+      aspect-ratio: 16 / 10;
+      background: var(--g0);
+      position: relative;
+    }
+    .sb-card-caption {
+      padding: 10px 12px;
+      border-top: 1px solid var(--line-soft);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .sb-dialogue {
+      font-size: 12px;
+      color: var(--fg);
+      border-left: 2px solid var(--muted);
+      padding-left: 8px;
+    }
+
+    /* ============================================================
+       Row 2, Col 3: Right Global Console (280px, 3-Stage Rhythm)
+       ============================================================ */
+    .right-col {
+      grid-column: 3;
+      grid-row: 2;
+      background: var(--g0);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow-y: auto;
+    }
+
+    /* L3 Sibling param rows */
+    .param-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 14px;
+      border-bottom: 1px solid var(--line-soft);
+    }
+    .param-row:nth-of-type(1) { background: var(--g1); }
+    .param-row:nth-of-type(2) { background: var(--g2); }
+    .param-row:nth-of-type(3) { background: var(--g3); }
+    .param-row:nth-of-type(4) { background: var(--g4); border-bottom: none; }
+
+    .param-select {
+      border: 1px solid var(--line);
+      background: var(--chrome);
+      color: var(--fg);
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 4px 8px;
+      max-width: 146px;
+    }
+    .param-select:focus { border-color: var(--line-strong); }
+
+    .cost-sec {
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .cost-box {
+      border: 1px solid var(--line);
+      background: var(--recess);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .check-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      line-height: 1.35;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .check-row.checked { color: var(--fg); }
+
+    .sq-check {
+      width: 14px;
+      height: 14px;
+      margin-top: 2px;
+      border: 1px solid var(--subtle);
+      display: inline-grid;
+      place-items: center;
+      font-size: 10px;
+      flex-shrink: 0;
+      color: transparent;
+    }
+    .sq-check.on {
+      border-color: var(--fg);
+      background: var(--g4);
+      color: var(--fg);
+      font-weight: 700;
+    }
+
+    .cost-summary {
+      padding-top: 8px;
+      border-top: 1px solid var(--line-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+
+    /* Sticky Stage 3 Execution Footer lifted with 2px strong top border & g2 surface */
+    .action-footer {
+      margin-top: auto;
+      padding: 14px;
+      border-top: 2px solid var(--line-strong);
+      background: var(--g2);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      position: sticky;
+      bottom: 0;
+    }
+
+    /* Modals & Toast */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.72);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+
+    .modal-card {
+      width: 540px;
+      max-width: 92vw;
+      background: var(--g1);
+      border: 1px solid var(--line-strong);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .modal-head {
+      height: 40px;
+      padding: 0 16px;
+      border-bottom: 1px solid var(--line-strong);
+      background: var(--chrome);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .modal-body {
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .modal-foot {
+      padding: 12px 16px;
+      border-top: 1px solid var(--line);
+      background: var(--chrome);
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    .toast-stack {
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      z-index: 60;
+    }
+
+    .toast {
+      background: var(--g2);
+      border: 1px solid var(--line-strong);
+      border-left: 3px solid var(--fg);
+      padding: 9px 14px;
+      font-size: 12px;
+      color: var(--fg);
+      min-width: 240px;
+      animation: fadeIn 120ms ease-out;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+  </style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- L0: Global Top Navbar (44px) -->
+  <nav class="topnav">
+    <div class="brand-cell">
+      <i class="brand-mark"></i>
+      <span>REFBOX</span>
+      <span class="mono" style="color:var(--subtle); margin-left:4px; font-size:10px;">PROTOTYPE</span>
+    </div>
+    <div class="nav-tabs">
+      <a class="nav-tab" href="javascript:void(0)" onclick="showToast('原型仅演示 02 工作台的十字批量交互')"><b>01</b>探索</a>
+      <a class="nav-tab active" href="javascript:void(0)"><b>02</b>工作台</a>
+      <a class="nav-tab" href="javascript:void(0)" onclick="showToast('原型仅演示 02 工作台的十字批量交互')"><b>03</b>素材</a>
+      <a class="nav-tab" href="javascript:void(0)" onclick="showToast('原型仅演示 02 工作台的十字批量交互')"><b>04</b>历史</a>
+    </div>
+    <div class="nav-user">
+      <span class="mono" style="color:var(--subtle); font-size:10px;">ADMIN</span>
+      <span class="avatar-sq">M</span>
+    </div>
+  </nav>
+
+  <!-- L1: Compact Single-Row Page Header (50px) -->
+  <header class="hero">
+    <div class="hero-no">
+      <div class="hero-no-left">
+        <span class="mono" style="color:var(--subtle); font-size:10px;">Section</span>
+        <big>02</big>
+      </div>
+      <span class="mono" style="color:var(--muted); font-size:10px;">STORY BATCH</span>
+    </div>
+    <div class="hero-main">
+      <div class="hero-title-row">
+        <h1>故事分镜工作台</h1>
+        <div class="mode-switch" role="group" aria-label="工作台模式切换">
+          <button class="mode-btn" type="button" onclick="showToast('单图模式即收起横向分镜条，保留现有单格生图体验')">单图模式</button>
+          <button class="mode-btn active" type="button">十字分镜模式</button>
+        </div>
+      </div>
+      <div class="hero-actions">
+        <div class="quota-box">
+          <span class="mono" style="color:var(--subtle); font-size:10px;">Quota</span>
+          <span class="quota-val" id="quotaLabel">14 / 50</span>
+        </div>
+        <button class="btn sm" type="button" onclick="resetStory()">清空</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Cross-Axis Main Grid: Left 340px | Center 1fr | Right 280px -->
+  <main class="cross-grid">
+    <!-- (1,1) Cross Intersection Hub -->
+    <section class="cross-hub" aria-label="十字交点控制区">
+      <div class="l1-region-bar">
+        <div class="l1-title-wrap">
+          <span class="l1-index-tag">+</span>
+          <span class="l1-title">故事控制台</span>
+          <span class="l1-sub">Cross Hub</span>
+        </div>
+        <span class="mono" id="hubProgress" style="color:var(--fg); font-size:10px;">02 / 05 DONE</span>
+      </div>
+      <div class="hub-body">
+        <input
+          class="story-title-input"
+          id="storyTitleInput"
+          value="EP.04 · 雨夜便利店"
+          aria-label="故事标题"
+        />
+        <div class="view-toggle-grid">
+          <button class="view-toggle-btn active" id="viewFocusBtn" type="button" onclick="setCenterView('focus')">单格精修</button>
+          <button class="view-toggle-btn" id="viewBoardBtn" type="button" onclick="setCenterView('board')">故事板总览</button>
+        </div>
+        <div class="kbd-hint">
+          <span>← / → 切分镜</span>
+          <span>↑ / ↓ 切槽位 · Enter 展开</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- (1,2-3) Top Horizontal Strip: Comic Panel Sequence -->
+    <section class="h-strip-wrap" aria-label="横向生图分镜序列">
+      <div class="l1-region-bar">
+        <div class="l1-title-wrap">
+          <span class="l1-index-tag">↔</span>
+          <span class="l1-title">横向分镜序列</span>
+          <span class="l1-sub" id="hStripCount">SEQUENCE · 5 格</span>
+        </div>
+        <div style="display:flex; gap:6px; align-items:center;">
+          <button class="btn xs" type="button" onclick="openAiSplitModal()">✦ AI 拆解分镜</button>
+          <button class="btn xs" type="button" onclick="addPanel()">+ 新增分镜</button>
+        </div>
+      </div>
+      <div class="h-strip-scroll" id="hStripScroll"></div>
+    </section>
+
+    <!-- (2,1) Left Vertical Strip (340px): Direct L2 Groups -> L3 Slots -> L4 Recessed Drawers -->
+    <aside class="v-strip" aria-label="纵向参考与分镜内容槽位">
+      <!-- L2 Group A: Active Panel Content & Refs -->
+      <div class="l2-group-head">
+        <div class="l2-head-left">
+          <i class="l2-marker panel"></i>
+          <span class="l2-label" id="panelGroupTitle">当前格 P02 · 内容与参考</span>
+          <span class="l2-count" id="panelRefCount">2 项</span>
+        </div>
+        <button class="btn xs" type="button" onclick="openAddSlotModal('panel')">+ 加本格</button>
+      </div>
+      <div class="slot-list" id="panelSectionList"></div>
+
+      <!-- Compact quick-add preset bar for Group A -->
+      <div class="add-slot-bar">
+        <span class="l4-label" style="margin-right:2px;">追加参考：</span>
+        <button class="preset-chip" type="button" onclick="quickAddPanelRef('主体')">+ 主体</button>
+        <button class="preset-chip" type="button" onclick="quickAddPanelRef('姿势')">+ 姿势</button>
+        <button class="preset-chip" type="button" onclick="quickAddPanelRef('服装')">+ 服装</button>
+        <button class="preset-chip" type="button" onclick="quickAddPanelRef('场景')">+ 场景</button>
+        <button class="preset-chip" type="button" onclick="quickAddPanelRef('构图')">+ 构图</button>
+      </div>
+
+      <!-- L2 Recessed Gutter separating Panel Group & Global Group -->
+      <div class="l2-gutter" aria-hidden="true"></div>
+
+      <!-- L2 Group B: Global Locked Refs & Shared Style -->
+      <div class="l2-group-head">
+        <div class="l2-head-left">
+          <i class="l2-marker global"></i>
+          <span class="l2-label">全话锁定 · 画风与全局参考</span>
+          <span class="l2-count" id="globalRefCount">3 项</span>
+        </div>
+        <button class="btn xs" type="button" onclick="openAddSlotModal('global')">+ 加全局</button>
+      </div>
+      <div class="slot-list" id="globalSectionList"></div>
+    </aside>
+
+    <!-- (2,2) Center Stage: Primary Focal Point -->
+    <section class="stage-col" aria-label="中心画布区">
+      <div class="l1-region-bar">
+        <div class="l1-title-wrap">
+          <span class="l1-index-tag">◉</span>
+          <span class="l1-title" id="stagePanelTitle">P02 · 玻璃门倒影里的回头</span>
+          <div class="stage-ref-chips" id="stageRefChips"></div>
+        </div>
+        <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;" id="stageToolbarActions"></div>
+      </div>
+
+      <div class="stage-body" id="stageBody"></div>
+    </section>
+
+    <!-- (2,3) Right Column (280px): 3-Stage Global Generation Console -->
+    <aside class="right-col" aria-label="全局生图参数与执行区">
+      <!-- Stage 1: Global Render Parameters -->
+      <div class="l1-region-bar">
+        <div class="l1-title-wrap">
+          <span class="l1-index-tag">⚙</span>
+          <span class="l1-title">全局生图参数</span>
+          <span class="l1-sub">RENDER</span>
+        </div>
+      </div>
+
+      <div>
+        <div class="param-row">
+          <span class="mono" style="color:var(--muted); font-size:10px;">模型 / Model</span>
+          <select class="param-select" id="modelSelect" onchange="state.model = this.value">
+            <option value="gemini-3-pro-image">gemini-3-pro-image</option>
+            <option value="flux-kontext-pro">flux-kontext-pro</option>
+            <option value="seedream-v5">seedream-v5</option>
+          </select>
+        </div>
+        <div class="param-row">
+          <span class="mono" style="color:var(--muted); font-size:10px;">画幅 / Aspect</span>
+          <select class="param-select" id="aspectSelect" onchange="state.aspect = this.value; renderStage();">
+            <option value="16:9">16:9 横漫</option>
+            <option value="4:3">4:3 传统分镜</option>
+            <option value="3:4">3:4 竖格</option>
+            <option value="9:16">9:16 条漫单屏</option>
+          </select>
+        </div>
+        <div class="param-row">
+          <span class="mono" style="color:var(--muted); font-size:10px;">分辨率 / Size</span>
+          <select class="param-select" id="resolutionSelect" onchange="state.resolution = this.value">
+            <option value="1K">1K（草图省流）</option>
+            <option value="2K" selected>2K（标准成片）</option>
+            <option value="4K">4K（印刷级）</option>
+          </select>
+        </div>
+        <div class="param-row">
+          <span class="mono" style="color:var(--muted); font-size:10px;">并发 / Workers</span>
+          <select class="param-select" id="concSelect" onchange="state.concurrency = Number(this.value)">
+            <option value="1">并发 1（稳妥串行）</option>
+            <option value="2" selected>并发 2（推荐省流）</option>
+            <option value="3">并发 3（高速）</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- L2 Recessed Gutter -->
+      <div class="l2-gutter" aria-hidden="true"></div>
+
+      <!-- Stage 2: Cost Guard Strategy -->
+      <div class="l2-group-head">
+        <div class="l2-head-left">
+          <i class="l2-marker cost"></i>
+          <span class="l2-label">省用量策略 · COST GUARD</span>
+        </div>
+        <span class="mono" style="color:var(--ok); font-size:10px;">智能跳过</span>
+      </div>
+      <div class="cost-sec">
+        <div class="cost-box">
+          <div class="check-row" id="rowOnlyDirty" onclick="toggleCostOpt('onlyDirty')">
+            <span>仅生成未完成与已修改格（跳过 DONE）</span>
+            <span class="sq-check on" id="chkOnlyDirty">✓</span>
+          </div>
+          <div class="check-row" id="rowPilotFirst" onclick="toggleCostOpt('pilotFirst')">
+            <span>先跑首格定调（只跑 1 张确认画风）</span>
+            <span class="sq-check" id="chkPilotFirst"></span>
+          </div>
+          <div class="check-row" id="rowReuseSeed" onclick="toggleCostOpt('reuseSeed')">
+            <span>锁定 Seed 与单候选（n=1）</span>
+            <span class="sq-check on" id="chkReuseSeed">✓</span>
+          </div>
+          <div class="cost-summary" id="costSummary"></div>
+        </div>
+      </div>
+
+      <!-- Stage 3: Lifted Execution Footer -->
+      <div class="action-footer">
+        <button class="btn primary" type="button" id="footerBatchBtn" onclick="runBatchPanels()">批量生成待生格 (3) ▸</button>
+        <button class="btn" type="button" id="footerSingleBtn" onclick="runSinglePanel()">仅生成当前格 P02 (1)</button>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<!-- AI Story Split Modal -->
+<div class="modal-backdrop" id="aiSplitModal">
+  <div class="modal-card">
+    <div class="modal-head">
+      <span class="mono" style="color:var(--fg);">✦ AI 拆解漫画分镜（仅消耗 1 次文本 Assist）</span>
+      <button class="btn xs" type="button" onclick="closeModal('aiSplitModal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div style="font-size:12px; color:var(--muted);">
+        先用纯文本 AI 一次性拆出结构化分镜草稿与对白，确认构图与台词后再按需生图，避免盲抽浪费生图配额。
+      </div>
+      <div class="chip-group">
+        <button class="preset-chip" type="button" onclick="fillStoryPreset('convenience')">预设：雨夜便利店重逢 (4格)</button>
+        <button class="preset-chip" type="button" onclick="fillStoryPreset('rooftop')">预设：屋顶追逐逃亡 (4格)</button>
+      </div>
+      <textarea
+        class="field-area"
+        id="aiStoryIdeaInput"
+        placeholder="输入一句话故事梗概，例如：下雨的深夜，女主在便利店屋檐躲雨时，偶遇了失联三年的旧友…"
+      ></textarea>
+    </div>
+    <div class="modal-foot">
+      <button class="btn sm" type="button" onclick="closeModal('aiSplitModal')">取消</button>
+      <button class="btn sm mono-solid" type="button" onclick="applyAiStorySplit()">生成分镜草稿序列 ▸</button>
+    </div>
+  </div>
+</div>
+
+<!-- Add Reference Slot Modal -->
+<div class="modal-backdrop" id="addSlotModal">
+  <div class="modal-card" style="width:420px;">
+    <div class="modal-head">
+      <span class="mono" style="color:var(--fg);" id="addSlotModalTitle">添加参考槽</span>
+      <button class="btn xs" type="button" onclick="closeModal('addSlotModal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <span class="l4-label">选择角色类型</span>
+      <div class="chip-group" id="addSlotRoleChips"></div>
+      <span class="l4-label">参考标题</span>
+      <input class="field-input" id="addSlotNameInput" placeholder="例：雨夜霓虹街景参考" />
+      <span class="l4-label">附加约束说明</span>
+      <input class="field-input" id="addSlotDescInput" placeholder="例：冷青色霓虹反光，地面湿滑倒影" />
+    </div>
+    <div class="modal-foot">
+      <button class="btn sm" type="button" onclick="closeModal('addSlotModal')">取消</button>
+      <button class="btn sm mono-solid" type="button" onclick="confirmAddSlot()">加入参考条</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-stack" id="toastStack"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  const SHOT_OPTIONS = ["远景", "中景", "近景", "特写"];
+  const ANGLE_OPTIONS = ["平视", "俯拍", "仰拍", "过肩"];
+  const ROLE_PRESETS = ["主体", "画风", "姿势", "服装", "场景", "构图"];
+
+  const STATUS_META = {
+    DONE: { symbol: "●", label: "DONE" },
+    DRAFT: { symbol: "○", label: "DRAFT" },
+    DIRTY: { symbol: "◐", label: "DIRTY" },
+    RUNNING: { symbol: "▸", label: "RUN" },
+  };
+
+  const state = {
+    storyTitle: "EP.04 · 雨夜便利店",
+    quotaUsed: 14,
+    quotaMax: 50,
+    centerView: "focus",
+    boardLayout: "grid",
+    splitCompare: false,
+    globalStylePrompt: "日系都市赛博写实漫画风，硬朗墨线，湿润雨夜霓虹冷青与暖黄对撞，电影感景深",
+    model: "gemini-3-pro-image",
+    aspect: "16:9",
+    resolution: "2K",
+    concurrency: 2,
+    costOpts: {
+      onlyDirty: true,
+      pilotFirst: false,
+      reuseSeed: true,
+    },
+    activePanelId: "p2",
+    selectedSlotId: "__prompt__",
+    expandedSlotIds: ["__prompt__"],
+    addSlotTarget: "panel",
+    addSlotRole: "场景",
+    isRunning: false,
+
+    globalRefs: [
+      {
+        id: "g1",
+        role: "主体",
+        name: "林夕 · 主角三视图",
+        desc: "黑短发、米色风衣、左耳银环、疲劳眼神",
+        color: "#ECEBE8",
+        svgType: "char",
+      },
+      {
+        id: "g2",
+        role: "画风",
+        name: "雨夜赛博漫画色调",
+        desc: "高对比冷青阴影 + 便利店暖白灯牌",
+        color: "#00B8A9",
+        svgType: "style",
+      },
+    ],
+
+    panels: [
+      {
+        id: "p1",
+        code: "P01",
+        title: "便利店门外雨幕全景",
+        shot: "远景",
+        angle: "俯拍",
+        status: "DONE",
+        progress: 100,
+        prompt: "深夜暴雨中的街角便利店外景，暖黄色灯牌照亮积水路面，林夕独自站在屋檐下收伞",
+        dialogue: "（旁白）凌晨一点半，雨丝毫没有停的意思。",
+        chainPrev: false,
+        mutedGlobalIds: [],
+        refs: [
+          { id: "r11", role: "场景", name: "街角24H便利店", desc: "玻璃橱窗透出暖光，柏油路反光", svgType: "scene" },
+        ],
+        activeCandidate: 0,
+        candidates: ["A", "B"],
+        sceneSeed: 1,
+      },
+      {
+        id: "p2",
+        code: "P02",
+        title: "玻璃门倒影里的回头",
+        shot: "中景",
+        angle: "过肩",
+        status: "DONE",
+        progress: 100,
+        prompt: "林夕刚推开便利店自动门，玻璃门上倒映出她微微一顿的侧脸与门外模糊人影",
+        dialogue: "林夕：「……这个背影？」",
+        chainPrev: true,
+        mutedGlobalIds: [],
+        refs: [
+          { id: "r21", role: "姿势", name: "推门回眸姿势", desc: "右手扶玻璃门把，肩线微转", svgType: "pose" },
+        ],
+        activeCandidate: 0,
+        candidates: ["A", "B"],
+        sceneSeed: 2,
+      },
+      {
+        id: "p3",
+        code: "P03",
+        title: "伞尖滴水的鞋尖特写",
+        shot: "特写",
+        angle: "俯拍",
+        status: "DRAFT",
+        progress: 0,
+        prompt: "沾满雨水的黑靴与滴水的透明雨伞尖落在瓷砖地面，倒映出冰柜冷光",
+        dialogue: "（音效）滴答、滴答——",
+        chainPrev: true,
+        mutedGlobalIds: ["g1"],
+        refs: [
+          { id: "r31", role: "构图", name: "低机位地面特写", desc: "浅景深聚焦水渍反光", svgType: "comp" },
+        ],
+        activeCandidate: 0,
+        candidates: ["A"],
+        sceneSeed: 3,
+      },
+      {
+        id: "p4",
+        code: "P04",
+        title: "货架尽头的正面重逢",
+        shot: "近景",
+        angle: "平视",
+        status: "DIRTY",
+        progress: 0,
+        prompt: "饮料冰柜走廊尽头，林夕与手拿热咖啡的旧友隔着货架对视，暖冷光在面部交汇",
+        dialogue: "旧友：「好久不见，还是老样子？」",
+        chainPrev: true,
+        mutedGlobalIds: [],
+        refs: [
+          { id: "r41", role: "服装", name: "深灰连帽卫衣配角", desc: "手里端着纸杯热咖啡", svgType: "outfit" },
+          { id: "r42", role: "场景", name: "饮料冰柜走廊", desc: "纵深透视引导视线", svgType: "scene" },
+        ],
+        activeCandidate: 0,
+        candidates: ["A"],
+        sceneSeed: 4,
+      },
+      {
+        id: "p5",
+        code: "P05",
+        title: "并肩走出雨夜的背影",
+        shot: "远景",
+        angle: "平视",
+        status: "DRAFT",
+        progress: 0,
+        prompt: "两人各持一杯热饮并肩走出便利店暖光区，走进深蓝夜色的雨街尽头",
+        dialogue: "林夕：「走吧，顺路送你一段。」",
+        chainPrev: true,
+        mutedGlobalIds: [],
+        refs: [],
+        activeCandidate: 0,
+        candidates: ["A"],
+        sceneSeed: 5,
+      },
+    ],
+  };
+
+  function getActivePanel() {
+    return state.panels.find((p) => p.id === state.activePanelId) || state.panels[0];
+  }
+
+  function getActivePanelIndex() {
+    return state.panels.findIndex((p) => p.id === state.activePanelId);
+  }
+
+  function getQueuedPanels() {
+    if (state.costOpts.pilotFirst) {
+      const firstPending = state.panels.find((p) => p.status !== "DONE") || state.panels[0];
+      return firstPending ? [firstPending] : [];
+    }
+    if (state.costOpts.onlyDirty) {
+      return state.panels.filter((p) => p.status === "DRAFT" || p.status === "DIRTY");
+    }
+    return [...state.panels];
+  }
+
+  function isSlotExpanded(slotId) {
+    return state.expandedSlotIds.includes(slotId);
+  }
+
+  function toggleSlotExpand(slotId) {
+    state.selectedSlotId = slotId;
+    const idx = state.expandedSlotIds.indexOf(slotId);
+    if (idx >= 0) {
+      state.expandedSlotIds.splice(idx, 1);
+    } else {
+      state.expandedSlotIds.push(slotId);
+    }
+    renderVerticalSlots();
+  }
+
+  function renderPanelSvg(panel, isDraftWireframe, variantSeed) {
+    const seed = (panel.sceneSeed || 1) + (variantSeed || 0);
+    const accent = isDraftWireframe ? "#5A5C5F" : "#FFC400";
+    const teal = isDraftWireframe ? "#2E3235" : "#00B8A9";
+    const bg = isDraftWireframe ? "#121314" : "#0E0F10";
+    const stroke = isDraftWireframe ? "#5A5C5F" : "#ECEBE8";
+
+    if (isDraftWireframe) {
+      return `
+        <svg viewBox="0 0 320 180" xmlns="http://www.w3.org/2000/svg">
+          <rect width="320" height="180" fill="${bg}"/>
+          <line x1="0" y1="0" x2="320" y2="180" stroke="#222426" stroke-width="1" stroke-dasharray="4 4"/>
+          <line x1="320" y1="0" x2="0" y2="180" stroke="#222426" stroke-width="1" stroke-dasharray="4 4"/>
+          <rect x="106" y="42" width="108" height="72" fill="none" stroke="#3A3D40" stroke-width="1"/>
+          <circle cx="${130 + (seed * 17) % 60}" cy="76" r="18" fill="none" stroke="${accent}" stroke-width="1.5"/>
+          <path d="M110 154 L145 106 L178 106 L210 154" fill="none" stroke="${stroke}" stroke-width="1.2"/>
+          <text x="160" y="168" text-anchor="middle" fill="#8A8C8F" font-family="monospace" font-size="10">${panel.code} · ${panel.shot} / ${panel.angle} · 待生成草图</text>
+        </svg>
+      `;
+    }
+
+    const shift = ((seed - 1) % 3) * 16;
+    if (panel.shot === "远景") {
+      return `
+        <svg viewBox="0 0 320 180" xmlns="http://www.w3.org/2000/svg">
+          <rect width="320" height="180" fill="#0B0D10"/>
+          <rect x="0" y="128" width="320" height="52" fill="#14171A"/>
+          <rect x="${42 + shift}" y="36" width="144" height="92" fill="#1A1D21" stroke="#2A2C2E"/>
+          <rect x="${56 + shift}" y="52" width="116" height="54" fill="#23221C" stroke="${accent}" stroke-width="1.5"/>
+          <rect x="${66 + shift}" y="22" width="96" height="14" fill="${accent}"/>
+          <circle cx="${224 - shift}" cy="84" r="10" fill="${stroke}"/>
+          <path d="M${210 - shift} 130 L${218 - shift} 96 L${230 - shift} 96 L${238 - shift} 130 Z" fill="${teal}"/>
+          <line x1="20" y1="150" x2="300" y2="150" stroke="${accent}" stroke-opacity="0.35" stroke-width="2"/>
+          <path d="M24 20 L14 55 M74 14 L64 49 M276 22 L266 57 M298 40 L288 75" stroke="#4D555E" stroke-width="1"/>
+        </svg>
+      `;
+    }
+    if (panel.shot === "特写") {
+      return `
+        <svg viewBox="0 0 320 180" xmlns="http://www.w3.org/2000/svg">
+          <rect width="320" height="180" fill="#0E0F10"/>
+          <ellipse cx="160" cy="144" rx="115" ry="20" fill="#161B20" stroke="${teal}" stroke-width="1.2"/>
+          <ellipse cx="160" cy="144" rx="64" ry="10" fill="none" stroke="${accent}" stroke-width="1"/>
+          <path d="M96 34 L128 134 L162 134 L144 34 Z" fill="#272A2C" stroke="${stroke}" stroke-width="1.2"/>
+          <line x1="208" y1="14" x2="184" y2="132" stroke="${stroke}" stroke-width="2.5"/>
+          <circle cx="182" cy="142" r="4" fill="${accent}"/>
+        </svg>
+      `;
+    }
+    if (panel.shot === "近景") {
+      return `
+        <svg viewBox="0 0 320 180" xmlns="http://www.w3.org/2000/svg">
+          <rect width="320" height="180" fill="#0E1013"/>
+          <rect x="20" y="18" width="280" height="144" fill="#141618" stroke="#2A2C2E"/>
+          <rect x="132" y="18" width="56" height="144" fill="#1A1D20" stroke="${teal}" stroke-opacity="0.5"/>
+          <circle cx="${104 + shift * 0.4}" cy="76" r="22" fill="#ECEBE8"/>
+          <path d="M${70 + shift * 0.4} 162 L${86 + shift * 0.4} 102 L${122 + shift * 0.4} 102 L${136 + shift * 0.4} 162 Z" fill="#2E3235"/>
+          <circle cx="${214 - shift * 0.4}" cy="78" r="21" fill="${accent}"/>
+          <path d="M${182 - shift * 0.4} 162 L${196 - shift * 0.4} 102 L${232 - shift * 0.4} 102 L${246 - shift * 0.4} 162 Z" fill="${teal}"/>
+        </svg>
+      `;
+    }
+    return `
+      <svg viewBox="0 0 320 180" xmlns="http://www.w3.org/2000/svg">
+        <rect width="320" height="180" fill="#0E0F10"/>
+        <rect x="18" y="18" width="128" height="144" fill="#161A1E" stroke="${teal}" stroke-width="1"/>
+        <rect x="174" y="18" width="128" height="144" fill="#191815" stroke="${accent}" stroke-width="1"/>
+        <circle cx="${96 + shift * 0.3}" cy="78" r="24" fill="${stroke}"/>
+        <path d="M${64 + shift * 0.3} 162 L${78 + shift * 0.3} 104 L${118 + shift * 0.3} 104 L${132 + shift * 0.3} 162 Z" fill="#272A2C"/>
+        <circle cx="236" cy="84" r="16" fill="none" stroke="${accent}" stroke-width="1.5" stroke-dasharray="3 3"/>
+        <line x1="160" y1="18" x2="160" y2="162" stroke="${accent}" stroke-width="1.5"/>
+      </svg>
+    `;
+  }
+
+  function renderSlotThumbSvg(svgType, color) {
+    const c = color || "#ECEBE8";
+    if (svgType === "char") {
+      return `<svg viewBox="0 0 46 52" width="46" height="52"><rect width="46" height="52" fill="#0E0F10"/><circle cx="23" cy="19" r="7.5" fill="#ECEBE8"/><path d="M12 49 L16 30 L30 30 L34 49 Z" fill="${c}"/></svg>`;
+    }
+    if (svgType === "style") {
+      return `<svg viewBox="0 0 46 52" width="46" height="52"><rect width="46" height="52" fill="#0E0F10"/><rect x="6" y="9" width="15" height="34" fill="#00B8A9"/><rect x="25" y="9" width="15" height="34" fill="${c}"/></svg>`;
+    }
+    if (svgType === "pose") {
+      return `<svg viewBox="0 0 46 52" width="46" height="52"><rect width="46" height="52" fill="#0E0F10"/><circle cx="23" cy="13" r="4.5" fill="none" stroke="${c}" stroke-width="1.5"/><path d="M23 18 L23 33 L14 46 M23 33 L32 46 M12 25 L34 22" stroke="#ECEBE8" stroke-width="1.5" fill="none"/></svg>`;
+    }
+    if (svgType === "chain") {
+      return `<svg viewBox="0 0 46 52" width="46" height="52"><rect width="46" height="52" fill="#0E0F10"/><rect x="6" y="15" width="14" height="22" fill="#1A1C1D" stroke="#5A5C5F"/><rect x="26" y="15" width="14" height="22" fill="#1A1C1D" stroke="${c}"/><path d="M18 26 L28 26" stroke="${c}" stroke-width="1.5"/></svg>`;
+    }
+    return `<svg viewBox="0 0 46 52" width="46" height="52"><rect width="46" height="52" fill="#0E0F10"/><rect x="8" y="13" width="30" height="26" fill="none" stroke="#5A5C5F" stroke-width="1"/><path d="M8 35 L18 22 L26 30 L33 23 L38 35" fill="none" stroke="${c}" stroke-width="1.2"/></svg>`;
+  }
+
+  function renderAll() {
+    renderHeaderCounts();
+    renderHorizontalStrip();
+    renderVerticalSlots();
+    renderStage();
+    renderGlobalConsole();
+  }
+
+  function renderHeaderCounts() {
+    const doneCount = state.panels.filter((p) => p.status === "DONE").length;
+    const total = state.panels.length;
+    const pad = (n) => String(n).padStart(2, "0");
+
+    document.getElementById("quotaLabel").textContent = `${state.quotaUsed} / ${state.quotaMax}`;
+    document.getElementById("hubProgress").textContent = `${pad(doneCount)} / ${pad(total)} DONE`;
+    document.getElementById("hStripCount").textContent = `SEQUENCE · ${total} 格`;
+  }
+
+  function renderHorizontalStrip() {
+    const container = document.getElementById("hStripScroll");
+    container.innerHTML = state.panels
+      .map((p, idx) => {
+        const isActive = p.id === state.activePanelId;
+        const isDraft = p.status === "DRAFT" || p.status === "DIRTY";
+        const activeGlobalCount = state.globalRefs.length - p.mutedGlobalIds.length;
+        const prevPanel = idx > 0 ? state.panels[idx - 1] : null;
+        const meta = STATUS_META[p.status] || STATUS_META.DRAFT;
+
+        return `
+          <div class="panel-tile ${isActive ? "active" : ""}" onclick="selectPanel('${p.id}')">
+            <div class="panel-tile-top">
+              <span class="panel-id">${p.code} · ${p.shot}</span>
+              <span class="status-dot-label status-${p.status}">${meta.symbol} ${meta.label}</span>
+            </div>
+            <div class="panel-thumb">
+              <div class="panel-tile-actions" onclick="event.stopPropagation()">
+                ${idx > 0 ? `<button class="tile-mini-btn" title="左移" onclick="movePanel('${p.id}', -1)">‹</button>` : ""}
+                ${idx < state.panels.length - 1 ? `<button class="tile-mini-btn" title="右移" onclick="movePanel('${p.id}', 1)">›</button>` : ""}
+                <button class="tile-mini-btn" title="复制分镜" onclick="duplicatePanel('${p.id}')">⧉</button>
+                ${state.panels.length > 1 ? `<button class="tile-mini-btn del" title="删除分镜" onclick="deletePanel('${p.id}')">×</button>` : ""}
+              </div>
+              ${renderPanelSvg(p, isDraft, p.activeCandidate)}
+              ${
+                p.status === "RUNNING"
+                  ? `<div class="panel-progress-line"><i style="width:${p.progress}%"></i></div>`
+                  : ""
+              }
+            </div>
+            <div class="panel-tile-foot">
+              <div class="panel-summary">${escapeHtml(p.title)}</div>
+              <div class="panel-meta-row">
+                <span>${activeGlobalCount}G + ${p.refs.length}P</span>
+                <span>${p.chainPrev && prevPanel ? `CHAIN ${prevPanel.code}` : p.angle}</span>
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join("") +
+      `<button class="panel-add-tile" type="button" onclick="addPanel()">
+        <span style="font-size:18px; line-height:1;">+</span>
+        <span class="mono">新增分镜</span>
+      </button>`;
+  }
+
+  function renderVerticalSlots() {
+    const panel = getActivePanel();
+    const idx = getActivePanelIndex();
+    const prevPanel = idx > 0 ? state.panels[idx - 1] : null;
+
+    const panelItemCount = 1 + (prevPanel ? 1 : 0) + panel.refs.length;
+    const activeGlobalCount = state.globalRefs.length - panel.mutedGlobalIds.length;
+    document.getElementById("panelGroupTitle").textContent = `当前格 ${panel.code} · 内容与参考`;
+    document.getElementById("panelRefCount").textContent = `${panelItemCount} 项`;
+    document.getElementById("globalRefCount").textContent = `${activeGlobalCount}/${state.globalRefs.length} 启用`;
+
+    // SECTION A: Current Panel Accordion Slots
+    const panelSec = document.getElementById("panelSectionList");
+    const promptExpanded = isSlotExpanded("__prompt__");
+    const promptFocused = state.selectedSlotId === "__prompt__";
+
+    const promptSlotHtml = `
+      <div class="acc-slot ${promptExpanded ? "expanded" : ""} ${promptFocused ? "focused" : ""}">
+        <div class="acc-summary" onclick="toggleSlotExpand('__prompt__')">
+          <div class="slot-thumb-48"><span class="typo-badge">TXT</span></div>
+          <div class="acc-meta">
+            <div class="acc-top">
+              <span class="slot-title">画面描述与镜头</span>
+              <span class="role-tag">${panel.shot} · ${panel.angle}</span>
+            </div>
+            <div class="acc-preview">${escapeHtml(panel.prompt || "点击展开填写画面提示词、景别与对白")}</div>
+          </div>
+          <div class="acc-right">
+            <span class="chevron">${promptExpanded ? "▾" : "▸"}</span>
+          </div>
+        </div>
+        ${
+          promptExpanded
+            ? `<div class="acc-drawer" onclick="event.stopPropagation()">
+                <div class="drawer-head">
+                  <span class="l4-label">当前分镜画面描述 (${panel.code})</span>
+                  <button class="btn xs" type="button" onclick="enhanceCurrentPrompt()">AI 润色</button>
+                </div>
+                <textarea
+                  class="field-area"
+                  id="panelPromptInput"
+                  placeholder="描述这一格的动作、构图、光线与情绪…"
+                  oninput="updateActivePanelField('prompt', this.value)"
+                >${escapeHtml(panel.prompt)}</textarea>
+
+                <div class="drawer-head">
+                  <span class="l4-label">景别 / SHOT SIZE</span>
+                </div>
+                <div class="chip-group">
+                  ${SHOT_OPTIONS.map(
+                    (s) =>
+                      `<button type="button" class="opt-chip ${panel.shot === s ? "on" : ""}" onclick="setShot('${s}')">${s}</button>`
+                  ).join("")}
+                </div>
+
+                <div class="drawer-head">
+                  <span class="l4-label">机位视角 / ANGLE</span>
+                </div>
+                <div class="chip-group">
+                  ${ANGLE_OPTIONS.map(
+                    (a) =>
+                      `<button type="button" class="opt-chip ${panel.angle === a ? "on" : ""}" onclick="setAngle('${a}')">${a}</button>`
+                  ).join("")}
+                </div>
+
+                <div class="drawer-head">
+                  <span class="l4-label">对白 / 旁白（仅预览排版，不占生图词）</span>
+                </div>
+                <input
+                  class="field-input"
+                  id="panelDialogueInput"
+                  value="${escapeHtml(panel.dialogue)}"
+                  placeholder="例：「雨这么大，你不进去吗？」"
+                  oninput="updateActivePanelField('dialogue', this.value)"
+                />
+              </div>`
+            : ""
+        }
+      </div>
+    `;
+
+    let chainSlotHtml = "";
+    if (prevPanel) {
+      const chainExpanded = isSlotExpanded("__chain__");
+      const chainFocused = state.selectedSlotId === "__chain__";
+      chainSlotHtml = `
+        <div class="acc-slot ${chainExpanded ? "expanded" : ""} ${chainFocused ? "focused" : ""} ${!panel.chainPrev ? "muted-slot" : ""}">
+          <div class="acc-summary" onclick="toggleSlotExpand('__chain__')">
+            <div class="slot-thumb-48">${renderSlotThumbSvg("chain", panel.chainPrev ? "#ECEBE8" : "#5A5C5F")}</div>
+            <div class="acc-meta">
+              <div class="acc-top">
+                <span class="slot-title">承接上一格 (${prevPanel.code})</span>
+                <span class="role-tag">连贯锚点</span>
+              </div>
+              <div class="acc-preview">${panel.chainPrev ? `复用 ${prevPanel.code} 光影与服装特征` : "已暂停承接上一格"}</div>
+            </div>
+            <div class="acc-right">
+              <button
+                class="toggle-pill ${panel.chainPrev ? "on" : ""}"
+                type="button"
+                onclick="event.stopPropagation(); toggleChainPrev()"
+              >${panel.chainPrev ? "已开启" : "未开启"}</button>
+              <span class="chevron">${chainExpanded ? "▾" : "▸"}</span>
+            </div>
+          </div>
+          ${
+            chainExpanded
+              ? `<div class="acc-drawer" onclick="event.stopPropagation()">
+                  <div class="l4-label">连贯性说明</div>
+                  <div style="font-size:11px; color:var(--muted);">
+                    开启后，生成 ${panel.code} 时会自动将上一格（${prevPanel.code}）成图作为连续性参考传入，减少切镜头时服装与色温跳变。
+                  </div>
+                  <div style="display:flex; justify-content:flex-end;">
+                    <button class="btn xs ${panel.chainPrev ? "active-mono" : ""}" type="button" onclick="toggleChainPrev()">
+                      ${panel.chainPrev ? "关闭承接" : "开启承接"}
+                    </button>
+                  </div>
+                </div>`
+              : ""
+          }
+        </div>
+      `;
+    }
+
+    const panelRefsHtml = panel.refs
+      .map((r) => {
+        const exp = isSlotExpanded(r.id);
+        const foc = state.selectedSlotId === r.id;
+        return `
+          <div class="acc-slot ${exp ? "expanded" : ""} ${foc ? "focused" : ""}">
+            <div class="acc-summary" onclick="toggleSlotExpand('${r.id}')">
+              <div class="slot-thumb-48">${renderSlotThumbSvg(r.svgType, "#ECEBE8")}</div>
+              <div class="acc-meta">
+                <div class="acc-top">
+                  <span class="slot-title">${escapeHtml(r.name)}</span>
+                  <span class="role-tag">${r.role}</span>
+                </div>
+                <div class="acc-preview">${escapeHtml(r.desc)}</div>
+              </div>
+              <div class="acc-right">
+                <button
+                  class="tile-mini-btn del"
+                  type="button"
+                  title="移除参考槽"
+                  onclick="event.stopPropagation(); removePanelRef('${r.id}')"
+                >×</button>
+                <span class="chevron">${exp ? "▾" : "▸"}</span>
+              </div>
+            </div>
+            ${
+              exp
+                ? `<div class="acc-drawer" onclick="event.stopPropagation()">
+                    <span class="l4-label">参考名称</span>
+                    <input class="field-input" value="${escapeHtml(r.name)}" oninput="updateRefField('panel', '${r.id}', 'name', this.value)" />
+                    <span class="l4-label">约束说明</span>
+                    <input class="field-input" value="${escapeHtml(r.desc)}" oninput="updateRefField('panel', '${r.id}', 'desc', this.value)" />
+                    <div style="display:flex; justify-content:flex-end;">
+                      <button class="btn xs danger-outline" type="button" onclick="removePanelRef('${r.id}')">移除当前格槽位</button>
+                    </div>
+                  </div>`
+                : ""
+            }
+          </div>
+        `;
+      })
+      .join("");
+
+    panelSec.innerHTML = promptSlotHtml + chainSlotHtml + panelRefsHtml;
+
+    // SECTION B: Global Locked Refs & Shared Style Prefix
+    const globalSec = document.getElementById("globalSectionList");
+    const styleExp = isSlotExpanded("__global_style__");
+    const styleFoc = state.selectedSlotId === "__global_style__";
+
+    const globalStyleSlotHtml = `
+      <div class="acc-slot ${styleExp ? "expanded" : ""} ${styleFoc ? "focused" : ""}">
+        <div class="acc-summary" onclick="toggleSlotExpand('__global_style__')">
+          <div class="slot-thumb-48"><span class="typo-badge">STY</span></div>
+          <div class="acc-meta">
+            <div class="acc-top">
+              <span class="slot-title">全话共享画风前缀</span>
+              <span class="role-tag">全局生效</span>
+            </div>
+            <div class="acc-preview">${escapeHtml(state.globalStylePrompt)}</div>
+          </div>
+          <div class="acc-right">
+            <span class="chevron">${styleExp ? "▾" : "▸"}</span>
+          </div>
+        </div>
+        ${
+          styleExp
+            ? `<div class="acc-drawer" onclick="event.stopPropagation()">
+                <span class="l4-label">共享画风 / 色调词缀（自动拼接到每格前端）</span>
+                <textarea
+                  class="field-area"
+                  style="min-height:64px;"
+                  oninput="updateGlobalStylePrompt(this.value)"
+                >${escapeHtml(state.globalStylePrompt)}</textarea>
+              </div>`
+            : ""
+        }
+      </div>
+    `;
+
+    const globalRefsHtml = state.globalRefs
+      .map((r) => {
+        const isMuted = panel.mutedGlobalIds.includes(r.id);
+        const exp = isSlotExpanded(r.id);
+        const foc = state.selectedSlotId === r.id;
+        return `
+          <div class="acc-slot ${exp ? "expanded" : ""} ${foc ? "focused" : ""} ${isMuted ? "muted-slot" : ""}">
+            <div class="acc-summary" onclick="toggleSlotExpand('${r.id}')">
+              <div class="slot-thumb-48">${renderSlotThumbSvg(r.svgType, r.color)}</div>
+              <div class="acc-meta">
+                <div class="acc-top">
+                  <span class="slot-title">${escapeHtml(r.name)}</span>
+                  <span class="role-tag">${r.role}</span>
+                </div>
+                <div class="acc-preview">${escapeHtml(r.desc)}</div>
+              </div>
+              <div class="acc-right">
+                <button
+                  class="toggle-pill ${!isMuted ? "on" : ""}"
+                  type="button"
+                  onclick="event.stopPropagation(); toggleGlobalMute('${r.id}')"
+                  title="在当前格临时启用/屏蔽该全局参考"
+                >${isMuted ? "本格屏蔽" : "全话锁定"}</button>
+                <span class="chevron">${exp ? "▾" : "▸"}</span>
+              </div>
+            </div>
+            ${
+              exp
+                ? `<div class="acc-drawer" onclick="event.stopPropagation()">
+                    <span class="l4-label">参考名称</span>
+                    <input class="field-input" value="${escapeHtml(r.name)}" oninput="updateRefField('global', '${r.id}', 'name', this.value)" />
+                    <span class="l4-label">特征约束</span>
+                    <input class="field-input" value="${escapeHtml(r.desc)}" oninput="updateRefField('global', '${r.id}', 'desc', this.value)" />
+                    <div style="display:flex; justify-content:space-between; gap:8px;">
+                      <button class="btn xs" type="button" onclick="toggleGlobalMute('${r.id}')">${isMuted ? "在当前格恢复" : "在当前格屏蔽"}</button>
+                      <button class="btn xs danger-outline" type="button" onclick="removeGlobalRef('${r.id}')">移除全局参考</button>
+                    </div>
+                  </div>`
+                : ""
+            }
+          </div>
+        `;
+      })
+      .join("");
+
+    globalSec.innerHTML = globalStyleSlotHtml + globalRefsHtml;
+  }
+
+  function renderStage() {
+    const panel = getActivePanel();
+    const idx = getActivePanelIndex();
+    const prevPanel = idx > 0 ? state.panels[idx - 1] : null;
+
+    document.getElementById("viewFocusBtn").classList.toggle("active", state.centerView === "focus");
+    document.getElementById("viewBoardBtn").classList.toggle("active", state.centerView === "board");
+    document.getElementById("stagePanelTitle").textContent = `${panel.code} · ${panel.title}`;
+
+    const activeGlobalCount = state.globalRefs.length - panel.mutedGlobalIds.length;
+    const chips = [
+      `<span class="ref-chip">${activeGlobalCount} 全局</span>`,
+      `<span class="ref-chip">${panel.refs.length} 专属</span>`,
+    ];
+    if (panel.chainPrev && prevPanel) {
+      chips.push(`<span class="ref-chip active">承接 ${prevPanel.code}</span>`);
+    }
+    document.getElementById("stageRefChips").innerHTML = chips.join("");
+
+    const toolbarActions = document.getElementById("stageToolbarActions");
+    if (state.centerView === "focus") {
+      toolbarActions.innerHTML = `
+        <button class="btn xs ${state.splitCompare ? "active-mono" : ""}" type="button" ${
+          !prevPanel ? "disabled" : ""
+        } onclick="toggleSplitCompare()">
+          ${state.splitCompare ? "退出对比" : "对比上一格 (SPLIT)"}
+        </button>
+      `;
+    } else {
+      toolbarActions.innerHTML = `
+        <button class="btn xs ${state.boardLayout === "grid" ? "active-mono" : ""}" type="button" onclick="setBoardLayout('grid')">分镜网格 3列</button>
+        <button class="btn xs ${state.boardLayout === "webtoon" ? "active-mono" : ""}" type="button" onclick="setBoardLayout('webtoon')">条漫竖排阅读</button>
+      `;
+    }
+
+    const stageBody = document.getElementById("stageBody");
+
+    if (state.centerView === "board") {
+      stageBody.innerHTML = `
+        <div class="storyboard-toolbar">
+          <span class="mono" style="color:var(--muted);">STORYBOARD / 故事节奏与台词连贯预览 · 点击任意格返回单格精修</span>
+          <span class="mono" style="color:var(--fg);">画幅 ${state.aspect}</span>
+        </div>
+        <div class="storyboard-grid ${state.boardLayout === "webtoon" ? "webtoon" : ""}">
+          ${state.panels
+            .map((p) => {
+              const isDraft = p.status === "DRAFT" || p.status === "DIRTY";
+              const meta = STATUS_META[p.status] || STATUS_META.DRAFT;
+              return `
+                <div class="sb-card ${p.id === panel.id ? "active" : ""}" onclick="jumpToFocus('${p.id}')">
+                  <div class="sb-card-head">
+                    <span class="mono" style="color:var(--fg);">${p.code} · ${p.shot} / ${p.angle}</span>
+                    <span class="status-dot-label status-${p.status}">${meta.symbol} ${meta.label}</span>
+                  </div>
+                  <div class="sb-card-art">
+                    ${renderPanelSvg(p, isDraft, p.activeCandidate)}
+                  </div>
+                  <div class="sb-card-caption">
+                    <div style="font-size:12px; font-weight:600;">${escapeHtml(p.title)}</div>
+                    <div class="sb-dialogue">${escapeHtml(p.dialogue || "（无对白）")}</div>
+                  </div>
+                </div>
+              `;
+            })
+            .join("")}
+        </div>
+      `;
+      return;
+    }
+
+    const isDraft = panel.status === "DRAFT" || panel.status === "DIRTY";
+    const showSplit = state.splitCompare && prevPanel;
+
+    const mainVisualHtml = showSplit
+      ? `
+        <div class="artwork-split">
+          <div class="split-pane">
+            <span class="split-label">${prevPanel.code} · 上一格锚点</span>
+            ${renderPanelSvg(prevPanel, prevPanel.status !== "DONE", prevPanel.activeCandidate)}
+          </div>
+          <div class="split-pane">
+            <span class="split-label cur">${panel.code} · 当前格</span>
+            ${renderPanelSvg(panel, isDraft, panel.activeCandidate)}
+            ${
+              panel.dialogue
+                ? `<div class="speech-bubble-preview"><span>${escapeHtml(panel.dialogue)}</span></div>`
+                : ""
+            }
+          </div>
+        </div>
+      `
+      : `
+        <div class="artwork-wrap">
+          ${renderPanelSvg(panel, isDraft, panel.activeCandidate)}
+          ${
+            panel.dialogue
+              ? `<div class="speech-bubble-preview">
+                  <span>${escapeHtml(panel.dialogue)}</span>
+                  <span class="mono" style="color:var(--subtle);">字幕预览</span>
+                 </div>`
+              : ""
+          }
+        </div>
+      `;
+
+    stageBody.innerHTML = `
+      <div class="canvas-frame ${state.isRunning ? "generating" : ""}">
+        <i class="corner tl"></i><i class="corner tr"></i>
+        <i class="corner bl"></i><i class="corner br"></i>
+        ${mainVisualHtml}
+      </div>
+
+      <div class="candidate-bar">
+        <div class="candidate-list">
+          <span class="mono" style="color:var(--muted); margin-right:4px;">CANDIDATES</span>
+          ${panel.candidates
+            .map(
+              (c, cIdx) => `
+              <button
+                type="button"
+                class="cand-thumb ${panel.activeCandidate === cIdx ? "active" : ""}"
+                onclick="selectCandidate(${cIdx})"
+                title="切换候选 V${cIdx + 1}"
+              >
+                ${renderPanelSvg(panel, isDraft, cIdx)}
+                <span>V${cIdx + 1}</span>
+              </button>
+            `
+            )
+            .join("")}
+        </div>
+        <div style="display:flex; gap:6px; align-items:center;">
+          <button class="btn sm" type="button" onclick="runSinglePanel()">重绘本格</button>
+          <button class="btn sm" type="button" onclick="markAsAnchor()">设为下格锚点</button>
+          <button class="btn sm" type="button" onclick="showToast('已模拟将 ${panel.code} 收入参考库')">入库</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderGlobalConsole() {
+    const panel = getActivePanel();
+    const queued = getQueuedPanels();
+    const skipped = state.panels.length - queued.length;
+    const nPerItem = state.costOpts.reuseSeed ? 1 : 2;
+    const estCost = queued.length * nPerItem;
+
+    document.getElementById("rowOnlyDirty").classList.toggle("checked", state.costOpts.onlyDirty);
+    document.getElementById("chkOnlyDirty").classList.toggle("on", state.costOpts.onlyDirty);
+    document.getElementById("chkOnlyDirty").textContent = state.costOpts.onlyDirty ? "✓" : "";
+
+    document.getElementById("rowPilotFirst").classList.toggle("checked", state.costOpts.pilotFirst);
+    document.getElementById("chkPilotFirst").classList.toggle("on", state.costOpts.pilotFirst);
+    document.getElementById("chkPilotFirst").textContent = state.costOpts.pilotFirst ? "✓" : "";
+
+    document.getElementById("rowReuseSeed").classList.toggle("checked", state.costOpts.reuseSeed);
+    document.getElementById("chkReuseSeed").classList.toggle("on", state.costOpts.reuseSeed);
+    document.getElementById("chkReuseSeed").textContent = state.costOpts.reuseSeed ? "✓" : "";
+
+    document.getElementById("costSummary").innerHTML = `
+      <span style="color:var(--fg);">预计消耗 <b>${estCost}</b> 配额</span>
+      <span style="color:var(--muted);">跳过 ${skipped} 格 · n=${nPerItem}</span>
+    `;
+
+    document.getElementById("footerBatchBtn").textContent = state.costOpts.pilotFirst
+      ? `先跑首格定调 (${estCost}) ▸`
+      : `批量生成待生格 (${queued.length}) ▸`;
+    document.getElementById("footerBatchBtn").disabled = state.isRunning || queued.length === 0;
+
+    document.getElementById("footerSingleBtn").textContent = `仅生成当前格 ${panel.code} (${nPerItem})`;
+    document.getElementById("footerSingleBtn").disabled = state.isRunning;
+  }
+
+  // Interactive Handlers
+  window.toggleSlotExpand = toggleSlotExpand;
+
+  window.selectPanel = function (id) {
+    state.activePanelId = id;
+    renderAll();
+  };
+
+  window.jumpToFocus = function (id) {
+    state.activePanelId = id;
+    state.centerView = "focus";
+    renderAll();
+  };
+
+  window.setCenterView = function (view) {
+    state.centerView = view;
+    renderStage();
+  };
+
+  window.setBoardLayout = function (layout) {
+    state.boardLayout = layout;
+    renderStage();
+  };
+
+  window.toggleSplitCompare = function () {
+    state.splitCompare = !state.splitCompare;
+    renderStage();
+  };
+
+  window.toggleGlobalMute = function (refId) {
+    const panel = getActivePanel();
+    const idx = panel.mutedGlobalIds.indexOf(refId);
+    if (idx >= 0) {
+      panel.mutedGlobalIds.splice(idx, 1);
+      showToast(`已在 ${panel.code} 恢复该全局参考`);
+    } else {
+      panel.mutedGlobalIds.push(refId);
+      showToast(`已在 ${panel.code} 屏蔽该全局参考（不影响其他格）`);
+    }
+    if (panel.status === "DONE") panel.status = "DIRTY";
+    renderAll();
+  };
+
+  window.toggleChainPrev = function () {
+    const panel = getActivePanel();
+    panel.chainPrev = !panel.chainPrev;
+    if (panel.status === "DONE") panel.status = "DIRTY";
+    renderAll();
+  };
+
+  window.removePanelRef = function (refId) {
+    const panel = getActivePanel();
+    panel.refs = panel.refs.filter((r) => r.id !== refId);
+    state.expandedSlotIds = state.expandedSlotIds.filter((id) => id !== refId);
+    if (panel.status === "DONE") panel.status = "DIRTY";
+    renderAll();
+  };
+
+  window.removeGlobalRef = function (refId) {
+    state.globalRefs = state.globalRefs.filter((r) => r.id !== refId);
+    state.expandedSlotIds = state.expandedSlotIds.filter((id) => id !== refId);
+    renderAll();
+    showToast("已移除全局参考");
+  };
+
+  window.updateRefField = function (scope, refId, field, value) {
+    const list = scope === "global" ? state.globalRefs : getActivePanel().refs;
+    const item = list.find((r) => r.id === refId);
+    if (!item) return;
+    item[field] = value;
+    renderHeaderCounts();
+  };
+
+  window.updateGlobalStylePrompt = function (value) {
+    state.globalStylePrompt = value;
+  };
+
+  window.quickAddPanelRef = function (role) {
+    const panel = getActivePanel();
+    const id = "r" + Date.now().toString(36);
+    const svgMap = { "主体": "char", "画风": "style", "姿势": "pose", "构图": "comp", "服装": "outfit", "场景": "scene" };
+    panel.refs.push({
+      id,
+      role,
+      name: `${role}参考 · ${panel.code}`,
+      desc: "从参考库快速挂载",
+      svgType: svgMap[role] || "scene",
+    });
+    state.selectedSlotId = id;
+    if (!state.expandedSlotIds.includes(id)) state.expandedSlotIds.push(id);
+    if (panel.status === "DONE") panel.status = "DIRTY";
+    renderAll();
+    showToast(`已添加「${role}」到 ${panel.code} 专属参考`);
+  };
+
+  window.updateActivePanelField = function (field, value) {
+    const panel = getActivePanel();
+    panel[field] = value;
+    if (field === "prompt") {
+      panel.title = value.trim().slice(0, 14) || panel.title;
+      if (panel.status === "DONE") panel.status = "DIRTY";
+      renderHeaderCounts();
+      renderHorizontalStrip();
+      renderGlobalConsole();
+    } else if (field === "dialogue") {
+      renderStage();
+    }
+  };
+
+  window.setShot = function (shot) {
+    const panel = getActivePanel();
+    panel.shot = shot;
+    if (panel.status === "DONE") panel.status = "DIRTY";
+    renderAll();
+  };
+
+  window.setAngle = function (angle) {
+    const panel = getActivePanel();
+    panel.angle = angle;
+    if (panel.status === "DONE") panel.status = "DIRTY";
+    renderAll();
+  };
+
+  window.toggleCostOpt = function (key) {
+    state.costOpts[key] = !state.costOpts[key];
+    renderGlobalConsole();
+  };
+
+  window.selectCandidate = function (cIdx) {
+    const panel = getActivePanel();
+    panel.activeCandidate = cIdx;
+    renderHorizontalStrip();
+    renderStage();
+  };
+
+  window.markAsAnchor = function () {
+    const idx = getActivePanelIndex();
+    const next = state.panels[idx + 1];
+    if (!next) {
+      showToast("当前已经是最后一格");
+      return;
+    }
+    next.chainPrev = true;
+    showToast(`已开启 ${next.code} 承接 ${getActivePanel().code}`);
+    renderHorizontalStrip();
+  };
+
+  window.enhanceCurrentPrompt = function () {
+    const panel = getActivePanel();
+    if (!panel.prompt.includes("电影级")) {
+      panel.prompt = panel.prompt + "，细腻雨水反光与电影级光影对比";
+      if (panel.status === "DONE") panel.status = "DIRTY";
+      renderAll();
+      showToast(`已模拟润色 ${panel.code} 提示词`);
+    }
+  };
+
+  window.addPanel = function () {
+    const nextNum = state.panels.length + 1;
+    const code = "P" + String(nextNum).padStart(2, "0");
+    const newId = "p" + Date.now().toString(36);
+    state.panels.push({
+      id: newId,
+      code,
+      title: `新分镜镜头 ${nextNum}`,
+      shot: "中景",
+      angle: "平视",
+      status: "DRAFT",
+      progress: 0,
+      prompt: "延续上一格角色与光线，推进下一步动作",
+      dialogue: "",
+      chainPrev: true,
+      mutedGlobalIds: [],
+      refs: [],
+      activeCandidate: 0,
+      candidates: ["A"],
+      sceneSeed: nextNum,
+    });
+    state.activePanelId = newId;
+    renderAll();
+    const scroller = document.getElementById("hStripScroll");
+    scroller.scrollLeft = scroller.scrollWidth;
+  };
+
+  window.movePanel = function (id, dir) {
+    const idx = state.panels.findIndex((p) => p.id === id);
+    const target = idx + dir;
+    if (idx < 0 || target < 0 || target >= state.panels.length) return;
+    const tmp = state.panels[idx];
+    state.panels[idx] = state.panels[target];
+    state.panels[target] = tmp;
+    relabelPanelCodes();
+    renderAll();
+  };
+
+  window.duplicatePanel = function (id) {
+    const idx = state.panels.findIndex((p) => p.id === id);
+    if (idx < 0) return;
+    const src = state.panels[idx];
+    const clone = JSON.parse(JSON.stringify(src));
+    clone.id = "p" + Date.now().toString(36);
+    clone.status = "DRAFT";
+    clone.progress = 0;
+    clone.title = src.title + " (副本)";
+    state.panels.splice(idx + 1, 0, clone);
+    relabelPanelCodes();
+    state.activePanelId = clone.id;
+    renderAll();
+  };
+
+  window.deletePanel = function (id) {
+    if (state.panels.length <= 1) return;
+    const idx = state.panels.findIndex((p) => p.id === id);
+    state.panels.splice(idx, 1);
+    relabelPanelCodes();
+    if (state.activePanelId === id) {
+      state.activePanelId = state.panels[Math.max(0, idx - 1)].id;
+    }
+    renderAll();
+  };
+
+  function relabelPanelCodes() {
+    state.panels.forEach((p, i) => {
+      p.code = "P" + String(i + 1).padStart(2, "0");
+    });
+  }
+
+  window.resetStory = function () {
+    state.panels.forEach((p) => {
+      p.status = "DRAFT";
+      p.progress = 0;
+    });
+    renderAll();
+    showToast("已重置所有分镜为待生成状态");
+  };
+
+  window.runSinglePanel = function () {
+    if (state.isRunning) return;
+    const panel = getActivePanel();
+    simulateGenerate([panel], `单格 ${panel.code} 生成完成`);
+  };
+
+  window.runBatchPanels = function () {
+    if (state.isRunning) return;
+    const targets = getQueuedPanels();
+    if (targets.length === 0) {
+      showToast("没有待生成或已修改的分镜格");
+      return;
+    }
+    const modeMsg = state.costOpts.pilotFirst
+      ? `首格定调 ${targets[0].code} 生成完成，确认后可取消勾选“先跑首格定调”批量跑完剩余格`
+      : `批量生成完成（共 ${targets.length} 格，并发 ${state.concurrency}，分辨率 ${state.resolution}）`;
+    simulateGenerate(targets, modeMsg);
+  };
+
+  function simulateGenerate(targets, doneToast) {
+    state.isRunning = true;
+    const nPerItem = state.costOpts.reuseSeed ? 1 : 2;
+    let cursor = 0;
+    let activeWorkers = 0;
+
+    renderAll();
+
+    function launchNext() {
+      while (activeWorkers < state.concurrency && cursor < targets.length) {
+        const panel = targets[cursor++];
+        activeWorkers++;
+        panel.status = "RUNNING";
+        panel.progress = 8;
+        renderHorizontalStrip();
+
+        const timer = setInterval(() => {
+          panel.progress = Math.min(100, panel.progress + 18);
+          renderHorizontalStrip();
+          if (panel.progress >= 100) {
+            clearInterval(timer);
+            panel.status = "DONE";
+            panel.candidates = nPerItem === 2 ? ["A", "B"] : ["A"];
+            panel.activeCandidate = 0;
+            state.quotaUsed = Math.min(state.quotaMax, state.quotaUsed + nPerItem);
+            activeWorkers--;
+            if (cursor >= targets.length && activeWorkers === 0) {
+              state.isRunning = false;
+              renderAll();
+              showToast(doneToast);
+            } else {
+              renderAll();
+              launchNext();
+            }
+          }
+        }, 120);
+      }
+    }
+
+    launchNext();
+  }
+
+  // Modals
+  window.openAiSplitModal = function () {
+    document.getElementById("aiSplitModal").classList.add("open");
+  };
+
+  window.closeModal = function (id) {
+    document.getElementById(id).classList.remove("open");
+  };
+
+  window.fillStoryPreset = function (key) {
+    const input = document.getElementById("aiStoryIdeaInput");
+    if (key === "convenience") {
+      input.value = "暴雨深夜，女主林夕走进街角便利店躲雨，在玻璃门反光中发现失联三年的旧友，两人在冰柜走廊重逢后一起走入雨夜。";
+    } else {
+      input.value = "霓虹雨夜的都市天台，主角拎着数据箱逃离追捕，跳过楼宇间隙后在铁丝网门前回头望向追兵。";
+    }
+  };
+
+  window.applyAiStorySplit = function () {
+    const idea = document.getElementById("aiStoryIdeaInput").value.trim();
+    if (!idea) {
+      showToast("请先输入一句话故事梗概或点击预设");
+      return;
+    }
+    const isRooftop = idea.includes("天台") || idea.includes("追");
+    state.storyTitle = isRooftop ? "EP.05 · 霓虹天台逃亡" : "EP.04 · 雨夜便利店重逢";
+    document.getElementById("storyTitleInput").value = state.storyTitle;
+
+    const template = isRooftop
+      ? [
+          { title: "天台铁门被踹开", shot: "远景", angle: "俯拍", prompt: "暴雨天台全景，铁门被推开，霓虹广告牌照亮湿滑水泥地", dialogue: "（音效）哐当——！" },
+          { title: "主角拎箱冲刺侧影", shot: "中景", angle: "平视", prompt: "林夕紧握金属数据箱在天台奔跑，风衣下摆被雨风吹起", dialogue: "林夕：「必须在信号切断前赶到对面楼。」" },
+          { title: "跨跃楼宇间隙瞬间", shot: "近景", angle: "仰拍", prompt: "仰拍视角，林夕跃过两栋大楼间的雨雾深渊，下方车流光轨模糊", dialogue: "（喘息）呼……" },
+          { title: "铁丝网前回头凝视", shot: "特写", angle: "过肩", prompt: "林夕停在铁丝网门前回头，冷青霓虹映在湿润眉眼上", dialogue: "林夕：「追到这里为止了。」" },
+        ]
+      : [
+          { title: "雨夜便利店外景", shot: "远景", angle: "俯拍", prompt: "街角24小时便利店门外大雨倾盆，林夕在檐下收伞", dialogue: "（旁白）凌晨一点半，雨一直没有停。" },
+          { title: "玻璃门倒影顿步", shot: "中景", angle: "过肩", prompt: "推开玻璃门瞬间，倒影里出现熟悉背影，林夕动作一顿", dialogue: "林夕：「……怎么会是他？」" },
+          { title: "冰柜走廊正面重逢", shot: "近景", angle: "平视", prompt: "饮料冰柜走廊尽头两人对视，暖黄与冷青光线在脸上交汇", dialogue: "旧友：「好久不见，喝热的还是冰的？」" },
+          { title: "并肩走出雨幕", shot: "远景", angle: "平视", prompt: "两人手捧热咖啡走出暖光便利店，并肩步入深蓝雨街", dialogue: "林夕：「走吧，顺路聊聊。」" },
+        ];
+
+    state.panels = template.map((t, i) => ({
+      id: "sp" + i + "_" + Date.now().toString(36),
+      code: "P" + String(i + 1).padStart(2, "0"),
+      title: t.title,
+      shot: t.shot,
+      angle: t.angle,
+      status: "DRAFT",
+      progress: 0,
+      prompt: t.prompt,
+      dialogue: t.dialogue,
+      chainPrev: i > 0,
+      mutedGlobalIds: [],
+      refs: [],
+      activeCandidate: 0,
+      candidates: ["A"],
+      sceneSeed: i + 1,
+    }));
+    state.activePanelId = state.panels[0].id;
+    closeModal("aiSplitModal");
+    renderAll();
+    showToast(`已拆解 ${state.panels.length} 格草稿（暂未消耗生图配额）`);
+  };
+
+  window.openAddSlotModal = function (target) {
+    state.addSlotTarget = target;
+    document.getElementById("addSlotModalTitle").textContent =
+      target === "global" ? "添加全话锁定参考 (GLOBAL)" : `添加 ${getActivePanel().code} 专属参考`;
+    document.getElementById("addSlotNameInput").value = "";
+    document.getElementById("addSlotDescInput").value = "";
+    renderAddSlotRoles();
+    document.getElementById("addSlotModal").classList.add("open");
+  };
+
+  function renderAddSlotRoles() {
+    document.getElementById("addSlotRoleChips").innerHTML = ROLE_PRESETS.map(
+      (r) => `<button type="button" class="opt-chip ${state.addSlotRole === r ? "on" : ""}" onclick="pickSlotRole('${r}')">${r}</button>`
+    ).join("");
+  }
+
+  window.pickSlotRole = function (role) {
+    state.addSlotRole = role;
+    renderAddSlotRoles();
+  };
+
+  window.confirmAddSlot = function () {
+    const name = document.getElementById("addSlotNameInput").value.trim() || `${state.addSlotRole}参考卡片`;
+    const desc = document.getElementById("addSlotDescInput").value.trim() || "用于锁定当前参考特征";
+    const id = "slot_" + Date.now().toString(36);
+    const svgMap = { "主体": "char", "画风": "style", "姿势": "pose", "构图": "comp", "服装": "outfit", "场景": "scene" };
+    const slotObj = {
+      id,
+      role: state.addSlotRole,
+      name,
+      desc,
+      color: "#ECEBE8",
+      svgType: svgMap[state.addSlotRole] || "scene",
+    };
+
+    if (state.addSlotTarget === "global") {
+      state.globalRefs.push(slotObj);
+    } else {
+      getActivePanel().refs.push(slotObj);
+    }
+    state.selectedSlotId = id;
+    if (!state.expandedSlotIds.includes(id)) state.expandedSlotIds.push(id);
+    closeModal("addSlotModal");
+    renderAll();
+    showToast(`已添加「${name}」`);
+  };
+
+  function getOrderedSlotIds() {
+    const panel = getActivePanel();
+    const idx = getActivePanelIndex();
+    return [
+      "__prompt__",
+      ...(idx > 0 ? ["__chain__"] : []),
+      ...panel.refs.map((r) => r.id),
+      "__global_style__",
+      ...state.globalRefs.map((r) => r.id),
+    ];
+  }
+
+  document.addEventListener("keydown", function (e) {
+    const tag = (e.target && e.target.tagName) || "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      const idx = getActivePanelIndex();
+      const nextIdx = e.key === "ArrowLeft" ? Math.max(0, idx - 1) : Math.min(state.panels.length - 1, idx + 1);
+      if (nextIdx !== idx) {
+        state.activePanelId = state.panels[nextIdx].id;
+        renderAll();
+      }
+    } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      e.preventDefault();
+      const allIds = getOrderedSlotIds();
+      if (!allIds.length) return;
+      const curPos = allIds.indexOf(state.selectedSlotId);
+      const nextPos =
+        curPos < 0
+          ? 0
+          : e.key === "ArrowUp"
+          ? Math.max(0, curPos - 1)
+          : Math.min(allIds.length - 1, curPos + 1);
+      state.selectedSlotId = allIds[nextPos];
+      renderVerticalSlots();
+    } else if (e.key === "Enter" || e.key === " ") {
+      const allIds = getOrderedSlotIds();
+      if (allIds.includes(state.selectedSlotId)) {
+        e.preventDefault();
+        toggleSlotExpand(state.selectedSlotId);
+      }
+    }
+  });
+
+  window.showToast = function (msg) {
+    const stack = document.getElementById("toastStack");
+    const el = document.createElement("div");
+    el.className = "toast";
+    el.textContent = msg;
+    stack.appendChild(el);
+    setTimeout(() => {
+      el.remove();
+    }, 2800);
+  };
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  renderAll();
+})();
+</script>
+</body>
+</html>
