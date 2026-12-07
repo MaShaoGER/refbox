@@ -88,6 +88,12 @@ export function isSupportedImageFilename(filename: string): boolean {
   return guessMimeFromFilename(filename) !== null;
 }
 
+export function isGeneratedMediaPath(rawPath: string): boolean {
+  const norm = normalizeSafeRelativePath(rawPath);
+  if (!norm) return false;
+  return norm.split("/")[0]?.toLowerCase() === "generated";
+}
+
 export function deriveTitleFromFilename(remotePath: string): string {
   const base = path.posix.basename(remotePath);
   const ext = path.posix.extname(base);

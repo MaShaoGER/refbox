@@ -64,7 +64,7 @@ interface Props {
   initialTurns?: ChatTurn[];
   onTurnsChange?: (turns: ChatTurn[]) => void;
   preview: (draft: WorkbenchChatDraft) => DraftPreview;
-  adopt: (turnId: string, draft: WorkbenchChatDraft) => void;
+  adopt: (turnId: string, draft: WorkbenchChatDraft, options?: { generate?: boolean }) => void;
 }
 
 function ImageTile({ media, label }: { media: MediaAssetDTO; label: string }) {
@@ -79,12 +79,13 @@ function ImageTile({ media, label }: { media: MediaAssetDTO; label: string }) {
   );
 }
 
-function Suggestion({ turn, preview, adopted, disabled, onAdopt }: {
+function Suggestion({ turn, preview, adopted, generating, disabled, onAdopt }: {
   turn: ChatTurn;
   preview: Props["preview"];
   adopted: boolean;
+  generating: boolean;
   disabled: boolean;
-  onAdopt: (draft: WorkbenchChatDraft) => void;
+  onAdopt: (draft: WorkbenchChatDraft, options?: { generate?: boolean }) => void;
 }) {
   const [language, setLanguage] = React.useState<"zh" | "en">("zh");
   const result = turn.result;
@@ -150,9 +151,30 @@ function Suggestion({ turn, preview, adopted, disabled, onAdopt }: {
         {submission.error && <p className="text-xs text-danger">{submission.error}</p>}
         <div className="border-t border-line pt-3">
           {adopted ? (
-            <p role="status" className="flex items-center gap-2 text-xs"><Check className="size-4 text-accent" /> 已回填工作台，请点击「生成」</p>
+            generating ? (
+              <p role="status" className="flex items-center gap-2 text-xs text-muted">
+                <span className="size-1.5 shrink-0 rounded-full bg-accent motion-safe:animate-pulse" aria-hidden />
+                正在提交生成…
+              </p>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <p role="status" className="flex items-center gap-2 text-xs">
+                  <Check className="size-4 text-accent" /> 已回填工作台
+                </p>
+                <Button type="button" size="sm" variant="primary" className="rounded-lg" disabled={disabled || Boolean(submission.error)} onClick={() => onAdopt(draft, { generate: true })}>
+                  <Sparkles aria-hidden /> 直接生成
+                </Button>
+              </div>
+            )
           ) : (
-            <Button type="button" size="sm" variant="primary" className="rounded-lg" disabled={disabled || Boolean(submission.error)} onClick={() => onAdopt(draft)}>采用到工作台 <ArrowDownRight aria-hidden /></Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" size="sm" variant="primary" className="rounded-lg" disabled={disabled || Boolean(submission.error)} onClick={() => onAdopt(draft, { generate: true })}>
+                <Sparkles aria-hidden /> 采用并生成
+              </Button>
+              <Button type="button" size="sm" variant="outline" className="rounded-lg" disabled={disabled || Boolean(submission.error)} onClick={() => onAdopt(draft)}>
+                仅回填工作台 <ArrowDownRight aria-hidden />
+              </Button>
+            </div>
           )}
         </div>
       </div>
@@ -404,8 +426,9 @@ export function WorkbenchChat({
                           </div>
                         )}
                         {!generation && <Suggestion turn={turn} preview={preview} adopted={adoptedTurn === turn.id}
-                          disabled={busy || generating || disabled} onAdopt={(draft) => {
-                            adopt(turn.id, draft);
+                          generating={generating}
+                          disabled={busy || generating || disabled} onAdopt={(draft, options) => {
+                            adopt(turn.id, draft, options);
                             setSelectedReferences([]);
                             setTarget(undefined);
                             setInspected(undefined);

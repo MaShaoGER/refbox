@@ -28,6 +28,7 @@ import {
   deriveTitleFromFilename,
   formatStorageError,
   getParentDirPath,
+  isGeneratedMediaPath,
   isSupportedImageFilename,
   normalizeSafeDirPath,
   normalizeSafeRelativePath,
@@ -149,7 +150,8 @@ async function collectFilesFromDirectory(
   maxFiles: number,
   depth: number,
   collected: Map<string, ScannedRemoteFile>,
-  sidecarPaths: Set<string>
+  sidecarPaths: Set<string>,
+  excludeUnsavedGenerated = false
 ): Promise<void> {
   if (collected.size >= maxFiles || depth > MAX_RECURSIVE_DEPTH) return;
 
@@ -157,13 +159,28 @@ async function collectFilesFromDirectory(
   for (const entry of entries) {
     if (entry.kind === "file") {
       const norm = normalizeSafeRelativePath(entry.path);
+      if (norm && norm.toLowerCase().endsWith(SIDECAR_SUFFIX)) {
+        sidecarPaths.add(norm);
+      }
+    }
+  }
+
+  for (const entry of entries) {
+    if (entry.kind === "file") {
+      const norm = normalizeSafeRelativePath(entry.path);
       if (!norm) continue;
       if (norm.toLowerCase().endsWith(SIDECAR_SUFFIX)) {
-        sidecarPaths.add(norm);
         continue;
       }
       if (collected.size >= maxFiles) continue;
       if (!isSupportedImageFilename(entry.name)) continue;
+      if (
+        excludeUnsavedGenerated &&
+        isGeneratedMediaPath(norm) &&
+        !sidecarPaths.has(getSidecarPath(norm))
+      ) {
+        continue;
+      }
       if (collected.has(norm)) continue;
       collected.set(norm, {
         remotePath: norm,
@@ -179,7 +196,8 @@ async function collectFilesFromDirectory(
         maxFiles,
         depth + 1,
         collected,
-        sidecarPaths
+        sidecarPaths,
+        excludeUnsavedGenerated
       );
     }
   }
@@ -190,6 +208,7 @@ export async function collectRemoteImagesForSource(params: {
   paths: string[];
   recursive: boolean;
   maxFiles: number;
+  excludeUnsavedGenerated?: boolean;
 }): Promise<{
   files: ScannedRemoteFile[];
   sidecarPaths: Set<string>;
@@ -198,6 +217,7 @@ export async function collectRemoteImagesForSource(params: {
   const collected = new Map<string, ScannedRemoteFile>();
   const sidecarPaths = new Set<string>();
   const failed: WebDavImportItemResult[] = [];
+  const excludeUnsavedGenerated = Boolean(params.excludeUnsavedGenerated);
 
   for (const rawPath of params.paths) {
     if (collected.size >= params.maxFiles) break;
@@ -224,7 +244,8 @@ export async function collectRemoteImagesForSource(params: {
           params.maxFiles,
           0,
           collected,
-          sidecarPaths
+          sidecarPaths,
+          excludeUnsavedGenerated
         );
       } catch (err) {
         const asRel = normalizeSafeRelativePath(trimmed);
@@ -367,6 +388,7 @@ export async function importFromStorageSource(params: {
   autoTagWithAi: boolean;
   restoreSidecar?: boolean;
   onlyWithSidecar?: boolean;
+  excludeUnsavedGenerated?: boolean;
   maxFiles?: number;
   actorUserId: string;
   onProgress?: StorageProgressCallback;
@@ -381,6 +403,9 @@ export async function importFromStorageSource(params: {
 
   const onlyWithSidecar = Boolean(params.onlyWithSidecar);
   const restoreSidecar = onlyWithSidecar ? true : params.restoreSidecar !== false;
+  const explicitGeneratedTarget = params.paths.some((p) => isGeneratedMediaPath(p));
+  const excludeUnsavedGenerated =
+    params.excludeUnsavedGenerated ?? !explicitGeneratedTarget;
   const maxFiles = Math.min(
     HARD_MAX_FILES,
     Math.max(1, params.maxFiles ?? DEFAULT_MAX_FILES)
@@ -401,6 +426,7 @@ export async function importFromStorageSource(params: {
     paths: params.paths,
     recursive: params.recursive,
     maxFiles,
+    excludeUnsavedGenerated,
   });
   const imported: WebDavImportItemResult[] = [];
   const updated: WebDavImportItemResult[] = [];
@@ -480,9 +506,21 @@ export async function importFromStorageSource(params: {
       continue;
     }
 
-    const sidecar = restoreSidecar
-      ? await readPromptSidecar(driver, file.remotePath)
-      : null;
+    const isUnsavedGeneratedCheck =
+      excludeUnsavedGenerated && isGeneratedMediaPath(file.remotePath);
+    const sidecar =
+      restoreSidecar || isUnsavedGeneratedCheck
+        ? await readPromptSidecar(driver, file.remotePath)
+        : null;
+
+    if (isUnsavedGeneratedCheck && !sidecar) {
+      skipped.push({
+        remotePath: file.remotePath,
+        fileName: file.fileName,
+        reason: "AI 生图产物未保存到参考库（无 .refbox.json），已跳过",
+      });
+      continue;
+    }
 
     if (onlyWithSidecar && !sidecar) {
       skipped.push({

@@ -2,11 +2,13 @@ import { resolveCategory } from "@/lib/categories";
 import fs from "node:fs";
 import path from "node:path";
 import sharp, { type Metadata } from "sharp";
-import { and, desc, eq, gte, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, ne, sql } from "drizzle-orm";
 import { getDb, getSqlite } from "@/db";
 import {
   aiProviders,
   aiUsage,
+  generationBatches,
+  generationBatchItems,
   generationJobs,
   mediaAssets,
   prompts,
@@ -56,6 +58,7 @@ import type {
   AiProviderType,
   AiProvidersResponse,
   AvailableAiProviderOption,
+  BatchWorkbenchAssistContext,
   CreateAiProviderRequest,
   ExtractSubjectRequest,
   ExtractSubjectResponse,
@@ -2243,6 +2246,115 @@ export function readWorkbenchAssistHistory(
   };
 }
 
+function parseRefSlotsSummary(rawJson: string): Array<{
+  roleKey: string;
+  roleLabel: string;
+  label?: string;
+}> {
+  try {
+    const parsed = JSON.parse(rawJson);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
+      .map((r) => ({
+        roleKey: typeof r.roleKey === "string" ? r.roleKey : "",
+        roleLabel: typeof r.roleLabel === "string" ? r.roleLabel : "",
+        ...(typeof r.label === "string" && r.label.trim() ? { label: r.label.trim() } : {}),
+      }))
+      .filter((r) => r.roleKey || r.roleLabel);
+  } catch {
+    return [];
+  }
+}
+
+function readBatchWorkbenchAssistContext(
+  user: SafeUser,
+  input: BatchWorkbenchAssistContext
+): {
+  context: string;
+  imageMediaId?: string;
+} {
+  const db = getDb();
+  const batch = db
+    .select()
+    .from(generationBatches)
+    .where(and(eq(generationBatches.id, input.batchId), eq(generationBatches.userId, user.id)))
+    .get();
+  if (!batch) {
+    throw new AiServiceError("未找到对应的分镜批次", 404, "BATCH_NOT_FOUND");
+  }
+
+  const items = db
+    .select()
+    .from(generationBatchItems)
+    .where(eq(generationBatchItems.batchId, batch.id))
+    .orderBy(asc(generationBatchItems.sortOrder), asc(generationBatchItems.createdAt))
+    .all();
+
+  let imageMediaId: string | undefined;
+  let inspectedPanel: { itemId: string; code: string; mediaId: string } | undefined;
+
+  if (input.inspectItemId) {
+    const targetItem = items.find((it) => it.id === input.inspectItemId);
+    if (targetItem?.jobId) {
+      const job = db
+        .select({
+          id: generationJobs.id,
+          status: generationJobs.status,
+          outputMediaId: generationJobs.outputMediaId,
+        })
+        .from(generationJobs)
+        .where(and(eq(generationJobs.id, targetItem.jobId), eq(generationJobs.userId, user.id)))
+        .get();
+      if (job?.status === "SUCCEEDED" && job.outputMediaId) {
+        const asset = db
+          .select()
+          .from(mediaAssets)
+          .where(eq(mediaAssets.id, job.outputMediaId))
+          .get();
+        if (asset && canViewMedia(user, asset)) {
+          imageMediaId = asset.id;
+          inspectedPanel = {
+            itemId: targetItem.id,
+            code: targetItem.code,
+            mediaId: asset.id,
+          };
+        }
+      }
+    }
+  }
+
+  return {
+    imageMediaId,
+    context: JSON.stringify({
+      batchId: batch.id,
+      batchTitle: batch.title,
+      aspectRatio: batch.aspectRatio,
+      globalStylePrompt: batch.globalStylePrompt,
+      globalBubbleStyle: batch.globalBubbleStyle,
+      globalRefs: parseRefSlotsSummary(batch.globalRefsJson),
+      scope: input.scope,
+      activeItemId: input.activeItemId,
+      inspectedPanel,
+      panels: items.map((it) => ({
+        itemId: it.id,
+        code: it.code,
+        title: it.title,
+        shotSize: it.shotSize,
+        cameraAngle: it.cameraAngle,
+        prompt: it.prompt,
+        negativePrompt: it.negativePrompt,
+        dialogue: it.dialogue,
+        chainPrev: Boolean(it.chainPrev),
+        status: it.status,
+        hasOutputImage: Boolean(it.jobId),
+        panelRefs: parseRefSlotsSummary(it.panelRefsJson),
+      })),
+      recentMessages: input.messages,
+    }),
+  };
+}
+
 function formatAssistResponse(
   action: AiAssistAction,
   res: DriverAssistResult,
@@ -2250,6 +2362,7 @@ function formatAssistResponse(
 ): AiAssistResponse {
   return {
     fragmentPatches: res.fragmentPatches,
+    batchSuggestion: res.batchSuggestion,
     title: res.title,
     category:
       action === "prepare" ? resolveCategory(res.category ?? "FULL") : res.category,
@@ -2282,8 +2395,12 @@ export async function runAiAssist(params: {
   const hasText = [input.prompt, input.promptZh, input.promptEn].some((value) =>
     Boolean(value?.trim())
   );
-  const image =
-    input.action === "caption" || input.action === "prepare"
+  const batchWorkbench = input.action === "enhance" && input.batchWorkbench
+    ? readBatchWorkbenchAssistContext(user, input.batchWorkbench)
+    : undefined;
+  const image = batchWorkbench?.imageMediaId
+    ? await resolveAssistImageInput(user, batchWorkbench.imageMediaId)
+    : input.action === "caption" || input.action === "prepare"
       ? await resolveAssistImageInput(user, input.mediaId, input.imageDataUrl)
       : undefined;
 
@@ -2320,6 +2437,7 @@ export async function runAiAssist(params: {
       targetHint: input.targetHint,
       existingFields: input.existingFields,
       contextFragments: input.contextFragments,
+      batchWorkbenchContext: batchWorkbench?.context,
     };
     res =
       provider.providerType === "GEMINI"
@@ -2353,13 +2471,29 @@ export async function runAiAssistStream(params: {
   const workbench = input.action === "enhance" && input.workbench
     ? readWorkbenchAssistHistory(user, input.workbench, input.prompt ?? "")
     : undefined;
+  const batchWorkbench = input.action === "enhance" && input.batchWorkbench
+    ? readBatchWorkbenchAssistContext(user, input.batchWorkbench)
+    : undefined;
   const needsImage = input.action === "caption" || input.action === "prepare";
-  if (workbench?.imageMediaId || (needsImage && (input.mediaId?.trim() || input.imageDataUrl?.trim()))) {
-    onEvent({ type: "step", step: "正在加载并校验参考图…" });
+  if (
+    workbench?.imageMediaId ||
+    batchWorkbench?.imageMediaId ||
+    (needsImage && (input.mediaId?.trim() || input.imageDataUrl?.trim()))
+  ) {
+    onEvent({
+      type: "step",
+      step: batchWorkbench?.imageMediaId
+        ? "正在加载并校验当前格成图…"
+        : "正在加载并校验参考图…",
+    });
   }
   const image = workbench?.imageMediaId
     ? await resolveAssistImageInput(user, workbench.imageMediaId)
-    : needsImage ? await resolveAssistImageInput(user, input.mediaId, input.imageDataUrl) : undefined;
+    : batchWorkbench?.imageMediaId
+      ? await resolveAssistImageInput(user, batchWorkbench.imageMediaId)
+      : needsImage
+        ? await resolveAssistImageInput(user, input.mediaId, input.imageDataUrl)
+        : undefined;
 
   if (input.action === "caption" && !image) {
     throw new AiServiceError("请先上传或选择图片后再执行反推", 400, "MEDIA_REQUIRED");
@@ -2387,10 +2521,14 @@ export async function runAiAssistStream(params: {
         ? "正在分析参考图中的目标人物…"
         : input.extractMode === "OBJECT"
           ? "正在分析参考图中的目标物体…"
-          : "正在分析参考图内容…"
-      : input.action === "translate"
-        ? "正在进行双语专业术语对齐…"
-        : "正在结合上下文润色画面提示词…",
+          : batchWorkbench
+            ? "正在结合当前格成图分析并润色…"
+            : "正在分析参考图内容…"
+      : batchWorkbench
+        ? "正在结合全话分镜上下文生成建议…"
+        : input.action === "translate"
+          ? "正在进行双语专业术语对齐…"
+          : "正在结合上下文润色画面提示词…",
     detail: `${provider.name} · ${modelId}`,
   });
 
@@ -2430,6 +2568,7 @@ export async function runAiAssistStream(params: {
       existingFields: input.existingFields,
       contextFragments: input.contextFragments,
       workbenchContext: workbench?.context,
+      batchWorkbenchContext: batchWorkbench?.context,
       signal,
       onDelta,
     };
@@ -2455,7 +2594,11 @@ export async function runAiAssistStream(params: {
       type: "clarify",
       question:
         res.clarificationQuestion ||
-        (workbench ? "你希望修改哪一轮的画面？" : "图中存在多个可能目标，请点选目标位置或补充文字描述后重试"),
+        (workbench
+          ? "你希望修改哪一轮的画面？"
+          : batchWorkbench
+            ? "你希望调整哪一格分镜或希望拆分成多少格？"
+            : "图中存在多个可能目标，请点选目标位置或补充文字描述后重试"),
       candidates: res.clarificationCandidates ?? [],
       insight: res.insight,
     });

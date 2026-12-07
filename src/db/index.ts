@@ -9,7 +9,7 @@ import { scheduleRetentionCleanup } from "@/lib/maintenance";
 
 export type RefBoxDb = BetterSQLite3Database<typeof schema>;
 
-const CURRENT_SCHEMA_VERSION = 15;
+const CURRENT_SCHEMA_VERSION = 16;
 
 interface DbContainer {
   dbPath: string;
@@ -346,6 +346,7 @@ CREATE TABLE IF NOT EXISTS generation_batches (
   source TEXT NOT NULL DEFAULT 'UI_CROSS',
   status TEXT NOT NULL DEFAULT 'DRAFT',
   global_style_prompt TEXT NOT NULL DEFAULT '',
+  global_bubble_style TEXT NOT NULL DEFAULT '',
   global_refs_json TEXT NOT NULL DEFAULT '[]',
   provider_id TEXT REFERENCES ai_providers(id) ON DELETE SET NULL,
   model_id TEXT,
@@ -378,6 +379,7 @@ CREATE TABLE IF NOT EXISTS generation_batch_items (
   prompt TEXT NOT NULL DEFAULT '',
   negative_prompt TEXT NOT NULL DEFAULT '',
   dialogue TEXT NOT NULL DEFAULT '',
+  bubble_style TEXT NOT NULL DEFAULT '',
   chain_prev INTEGER NOT NULL DEFAULT 0,
   muted_global_ref_ids_json TEXT NOT NULL DEFAULT '[]',
   panel_refs_json TEXT NOT NULL DEFAULT '[]',
@@ -775,6 +777,24 @@ function ensureSchemaMigrations(sqlite: Database.Database): void {
         CREATE INDEX IF NOT EXISTS idx_gen_batch_items_job ON generation_batch_items(job_id);
         PRAGMA user_version = 15;
       `);
+    }
+
+    if (Number(sqlite.pragma("user_version", { simple: true })) < 16) {
+      const batchColumns = sqlite
+        .prepare("PRAGMA table_info(generation_batches)")
+        .all() as Array<{ name: string }>;
+      if (!batchColumns.some((col) => col.name === "global_bubble_style")) {
+        sqlite.exec("ALTER TABLE generation_batches ADD COLUMN global_bubble_style TEXT NOT NULL DEFAULT ''");
+      }
+
+      const itemColumns = sqlite
+        .prepare("PRAGMA table_info(generation_batch_items)")
+        .all() as Array<{ name: string }>;
+      if (!itemColumns.some((col) => col.name === "bubble_style")) {
+        sqlite.exec("ALTER TABLE generation_batch_items ADD COLUMN bubble_style TEXT NOT NULL DEFAULT ''");
+      }
+
+      sqlite.pragma("user_version = 16");
     }
   }).immediate();
 }

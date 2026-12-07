@@ -8,6 +8,38 @@ export const ASPECT_OPTIONS = ["1:1", "3:4", "4:3", "9:16", "16:9"] as const;
 
 export const RESOLUTION_OPTIONS = ["1K", "2K", "4K"] as const;
 
+export interface BubbleStylePreset {
+  label: string;
+  value: string;
+}
+
+export const GLOBAL_BUBBLE_STYLE_PRESETS: readonly BubbleStylePreset[] = [
+  {
+    label: "圆角彩漫白泡",
+    value: "日系彩漫白底细黑边圆角对话泡，清晰简体中文黑体字",
+  },
+  {
+    label: "日漫竖排椭圆",
+    value: "传统日漫白色细黑边椭圆对话泡，竖排清晰简体中文",
+  },
+  {
+    label: "双色角色气泡",
+    value: "按说话人区分淡蓝与淡紫细边框的圆角对话气泡，清晰简体中文",
+  },
+  {
+    label: "极简旁白方框",
+    value: "半透明白色细边矩形旁白框，简洁清晰简体中文",
+  },
+] as const;
+
+export const PANEL_BUBBLE_STYLE_PRESETS: readonly BubbleStylePreset[] = [
+  { label: "右上指向主角", value: "画面右上角气泡，尖角指向主角" },
+  { label: "左上指向主角", value: "画面左上角气泡，尖角指向主角" },
+  { label: "锯齿怒吼泡", value: "情绪激动的锯齿状吐槽/怒吼气泡" },
+  { label: "虚线内心独白", value: "云朵/虚线边内心独白气泡" },
+  { label: "上下双气泡", value: "顶部与底部交错排布双人对话气泡" },
+] as const;
+
 export interface PanelRefQuickRole {
   roleKey: string;
   roleLabel: string;

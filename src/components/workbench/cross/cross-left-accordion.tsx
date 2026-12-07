@@ -10,6 +10,7 @@ import {
   Link2,
   MessageSquare,
   RefreshCw,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import { LoadingImage } from "@/components/ui/loading-image";
@@ -22,7 +23,9 @@ import type {
 } from "@/types/api";
 import {
   CAMERA_ANGLE_OPTIONS,
+  GLOBAL_BUBBLE_STYLE_PRESETS,
   GLOBAL_REF_QUICK_ROLES,
+  PANEL_BUBBLE_STYLE_PRESETS,
   PANEL_REF_QUICK_ROLES,
   SHOT_SIZE_OPTIONS,
   mediaThumbUrl,
@@ -34,7 +37,8 @@ export function buildVisibleSlotKeys(
   activeItem: GenerationBatchItemDTO | null,
   batch: GenerationBatchDTO,
   globalExpanded: boolean,
-  extraVisiblePanelSlots?: { camera?: boolean; dialogue?: boolean }
+  extraVisiblePanelSlots?: { camera?: boolean; dialogue?: boolean },
+  extraVisibleGlobalBubble?: boolean
 ): string[] {
   const keys: string[] = [];
   if (activeItem) {
@@ -48,7 +52,11 @@ export function buildVisibleSlotKeys(
     ) {
       keys.push("camera");
     }
-    if (extraVisiblePanelSlots?.dialogue || Boolean(activeItem.dialogue)) {
+    if (
+      extraVisiblePanelSlots?.dialogue ||
+      Boolean(activeItem.dialogue) ||
+      Boolean(activeItem.bubbleStyle)
+    ) {
       keys.push("dialogue");
     }
     keys.push("prompt", "chain");
@@ -56,6 +64,9 @@ export function buildVisibleSlotKeys(
   if (globalExpanded) {
     for (const ref of batch.globalRefs) {
       keys.push(`globalRef:${ref.id}`);
+    }
+    if (extraVisibleGlobalBubble || Boolean(batch.globalBubbleStyle)) {
+      keys.push("globalBubble");
     }
     keys.push("globalStyle");
   }
@@ -71,6 +82,9 @@ export function CrossLeftAccordion({
   expandedSlotKey,
   globalGroupOpen,
   extraPanelSlots,
+  extraGlobalBubbleSlot,
+  onShowGlobalBubbleSlot,
+  onHideGlobalBubbleSlot,
   onShowExtraPanelSlot,
   onHideExtraPanelSlot,
   onToggleGlobalGroup,
@@ -80,6 +94,7 @@ export function CrossLeftAccordion({
   onPatchBatch,
   onOpenPanelRefPicker,
   onOpenGlobalRefPicker,
+  onOpenPromptChat,
 }: {
   batch: GenerationBatchDTO;
   activeItem: GenerationBatchItemDTO | null;
@@ -89,6 +104,9 @@ export function CrossLeftAccordion({
   expandedSlotKey: string | null;
   globalGroupOpen: boolean;
   extraPanelSlots: { camera: boolean; dialogue: boolean };
+  extraGlobalBubbleSlot: boolean;
+  onShowGlobalBubbleSlot: () => void;
+  onHideGlobalBubbleSlot: () => void;
   onShowExtraPanelSlot: (slot: "camera" | "dialogue") => void;
   onHideExtraPanelSlot: (slot: "camera" | "dialogue") => void;
   onToggleGlobalGroup: () => void;
@@ -103,6 +121,7 @@ export function CrossLeftAccordion({
       prompt: string;
       negativePrompt: string;
       dialogue: string;
+      bubbleStyle: string;
       chainPrev: boolean;
       mutedGlobalRefIds: string[];
       panelRefs: GenerationBatchRefSlot[];
@@ -111,6 +130,7 @@ export function CrossLeftAccordion({
   ) => void;
   onPatchBatch: (patch: {
     globalStylePrompt?: string;
+    globalBubbleStyle?: string;
     globalRefs?: GenerationBatchRefSlot[];
   }) => void;
   onOpenPanelRefPicker: (params: {
@@ -125,6 +145,7 @@ export function CrossLeftAccordion({
     defaultCategory: PromptCategory | "ALL";
     replaceRefId?: string;
   }) => void;
+  onOpenPromptChat?: (prefill?: string) => void;
 }) {
   const isBatchRunning = batch.status === "RUNNING";
   const isItemLocked = isBatchRunning || activeItem?.status === "RUNNING";
@@ -133,6 +154,13 @@ export function CrossLeftAccordion({
   React.useEffect(() => {
     setGlobalStyleDraft(batch.globalStylePrompt);
   }, [batch.id, batch.globalStylePrompt]);
+
+  const [globalBubbleStyleDraft, setGlobalBubbleStyleDraft] = React.useState(
+    batch.globalBubbleStyle
+  );
+  React.useEffect(() => {
+    setGlobalBubbleStyleDraft(batch.globalBubbleStyle);
+  }, [batch.id, batch.globalBubbleStyle]);
 
   if (!activeItem) {
     return (
@@ -167,12 +195,15 @@ export function CrossLeftAccordion({
 
   const showCameraSlot =
     extraPanelSlots.camera || Boolean(activeItem.shotSize) || Boolean(activeItem.cameraAngle);
-  const showDialogueSlot = extraPanelSlots.dialogue || Boolean(activeItem.dialogue);
+  const showDialogueSlot =
+    extraPanelSlots.dialogue || Boolean(activeItem.dialogue) || Boolean(activeItem.bubbleStyle);
+  const showGlobalBubbleSlot = extraGlobalBubbleSlot || Boolean(batch.globalBubbleStyle);
 
   const isCameraExpanded = expandedSlotKey === "camera";
   const isDialogueExpanded = expandedSlotKey === "dialogue";
   const isPromptExpanded = expandedSlotKey === "prompt";
   const isChainExpanded = expandedSlotKey === "chain";
+  const isGlobalBubbleExpanded = expandedSlotKey === "globalBubble";
   const isGlobalStyleExpanded = expandedSlotKey === "globalStyle";
 
   const panelInsertedCount =
@@ -497,24 +528,28 @@ export function CrossLeftAccordion({
               </div>
               <div className="flex min-w-0 flex-col gap-0.5 px-2.5 py-1.5">
                 <div className="flex items-center gap-1.5">
-                  <span className="truncate text-xs font-bold text-fg">对白字幕</span>
+                  <span className="truncate text-xs font-bold text-fg">对话泡</span>
                   <span className="border border-line bg-[#090A0B] px-1.5 py-0.5 font-mono text-[9px] text-muted">
-                    DIALOGUE
+                    BUBBLE
                   </span>
                 </div>
                 <span className="truncate text-[10px] text-muted">
-                  {activeItem.dialogue || "输入本分镜台词或旁白字幕…"}
+                  {activeItem.dialogue || activeItem.bubbleStyle || "输入台词与对话泡样式（AI 直出）…"}
                 </span>
               </div>
               <div className="flex items-center gap-1 pr-2.5 pl-1">
                 {!isItemLocked && (
                   <button
                     type="button"
-                    title="移除对白字幕"
+                    title="移除对话泡"
                     onClick={(e) => {
                       e.stopPropagation();
                       onHideExtraPanelSlot("dialogue");
-                      onPatchItem(activeItem.id, { dialogue: "" }, { immediate: true });
+                      onPatchItem(
+                        activeItem.id,
+                        { dialogue: "", bubbleStyle: "" },
+                        { immediate: true }
+                      );
                     }}
                     className="grid size-6 place-items-center text-muted hover:text-danger"
                   >
@@ -530,18 +565,57 @@ export function CrossLeftAccordion({
             </div>
 
             {isDialogueExpanded && (
-              <div className="ml-3.5 flex flex-col gap-1.5 border-t border-line border-l-2 border-l-[#FFC400] bg-[#0B0C0D] py-2.5 pr-3 pl-3.5">
-                <span className="block font-mono text-[10px] uppercase tracking-[0.06em] text-subtle">
-                  台词 / 旁白 SUBTITLE
-                </span>
-                <input
-                  type="text"
-                  value={activeItem.dialogue}
-                  disabled={isItemLocked}
-                  onChange={(e) => onPatchItem(activeItem.id, { dialogue: e.target.value })}
-                  placeholder="可选：人物台词或旁白字幕（预览时叠加在画布底部）…"
-                  className="w-full border border-line bg-g0 px-2.5 py-1.5 text-xs text-fg outline-none focus:border-[#3B3E42]"
-                />
+              <div className="ml-3.5 flex flex-col gap-2.5 border-t border-line border-l-2 border-l-[#FFC400] bg-[#0B0C0D] py-2.5 pr-3 pl-3.5">
+                <div className="flex flex-col gap-1.5">
+                  <span className="block font-mono text-[10px] uppercase tracking-[0.06em] text-subtle">
+                    对话内容 DIALOGUE
+                  </span>
+                  <textarea
+                    rows={2}
+                    value={activeItem.dialogue}
+                    disabled={isItemLocked}
+                    onChange={(e) => onPatchItem(activeItem.id, { dialogue: e.target.value })}
+                    placeholder="输入本格台词（支持换行写多句，AI 将直接渲染进对话泡）…"
+                    className="min-h-[52px] w-full resize-y border border-line bg-g0 px-2.5 py-1.5 text-xs leading-relaxed text-fg outline-none focus:border-[#3B3E42] disabled:opacity-50"
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <span className="block font-mono text-[10px] uppercase tracking-[0.06em] text-subtle">
+                    气泡样式 / 位置 BUBBLE STYLE
+                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {PANEL_BUBBLE_STYLE_PRESETS.map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        disabled={isItemLocked}
+                        onClick={() =>
+                          onPatchItem(
+                            activeItem.id,
+                            { bubbleStyle: preset.value },
+                            { immediate: true }
+                          )
+                        }
+                        className={cn(
+                          "border px-1.5 py-0.5 text-[10px] transition-colors disabled:opacity-45",
+                          activeItem.bubbleStyle === preset.value
+                            ? "border-fg bg-g4 font-semibold text-fg"
+                            : "border-line bg-g1 text-muted hover:border-muted hover:text-fg"
+                        )}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="text"
+                    value={activeItem.bubbleStyle}
+                    disabled={isItemLocked}
+                    onChange={(e) => onPatchItem(activeItem.id, { bubbleStyle: e.target.value })}
+                    placeholder="可选：如 右上角圆角气泡指向主角，留空则沿用全话气泡样式…"
+                    className="w-full border border-line bg-g0 px-2.5 py-1.5 text-xs text-fg outline-none focus:border-[#3B3E42] disabled:opacity-50"
+                  />
+                </div>
               </div>
             )}
           </div>
@@ -589,7 +663,7 @@ export function CrossLeftAccordion({
             }}
             className="border border-[#1D1F21] bg-g1 px-1.5 py-0.5 font-mono text-[10px] text-muted transition-colors hover:border-fg hover:text-fg disabled:opacity-40"
           >
-            + 对白
+            + 对话泡
           </button>
         </div>
 
@@ -657,16 +731,29 @@ export function CrossLeftAccordion({
           {isPromptExpanded && (
             <div className="ml-3.5 flex flex-col gap-2 border-t border-line border-l-2 border-l-[#FFC400] bg-[#0B0C0D] py-2.5 pr-3 pl-3.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-subtle">
-                  提示词 PROMPT
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-subtle">
+                    提示词 PROMPT
+                  </span>
+                  {onOpenPromptChat && (
+                    <button
+                      type="button"
+                      disabled={isItemLocked}
+                      onClick={() => onOpenPromptChat()}
+                      className="inline-flex h-5 items-center gap-1 border border-[#3B3E42] bg-g1 px-1.5 font-mono text-[10px] text-[#FFC400] transition-colors hover:border-[#FFC400] hover:bg-g2 disabled:opacity-45"
+                    >
+                      <Sparkles className="size-2.5" />
+                      对话润色
+                    </button>
+                  )}
+                </div>
                 <input
                   type="text"
                   value={activeItem.title}
                   disabled={isItemLocked}
                   onChange={(e) => onPatchItem(activeItem.id, { title: e.target.value })}
                   placeholder="分镜小标题…"
-                  className="w-36 border border-line bg-g0 px-2 py-0.5 text-[11px] text-fg outline-none focus:border-[#3B3E42]"
+                  className="w-32 border border-line bg-g0 px-2 py-0.5 text-[11px] text-fg outline-none focus:border-[#3B3E42]"
                 />
               </div>
 
@@ -1002,7 +1089,129 @@ export function CrossLeftAccordion({
                 + {role.roleLabel}
               </button>
             ))}
+            <button
+              type="button"
+              disabled={isBatchRunning}
+              onClick={() => {
+                onShowGlobalBubbleSlot();
+                onFocusSlot("globalBubble");
+                if (expandedSlotKey !== "globalBubble") onToggleExpandSlot("globalBubble");
+              }}
+              className="border border-[#1D1F21] bg-g1 px-1.5 py-0.5 font-mono text-[10px] text-muted transition-colors hover:border-[#00B8A9] hover:text-fg disabled:opacity-40"
+            >
+              + 对话泡
+            </button>
           </div>
+
+          {/* Global speech bubble style slot */}
+          {showGlobalBubbleSlot && (
+            <div
+              className={cn(
+                "border-b border-[#1D1F21] bg-g1 transition-colors",
+                focusedSlotKey === "globalBubble" &&
+                  !isGlobalBubbleExpanded &&
+                  "bg-g2 shadow-[inset_3px_0_0_#FFC400]",
+                isGlobalBubbleExpanded && "border-b-[#3B3E42] bg-[#0B0C0D]"
+              )}
+            >
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => {
+                  onFocusSlot("globalBubble");
+                  onToggleExpandSlot("globalBubble");
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onFocusSlot("globalBubble");
+                    onToggleExpandSlot("globalBubble");
+                  }
+                }}
+                className={cn(
+                  "grid min-h-[52px] cursor-pointer grid-cols-[46px_1fr_auto] items-center hover:bg-white/[0.025]",
+                  isGlobalBubbleExpanded && "bg-g2 shadow-[inset_3px_0_0_#FFC400]"
+                )}
+              >
+                <div className="grid h-[52px] w-[46px] place-items-center border-r border-[#1D1F21] bg-[#090A0B]">
+                  <span className="font-mono text-[10px] font-bold text-[#00B8A9]">BBL</span>
+                </div>
+                <div className="flex min-w-0 flex-col gap-0.5 px-2.5 py-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-xs font-bold text-fg">全话对话泡样式</span>
+                    <span className="border border-line bg-[#090A0B] px-1.5 py-0.5 font-mono text-[9px] text-muted">
+                      GLOBAL
+                    </span>
+                  </div>
+                  <span className="truncate text-[10px] text-muted">
+                    {batch.globalBubbleStyle || "点击设定整话统一的对话气泡外观与字体风格…"}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 pr-2.5 pl-1">
+                  {!isBatchRunning && (
+                    <button
+                      type="button"
+                      title="移除全话对话泡样式"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onHideGlobalBubbleSlot();
+                        setGlobalBubbleStyleDraft("");
+                        if (batch.globalBubbleStyle) {
+                          onPatchBatch({ globalBubbleStyle: "" });
+                        }
+                      }}
+                      className="grid size-6 place-items-center text-muted hover:text-danger"
+                    >
+                      <Trash2 className="size-3" />
+                    </button>
+                  )}
+                  {isGlobalBubbleExpanded ? (
+                    <ChevronDown className="size-3.5 text-fg" />
+                  ) : (
+                    <ChevronRight className="size-3.5 text-subtle" />
+                  )}
+                </div>
+              </div>
+
+              {isGlobalBubbleExpanded && (
+                <div className="ml-3.5 flex flex-col gap-2 border-t border-line border-l-2 border-l-[#FFC400] bg-[#0B0C0D] py-2.5 pr-3 pl-3.5">
+                  <div className="flex flex-wrap gap-1">
+                    {GLOBAL_BUBBLE_STYLE_PRESETS.map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        disabled={isBatchRunning}
+                        onClick={() => {
+                          setGlobalBubbleStyleDraft(preset.value);
+                          onPatchBatch({ globalBubbleStyle: preset.value });
+                        }}
+                        className={cn(
+                          "border px-1.5 py-0.5 text-[10px] transition-colors disabled:opacity-45",
+                          globalBubbleStyleDraft.trim() === preset.value
+                            ? "border-[#00B8A9] bg-g4 font-semibold text-fg"
+                            : "border-line bg-g1 text-muted hover:border-muted hover:text-fg"
+                        )}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  <textarea
+                    value={globalBubbleStyleDraft}
+                    disabled={isBatchRunning}
+                    onChange={(e) => setGlobalBubbleStyleDraft(e.target.value)}
+                    onBlur={() => {
+                      if (globalBubbleStyleDraft.trim() !== batch.globalBubbleStyle) {
+                        onPatchBatch({ globalBubbleStyle: globalBubbleStyleDraft.trim() });
+                      }
+                    }}
+                    placeholder="例如：日系彩漫白底细黑边圆角对话泡，清晰简体中文黑体字…"
+                    className="min-h-[60px] w-full resize-y border border-line bg-g0 px-2.5 py-2 text-xs leading-relaxed text-fg outline-none focus:border-[#3B3E42] disabled:opacity-50"
+                  />
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Global style prefix fixed base slot */}
           <div

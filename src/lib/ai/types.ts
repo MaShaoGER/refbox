@@ -7,6 +7,7 @@ import type {
   AiProviderType,
   AssistContextFragment,
   AssistExistingFields,
+  BatchAssistSuggestion,
   GenerationMode,
   PromptCategory,
   TargetExtractMode,
@@ -50,6 +51,7 @@ export interface DriverGenerateResult {
 
 export interface DriverAssistInput {
   workbenchContext?: string;
+  batchWorkbenchContext?: string;
   action: AiAssistAction;
   modelId: string;
   prompt?: string;
@@ -70,6 +72,7 @@ export interface DriverAssistInput {
 export interface DriverAssistResult {
   referenceKeys?: string[];
   fragmentPatches?: WorkbenchFragmentPatch[];
+  batchSuggestion?: BatchAssistSuggestion;
   title?: string;
   category?: PromptCategory;
   promptZh: string;

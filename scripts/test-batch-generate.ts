@@ -24,6 +24,7 @@ import { ADMIN_ALL_PERMISSIONS } from "../src/lib/permissions";
 import { uploadImageBuffer } from "../src/lib/storage/upload";
 import {
   addGenerationBatchItem,
+  buildBatchItemGenerateRequest,
   createGenerationBatch,
   deleteGenerationBatchItem,
   executeBatchAction,
@@ -32,6 +33,7 @@ import {
   recoverOrphanedGenerationBatches,
   reorderGenerationBatchItems,
   resetBatchSchedulerStateForTests,
+  updateGenerationBatch,
   updateGenerationBatchItem,
   waitForBatchRun,
   type BatchItemJobRunner,
@@ -391,14 +393,14 @@ describe("M1: Storyboard Batch Generation Data Layer & Scheduler", () => {
     const p1OutputId = doneBatch.items![0].outputMediaId;
     const p2Id = doneBatch.items![1].id;
 
-    // Editing dialogue alone should NOT dirty
-    const afterDialogueEdit = updateGenerationBatchItem({
+    // Editing non-generation metadata (title) alone should NOT dirty
+    const afterTitleEdit = updateGenerationBatchItem({
       userId: user.id,
       batchId: batch.id,
       itemId: p2Id,
-      patch: { dialogue: "这雨什么时候才会停？" },
+      patch: { title: "雨中停步" },
     });
-    assert.equal(afterDialogueEdit.items![1].status, "DONE");
+    assert.equal(afterTitleEdit.items![1].status, "DONE");
 
     // Editing prompt DOES transition DONE -> DIRTY
     const afterPromptEdit = updateGenerationBatchItem({
@@ -776,5 +778,112 @@ describe("M3: v1 PAT Batch Generation API Routes", () => {
       { params: Promise.resolve({ id: batchId }) }
     );
     assert.equal(delBatchRes.status, 200);
+  });
+});
+
+describe("Direct speech-bubble slots (globalBubbleStyle & bubbleStyle)", () => {
+  it("persists bubble styles, injects direct-bubble directives when dialogue is present, and marks DONE items DIRTY on edits", async () => {
+    const user = await createTestUser("bubble_slot_user");
+    const created = createGenerationBatch({
+      user,
+      input: {
+        title: "直出对话泡测试",
+        globalStylePrompt: "Japanese anime comic, crisp cel shading, no text, no speech bubble",
+        globalBubbleStyle: "日系彩漫白底细黑边圆角对话泡，清晰简体中文",
+        items: [
+          {
+            title: "有对白格",
+            shotSize: "近景",
+            cameraAngle: "平视",
+            prompt: "少女在河堤微笑回头",
+            negativePrompt: "lowres, blurry, speech bubble, text, watermark",
+            dialogue: "刚放学就这么巧？",
+            bubbleStyle: "右上角气泡指向女主",
+          },
+          {
+            title: "无对白空镜",
+            shotSize: "特写",
+            cameraAngle: "俯拍",
+            prompt: "桌上热红茶特写",
+            negativePrompt: "lowres, blurry, speech bubble, text, watermark",
+            dialogue: "",
+            bubbleStyle: "",
+          },
+        ],
+      },
+    });
+
+    assert.equal(created.globalBubbleStyle, "日系彩漫白底细黑边圆角对话泡，清晰简体中文");
+    const panelWithDialogue = created.items![0]!;
+    const panelEmpty = created.items![1]!;
+    assert.equal(panelWithDialogue.bubbleStyle, "右上角气泡指向女主");
+
+    const reqWithBubble = buildBatchItemGenerateRequest(created, panelWithDialogue);
+    const promptWithBubble = reqWithBubble.prompt ?? "";
+    assert.equal(promptWithBubble.includes("【漫画对话泡直出】"), true);
+    assert.equal(promptWithBubble.includes("日系彩漫白底细黑边圆角对话泡，清晰简体中文"), true);
+    assert.equal(promptWithBubble.includes("右上角气泡指向女主"), true);
+    assert.equal(promptWithBubble.includes("刚放学就这么巧？"), true);
+    assert.equal(/\bno\s+(?:text|speech\s+bubble)\b/i.test(promptWithBubble), false);
+    assert.equal(reqWithBubble.negativePrompt, "lowres, blurry, watermark");
+
+    const reqNoBubble = buildBatchItemGenerateRequest(created, panelEmpty);
+    const promptNoBubble = reqNoBubble.prompt ?? "";
+    assert.equal(promptNoBubble.includes("【漫画对话泡直出】"), false);
+    assert.equal(promptNoBubble.includes("no text, no speech bubble"), true);
+    assert.equal(
+      reqNoBubble.negativePrompt,
+      "lowres, blurry, speech bubble, text, watermark"
+    );
+
+    const updatedGlobal = updateGenerationBatch({
+      userId: user.id,
+      batchId: created.id,
+      patch: { globalBubbleStyle: "传统日漫竖排椭圆白泡" },
+    });
+    assert.equal(updatedGlobal.globalBubbleStyle, "传统日漫竖排椭圆白泡");
+
+    // Run pilot on first panel, then confirm editing dialogue or bubbleStyle marks DONE -> DIRTY
+    await executeBatchAction({
+      user,
+      batchId: created.id,
+      action: "run",
+      itemId: panelWithDialogue.id,
+      runner: async ({ input, item }) =>
+        createFakeJobAndResult({
+          user,
+          prompt: input.prompt || item.code,
+          color: [180, 190, 200],
+        }),
+    });
+    await waitForBatchRun(created.id);
+
+    const afterRun = getGenerationBatchDetail({ userId: user.id, batchId: created.id });
+    assert.equal(afterRun.items![0]!.status, "DONE");
+
+    const afterBubbleStyleEdit = updateGenerationBatchItem({
+      userId: user.id,
+      batchId: created.id,
+      itemId: panelWithDialogue.id,
+      patch: { bubbleStyle: "左上角锯齿怒吼泡" },
+    });
+    assert.equal(afterBubbleStyleEdit.items![0]!.status, "DIRTY");
+    assert.equal(afterBubbleStyleEdit.items![0]!.bubbleStyle, "左上角锯齿怒吼泡");
+
+    // Force back to DONE and verify editing dialogue also marks DIRTY
+    const db = getDb();
+    db.update(generationBatchItems)
+      .set({ status: "DONE" })
+      .where(eq(generationBatchItems.id, panelWithDialogue.id))
+      .run();
+
+    const afterDialogueEdit = updateGenerationBatchItem({
+      userId: user.id,
+      batchId: created.id,
+      itemId: panelWithDialogue.id,
+      patch: { dialogue: "换一句新台词！" },
+    });
+    assert.equal(afterDialogueEdit.items![0]!.status, "DIRTY");
+    assert.equal(afterDialogueEdit.items![0]!.dialogue, "换一句新台词！");
   });
 });

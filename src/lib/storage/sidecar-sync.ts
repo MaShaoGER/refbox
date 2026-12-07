@@ -372,6 +372,7 @@ export async function syncStorageSourceSidecars(
       autoTagWithAi: false,
       restoreSidecar: true,
       onlyWithSidecar: overrideOptions?.onlyWithSidecar ?? cfg.onlyTaggedSidecars,
+      excludeUnsavedGenerated: true,
       maxFiles: overrideOptions?.maxFiles ?? 200,
       actorUserId,
       onProgress,

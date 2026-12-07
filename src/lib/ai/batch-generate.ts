@@ -50,6 +50,7 @@ export interface CreateBatchItemInput {
   prompt?: string;
   negativePrompt?: string;
   dialogue?: string;
+  bubbleStyle?: string;
   chainPrev?: boolean;
   mutedGlobalRefIds?: string[];
   panelRefs?: Array<{
@@ -71,6 +72,7 @@ export interface UpdateBatchItemInput {
   prompt?: string;
   negativePrompt?: string;
   dialogue?: string;
+  bubbleStyle?: string;
   chainPrev?: boolean;
   mutedGlobalRefIds?: string[];
   panelRefs?: Array<{
@@ -87,6 +89,7 @@ export interface CreateGenerationBatchInput {
   title?: string;
   source?: GenerationBatchSource;
   globalStylePrompt?: string;
+  globalBubbleStyle?: string;
   globalRefs?: Array<{
     id?: string;
     mediaId: string;
@@ -109,6 +112,7 @@ export interface CreateGenerationBatchInput {
 export interface UpdateGenerationBatchInput {
   title?: string;
   globalStylePrompt?: string;
+  globalBubbleStyle?: string;
   globalRefs?: Array<{
     id?: string;
     mediaId: string;
@@ -322,6 +326,7 @@ function hydrateBatchItems(rows: GenerationBatchItemRow[]): GenerationBatchItemD
       prompt: row.prompt,
       negativePrompt: row.negativePrompt,
       dialogue: row.dialogue,
+      bubbleStyle: row.bubbleStyle,
       chainPrev: row.chainPrev,
       mutedGlobalRefIds: parseJsonSafe<string[]>(row.mutedGlobalRefIdsJson, []),
       panelRefs: parseJsonSafe<GenerationBatchRefSlot[]>(row.panelRefsJson, []),
@@ -350,6 +355,7 @@ function toBatchDTO(
     source: row.source,
     status: row.status,
     globalStylePrompt: row.globalStylePrompt,
+    globalBubbleStyle: row.globalBubbleStyle,
     globalRefs: parseJsonSafe<GenerationBatchRefSlot[]>(row.globalRefsJson, []),
     providerId: row.providerId ?? null,
     modelId: row.modelId ?? null,
@@ -598,6 +604,7 @@ export function createGenerationBatch(params: {
         source: input.source ?? "UI_CROSS",
         status: "DRAFT",
         globalStylePrompt: (input.globalStylePrompt ?? "").trim(),
+        globalBubbleStyle: (input.globalBubbleStyle ?? "").trim(),
         globalRefsJson: JSON.stringify(normalizeRefSlots(input.globalRefs)),
         providerId: input.providerId?.trim() || null,
         modelId: input.modelId?.trim() || null,
@@ -631,6 +638,7 @@ export function createGenerationBatch(params: {
           prompt: (item.prompt ?? "").trim(),
           negativePrompt: (item.negativePrompt ?? "").trim(),
           dialogue: (item.dialogue ?? "").trim(),
+          bubbleStyle: (item.bubbleStyle ?? "").trim(),
           chainPrev: Boolean(item.chainPrev),
           mutedGlobalRefIdsJson: JSON.stringify(item.mutedGlobalRefIds ?? []),
           panelRefsJson: JSON.stringify(normalizeRefSlots(item.panelRefs)),
@@ -673,6 +681,9 @@ export function updateGenerationBatch(params: {
       ...(patch.title !== undefined ? { title: patch.title.trim() || "未命名分镜故事" } : {}),
       ...(patch.globalStylePrompt !== undefined
         ? { globalStylePrompt: patch.globalStylePrompt.trim() }
+        : {}),
+      ...(patch.globalBubbleStyle !== undefined
+        ? { globalBubbleStyle: patch.globalBubbleStyle.trim() }
         : {}),
       ...(patch.globalRefs !== undefined
         ? { globalRefsJson: JSON.stringify(normalizeRefSlots(patch.globalRefs)) }
@@ -756,6 +767,7 @@ export function addGenerationBatchItem(params: {
         prompt: (params.input.prompt ?? "").trim(),
         negativePrompt: (params.input.negativePrompt ?? "").trim(),
         dialogue: (params.input.dialogue ?? "").trim(),
+        bubbleStyle: (params.input.bubbleStyle ?? "").trim(),
         chainPrev: Boolean(params.input.chainPrev),
         mutedGlobalRefIdsJson: JSON.stringify(params.input.mutedGlobalRefIds ?? []),
         panelRefsJson: JSON.stringify(normalizeRefSlots(params.input.panelRefs)),
@@ -800,6 +812,10 @@ export function updateGenerationBatchItem(params: {
   const nextPrompt = patch.prompt !== undefined ? patch.prompt.trim() : existing.prompt;
   const nextNegativePrompt =
     patch.negativePrompt !== undefined ? patch.negativePrompt.trim() : existing.negativePrompt;
+  const nextDialogue =
+    patch.dialogue !== undefined ? patch.dialogue.trim() : existing.dialogue;
+  const nextBubbleStyle =
+    patch.bubbleStyle !== undefined ? patch.bubbleStyle.trim() : existing.bubbleStyle;
   const nextShotSize = patch.shotSize !== undefined ? patch.shotSize.trim() : existing.shotSize;
   const nextCameraAngle =
     patch.cameraAngle !== undefined ? patch.cameraAngle.trim() : existing.cameraAngle;
@@ -816,6 +832,8 @@ export function updateGenerationBatchItem(params: {
   const generationInputChanged =
     nextPrompt !== existing.prompt ||
     nextNegativePrompt !== existing.negativePrompt ||
+    nextDialogue !== existing.dialogue ||
+    nextBubbleStyle !== existing.bubbleStyle ||
     nextShotSize !== existing.shotSize ||
     nextCameraAngle !== existing.cameraAngle ||
     nextChainPrev !== existing.chainPrev ||
@@ -835,7 +853,8 @@ export function updateGenerationBatchItem(params: {
         cameraAngle: nextCameraAngle,
         prompt: nextPrompt,
         negativePrompt: nextNegativePrompt,
-        ...(patch.dialogue !== undefined ? { dialogue: patch.dialogue.trim() } : {}),
+        dialogue: nextDialogue,
+        bubbleStyle: nextBubbleStyle,
         chainPrev: nextChainPrev,
         mutedGlobalRefIdsJson: nextMutedJson,
         panelRefsJson: nextPanelRefsJson,
@@ -930,6 +949,26 @@ export function reorderGenerationBatchItems(params: {
   return getGenerationBatchDetail({ userId: params.userId, batchId: batch.id });
 }
 
+function stripNoBubbleClauses(text: string): string {
+  return text
+    .replace(/,?\s*\bno\s+(?:text|speech\s+bubbles?)\b/gi, "")
+    .replace(/\s*,\s*,+/g, ", ")
+    .replace(/^[\s,，]+|[\s,，]+$/g, "")
+    .trim();
+}
+
+function stripBubbleNegativeTokens(negativePrompt: string): string {
+  return negativePrompt
+    .split(/[,，]/)
+    .map((token) => token.trim())
+    .filter(
+      (token) =>
+        token.length > 0 &&
+        !/^(?:no\s+)?(?:speech\s+bubbles?|dialogue\s+bubbles?|text)$/i.test(token)
+    )
+    .join(", ");
+}
+
 /**
  * Assemble a single-image GenerateImageRequest from a batch + panel + optional previous panel output.
  */
@@ -938,9 +977,15 @@ export function buildBatchItemGenerateRequest(
   item: GenerationBatchItemDTO,
   prevContext?: { outputMediaId: string; jobId: string | null } | null
 ): GenerateImageRequest {
+  const hasDialogue = item.dialogue.trim().length > 0;
   const promptParts: string[] = [];
   if (batch.globalStylePrompt.trim()) {
-    promptParts.push(batch.globalStylePrompt.trim());
+    const styleLine = hasDialogue
+      ? stripNoBubbleClauses(batch.globalStylePrompt.trim())
+      : batch.globalStylePrompt.trim();
+    if (styleLine) {
+      promptParts.push(styleLine);
+    }
   }
   const cameraTokens = [item.shotSize.trim(), item.cameraAngle.trim()].filter(Boolean);
   if (cameraTokens.length > 0) {
@@ -949,7 +994,24 @@ export function buildBatchItemGenerateRequest(
   if (item.prompt.trim()) {
     promptParts.push(item.prompt.trim());
   }
+  if (hasDialogue) {
+    const bubbleStyleParts = [
+      batch.globalBubbleStyle.trim(),
+      item.bubbleStyle.trim(),
+    ].filter(Boolean);
+    const bubbleDirective = [
+      "【漫画对话泡直出】",
+      bubbleStyleParts.length > 0 ? `气泡样式与位置：${bubbleStyleParts.join("；")}。` : "",
+      `在画面中直接绘制漫画对话气泡，避开人物面部，清晰准确地渲染台词原文：“${item.dialogue.trim()}”（仅渲染指定台词，不要额外乱码文字）。`,
+    ]
+      .filter(Boolean)
+      .join("");
+    promptParts.push(bubbleDirective);
+  }
   const finalPrompt = promptParts.join("\n").trim() || item.title.trim() || item.code;
+  const effectiveNegativePrompt = hasDialogue
+    ? stripBubbleNegativeTokens(item.negativePrompt)
+    : item.negativePrompt;
 
   const mutedSet = new Set(item.mutedGlobalRefIds);
   const refs: GenerationReferenceInput[] = [];
@@ -995,7 +1057,7 @@ export function buildBatchItemGenerateRequest(
     ...(batch.providerId ? { providerId: batch.providerId } : {}),
     ...(batch.modelId ? { modelId: batch.modelId } : {}),
     prompt: finalPrompt,
-    negativePrompt: item.negativePrompt,
+    negativePrompt: effectiveNegativePrompt,
     aspectRatio: batch.aspectRatio ?? null,
     references: dedupedRefs,
     ...(item.chainPrev && prevContext?.outputMediaId

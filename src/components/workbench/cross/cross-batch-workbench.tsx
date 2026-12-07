@@ -4,9 +4,11 @@ import * as React from "react";
 import Link from "next/link";
 import { AlertCircle, RefreshCw, Trash2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { api } from "@/hooks/api";
 import { useCrossBatch } from "@/hooks/use-cross-batch";
 import { cn } from "@/lib/utils";
 import type {
+  AiProvidersResponse,
   AvailableAiProviderOption,
   GenerationBatchRefSlot,
   MediaAssetDTO,
@@ -16,6 +18,7 @@ import type {
   UserQuotaSummary,
 } from "@/types/api";
 import { ReferencePickerModal } from "../reference-picker-modal";
+import { CrossBatchChat, type BatchChatTurn } from "./cross-batch-chat";
 import { CrossCenterStage } from "./cross-center-stage";
 import { CrossHub, HorizontalStoryStrip } from "./cross-hub-and-strip";
 import { CrossLeftAccordion, buildVisibleSlotKeys } from "./cross-left-accordion";
@@ -67,6 +70,31 @@ export function CrossBatchWorkbench({
     [providers]
   );
 
+  const providersRef = React.useRef(providers);
+  providersRef.current = providers;
+
+  const [chatProviders, setChatProviders] = React.useState<AvailableAiProviderOption[]>(() =>
+    providers.filter((p) => p.capability !== "IMAGE")
+  );
+  const [chatProvidersLoaded, setChatProvidersLoaded] = React.useState(false);
+
+  const loadChatProviders = React.useCallback(async () => {
+    try {
+      const res = await api<AiProvidersResponse>("/api/ai/providers?capability=CHAT");
+      setChatProviders(res.available);
+      if (res.quota) onQuotaChange(res.quota);
+    } catch {
+      // Fallback to any CHAT/BOTH entries already present in parent providers
+      setChatProviders(providersRef.current.filter((p) => p.capability !== "IMAGE"));
+    } finally {
+      setChatProvidersLoaded(true);
+    }
+  }, [onQuotaChange]);
+
+  React.useEffect(() => {
+    void loadChatProviders();
+  }, [loadChatProviders, user.id]);
+
   const {
     batches,
     activeBatch,
@@ -87,6 +115,8 @@ export function CrossBatchWorkbench({
     duplicateItem,
     deleteItem,
     moveItem,
+    applyPanelPatches,
+    applyNewPanels,
     runAction,
     selectItemCandidate,
     publishPanels,
@@ -100,13 +130,22 @@ export function CrossBatchWorkbench({
   });
 
   const [activeItemId, setActiveItemId] = React.useState<string | null>(null);
-  const [centerView, setCenterView] = React.useState<"single" | "storyboard">("single");
+  const [centerView, setCenterView] = React.useState<"single" | "storyboard" | "chat">("single");
   const [storyboardLayout, setStoryboardLayout] = React.useState<"grid" | "webtoon">("grid");
   const [splitMode, setSplitMode] = React.useState(false);
+  const [chatTurnsByBatchId, setChatTurnsByBatchId] = React.useState<
+    Record<string, BatchChatTurn[]>
+  >({});
+  const [chatPrefill, setChatPrefill] = React.useState<{
+    id: number;
+    text: string;
+    scope?: "panel" | "batch";
+  } | null>(null);
 
   const [focusedSlotKey, setFocusedSlotKey] = React.useState("prompt");
   const [expandedSlotKey, setExpandedSlotKey] = React.useState<string | null>("prompt");
   const [globalGroupOpen, setGlobalGroupOpen] = React.useState(false);
+  const [showGlobalBubbleSlot, setShowGlobalBubbleSlot] = React.useState(false);
   const [extraPanelSlotsById, setExtraPanelSlotsById] = React.useState<
     Record<string, { camera: boolean; dialogue: boolean }>
   >({});
@@ -148,9 +187,15 @@ export function CrossBatchWorkbench({
   const visibleSlotKeys = React.useMemo(
     () =>
       activeBatch
-        ? buildVisibleSlotKeys(activeItem, activeBatch, globalGroupOpen, activeExtraSlots)
+        ? buildVisibleSlotKeys(
+            activeItem,
+            activeBatch,
+            globalGroupOpen,
+            activeExtraSlots,
+            showGlobalBubbleSlot
+          )
         : ["prompt"],
-    [activeBatch, activeExtraSlots, activeItem, globalGroupOpen]
+    [activeBatch, activeExtraSlots, activeItem, globalGroupOpen, showGlobalBubbleSlot]
   );
 
   const selectPanel = React.useCallback(
@@ -335,7 +380,10 @@ export function CrossBatchWorkbench({
             )}
             <button
               type="button"
-              onClick={() => void refreshActiveBatch()}
+              onClick={() => {
+                void refreshActiveBatch();
+                void loadChatProviders();
+              }}
               disabled={!activeBatch || loadingBatch}
               title="刷新当前批次状态"
               className="inline-flex h-[30px] items-center gap-1.5 border border-line bg-g1 px-2.5 text-xs font-semibold text-fg hover:border-muted hover:bg-g2 disabled:opacity-45"
@@ -416,6 +464,9 @@ export function CrossBatchWorkbench({
             expandedSlotKey={expandedSlotKey}
             globalGroupOpen={globalGroupOpen}
             extraPanelSlots={activeExtraSlots}
+            extraGlobalBubbleSlot={showGlobalBubbleSlot}
+            onShowGlobalBubbleSlot={() => setShowGlobalBubbleSlot(true)}
+            onHideGlobalBubbleSlot={() => setShowGlobalBubbleSlot(false)}
             onShowExtraPanelSlot={(slot) => {
               if (!activeItem) return;
               setExtraPanelSlotsById((prev) => ({
@@ -454,35 +505,99 @@ export function CrossBatchWorkbench({
             onOpenGlobalRefPicker={(params) =>
               setPickerTarget({ kind: "global", ...params })
             }
+            onOpenPromptChat={(prefill) => {
+              setChatPrefill({
+                id: Date.now(),
+                text: prefill ?? "",
+                scope: "panel",
+              });
+              setCenterView("chat");
+            }}
           />
 
-          <CrossCenterStage
-            batch={activeBatch}
-            activeItem={activeItem}
-            activeIndex={activeIndex}
-            prevItem={prevItem}
-            nextItem={nextItem}
-            centerView={centerView}
-            splitMode={splitMode}
-            storyboardLayout={storyboardLayout}
-            actionBusy={actionBusy}
-            publishing={publishing}
-            downloadingZip={downloadingZip}
-            onToggleSplitMode={() => setSplitMode((v) => !v)}
-            onChangeStoryboardLayout={setStoryboardLayout}
-            onSelectPanelAndRefine={(id) => {
-              selectPanel(id);
-              setCenterView("single");
-            }}
-            onRunSingleItem={(id) => void runAction("run_item", { itemId: id })}
-            onSelectCandidate={(jobId, idx) => void selectItemCandidate(jobId, idx)}
-            onSetNextChainAnchor={(nextId) =>
-              void patchItem(nextId, { chainPrev: true }, { immediate: true })
-            }
-            onPublishPanel={(item) => void publishPanels([item])}
-            onPublishAllDone={() => void publishPanels(items)}
-            onDownloadZip={() => void downloadBatchZip()}
-          />
+          <div className="grid min-h-0 min-w-0 grid-cols-1 grid-rows-1 border-r border-[#3B3E42] bg-g1">
+            <div
+              hidden={centerView === "chat"}
+              className={cn(
+                "col-start-1 row-start-1 min-h-0 min-w-0 flex-col",
+                centerView !== "chat" && "flex"
+              )}
+            >
+              <CrossCenterStage
+                batch={activeBatch}
+                activeItem={activeItem}
+                activeIndex={activeIndex}
+                prevItem={prevItem}
+                nextItem={nextItem}
+                centerView={centerView === "storyboard" ? "storyboard" : "single"}
+                splitMode={splitMode}
+                storyboardLayout={storyboardLayout}
+                actionBusy={actionBusy}
+                publishing={publishing}
+                downloadingZip={downloadingZip}
+                onToggleSplitMode={() => setSplitMode((v) => !v)}
+                onChangeStoryboardLayout={setStoryboardLayout}
+                onSelectPanelAndRefine={(id) => {
+                  selectPanel(id);
+                  setCenterView("single");
+                }}
+                onRunSingleItem={(id) => void runAction("run_item", { itemId: id })}
+                onSelectCandidate={(jobId, idx) => void selectItemCandidate(jobId, idx)}
+                onSetNextChainAnchor={(nextId) =>
+                  void patchItem(nextId, { chainPrev: true }, { immediate: true })
+                }
+                onPublishPanel={(item) => void publishPanels([item])}
+                onPublishAllDone={() => void publishPanels(items)}
+                onDownloadZip={() => void downloadBatchZip()}
+              />
+            </div>
+
+            <div
+              hidden={centerView !== "chat"}
+              className={cn(
+                "col-start-1 row-start-1 min-h-0 min-w-0 flex-col",
+                centerView === "chat" && "flex"
+              )}
+            >
+              <CrossBatchChat
+                visible={centerView === "chat"}
+                batch={activeBatch}
+                activeItem={activeItem}
+                chatProviders={chatProviders}
+                chatProvidersLoaded={chatProvidersLoaded}
+                isAdmin={isAdmin}
+                disabled={activeBatch.status === "RUNNING"}
+                turns={chatTurnsByBatchId[activeBatch.id] ?? []}
+                onTurnsChange={(nextTurns) =>
+                  setChatTurnsByBatchId((prev) => ({
+                    ...prev,
+                    [activeBatch.id]: nextTurns,
+                  }))
+                }
+                onApplyPanelPatches={async (patches, options) => {
+                  const updated = await applyPanelPatches(patches, {
+                    globalStylePrompt: options?.globalStylePrompt,
+                  });
+                  if (updated && options?.regenerateItemId) {
+                    selectPanel(options.regenerateItemId);
+                    setCenterView("single");
+                    await runAction("run_item", { itemId: options.regenerateItemId });
+                  }
+                }}
+                onApplyNewPanels={async (panels, options) => {
+                  const res = await applyNewPanels(panels, options);
+                  if (res.addedItemIds[0]) {
+                    selectPanel(res.addedItemIds[0]);
+                  }
+                }}
+                onJumpToPanel={(itemId) => {
+                  selectPanel(itemId);
+                  setCenterView("single");
+                }}
+                prefillPrompt={chatPrefill}
+              />
+            </div>
+          </div>
 
           <CrossRightConsole
             batch={activeBatch}

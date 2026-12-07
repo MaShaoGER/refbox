@@ -2,6 +2,9 @@ import type {
   AiAssistAction,
   AssistContextFragment,
   AssistExistingFields,
+  BatchAssistSuggestion,
+  BatchNewPanelDraft,
+  BatchPanelPatch,
   GenerationMode,
   PromptCategory,
   TargetExtractMode,
@@ -146,6 +149,7 @@ export function buildAssistPrompts(input: {
   preferredTags?: string[];
   extraInstruction?: string;
   workbenchContext?: string;
+  batchWorkbenchContext?: string;
 }): { system: string; user: string } {
   const system =
     "You are an expert AI photography & visual prompt engineer for RefBox. Always reply with a single valid JSON object only (no markdown explanation outside JSON).";
@@ -167,6 +171,29 @@ export function buildAssistPrompts(input: {
         currentScene: input.existingFields,
         currentReferenceSlots: input.contextFragments,
         workbench: JSON.parse(input.workbenchContext),
+      }),
+    };
+  }
+
+  if (input.action === "enhance" && input.batchWorkbenchContext) {
+    return {
+      system: [
+        system,
+        "In the storyboard batch workbench, answer the user's current message in Chinese in `insight` (up to 4000 chars). Use recentMessages to follow the multi-turn conversation.",
+        "Context structure: `scope` is either `panel` (focused on `activeItemId` while preserving continuity with neighboring panels) or `batch` (operating across multiple panels or splitting a story). Each panel in `panels` has `itemId`, `code`, `title`, `shotSize`, `cameraAngle`, `prompt`, `negativePrompt`, `dialogue`, `chainPrev`, `status`, `hasOutputImage`, and `panelRefs`.",
+        "STRICT SLOT SEPARATION: `globalStylePrompt` and each panel's `dialogue` have dedicated slots. Do NOT repeat the global style prefix or speech bubble dialogue text inside a panel's `promptZh`/`promptEn`. Keep panel `promptZh`/`promptEn` focused strictly on visual action, subject expression/pose, framing, lighting, and environment details.",
+        "Recommended framing values: `shotSize` in [\"特写\", \"近景\", \"中景\", \"全景\", \"远景\"], `cameraAngle` in [\"平视\", \"仰拍\", \"俯拍\", \"过肩\", \"荷兰角\"].",
+        "Visual inspection rule: Only claim to see the pixels of `inspectedPanel` when an image is attached. If the user asks you to inspect a generated image and `inspectedPanel` is not set, tell them they can enable \"附带当前格成图\" above the chat box.",
+        "When the user only asks a question/review without asking to rewrite or split, explain in `insight` and omit `batchSuggestion`.",
+        "When the user asks to polish, rewrite, translate, or adjust one or more existing panels (or the global style), return `batchSuggestion` with optional `globalStylePrompt`, optional `globalStylePromptEn`, and `panelPatches` (array of `{ itemId, code?, title?, shotSize?, cameraAngle?, promptZh?, promptEn?, negativePrompt?, dialogue?, chainPrev? }`). Copy `itemId` verbatim from `panels`. Include ONLY panels and fields that need changes.",
+        "When the user asks to split a story/script/idea into storyboard panels, return `batchSuggestion.newPanels` (array of `{ title?, shotSize?, cameraAngle?, promptZh, promptEn?, negativePrompt?, dialogue?, chainPrev? }`, up to 16 panels) and optionally `batchSuggestion.globalStylePrompt` / `globalStylePromptEn`.",
+        "Always include top-level `promptZh: \"\"` and `promptEn: \"\"` in batch workbench mode so all structured edits live inside `batchSuggestion`.",
+        "If an important creative choice is genuinely unclear, set `needsClarification: true`, provide `clarificationQuestion` in Chinese, and 2-4 concise `clarificationCandidates`.",
+        "JSON fields: insight, promptZh, promptEn, optional batchSuggestion, optional needsClarification, optional clarificationQuestion, optional clarificationCandidates.",
+      ].join("\n"),
+      user: JSON.stringify({
+        currentMessage: input.prompt,
+        batchWorkbench: JSON.parse(input.batchWorkbenchContext),
       }),
     };
   }
@@ -381,6 +408,161 @@ function sanitizeFragmentPatches(raw: unknown): WorkbenchFragmentPatch[] | undef
   return patches.length > 0 ? patches : undefined;
 }
 
+function sanitizeBatchSuggestion(
+  raw: unknown,
+  batchWorkbenchContext?: string
+): BatchAssistSuggestion | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const record = raw as Record<string, unknown>;
+
+  let allowedItemIds: Set<string> | null = null;
+  if (batchWorkbenchContext) {
+    try {
+      const ctx = JSON.parse(batchWorkbenchContext) as {
+        panels?: Array<{ itemId?: string }>;
+      };
+      if (Array.isArray(ctx.panels)) {
+        allowedItemIds = new Set(
+          ctx.panels
+            .map((p) => (typeof p?.itemId === "string" ? p.itemId : ""))
+            .filter(Boolean)
+        );
+      }
+    } catch {
+      allowedItemIds = null;
+    }
+  }
+
+  const globalStylePrompt =
+    typeof record.globalStylePrompt === "string" && record.globalStylePrompt.trim()
+      ? record.globalStylePrompt.trim().slice(0, 4000)
+      : undefined;
+  const globalStylePromptEn =
+    typeof record.globalStylePromptEn === "string" && record.globalStylePromptEn.trim()
+      ? record.globalStylePromptEn.trim().slice(0, 4000)
+      : undefined;
+
+  const panelPatches: BatchPanelPatch[] = [];
+  if (Array.isArray(record.panelPatches)) {
+    for (const entry of record.panelPatches) {
+      if (!entry || typeof entry !== "object") continue;
+      const item = entry as Record<string, unknown>;
+      const itemId =
+        typeof item.itemId === "string" ? item.itemId.trim().slice(0, 120) : "";
+      if (!itemId) continue;
+      if (allowedItemIds && !allowedItemIds.has(itemId)) continue;
+
+      const patch: BatchPanelPatch = { itemId };
+      if (typeof item.code === "string" && item.code.trim()) {
+        patch.code = item.code.trim().slice(0, 24);
+      }
+      if (typeof item.title === "string") {
+        patch.title = item.title.trim().slice(0, 120);
+      }
+      if (typeof item.shotSize === "string") {
+        patch.shotSize = item.shotSize.trim().slice(0, 40);
+      }
+      if (typeof item.cameraAngle === "string") {
+        patch.cameraAngle = item.cameraAngle.trim().slice(0, 40);
+      }
+      if (typeof item.promptZh === "string" && item.promptZh.trim()) {
+        patch.promptZh = item.promptZh.trim().slice(0, 10000);
+      }
+      if (typeof item.promptEn === "string" && item.promptEn.trim()) {
+        patch.promptEn = item.promptEn.trim().slice(0, 10000);
+      }
+      if (typeof item.prompt === "string" && item.prompt.trim() && !patch.promptZh && !patch.promptEn) {
+        if (/[\u4e00-\u9fff]/.test(item.prompt)) {
+          patch.promptZh = item.prompt.trim().slice(0, 10000);
+        } else {
+          patch.promptEn = item.prompt.trim().slice(0, 10000);
+        }
+      }
+      if (typeof item.negativePrompt === "string") {
+        patch.negativePrompt = item.negativePrompt.trim().slice(0, 5000);
+      }
+      if (typeof item.dialogue === "string") {
+        patch.dialogue = item.dialogue.trim().slice(0, 500);
+      }
+      if (typeof item.chainPrev === "boolean") {
+        patch.chainPrev = item.chainPrev;
+      }
+
+      const hasChange =
+        patch.title !== undefined ||
+        patch.shotSize !== undefined ||
+        patch.cameraAngle !== undefined ||
+        patch.promptZh !== undefined ||
+        patch.promptEn !== undefined ||
+        patch.negativePrompt !== undefined ||
+        patch.dialogue !== undefined ||
+        patch.chainPrev !== undefined;
+      if (!hasChange) continue;
+
+      panelPatches.push(patch);
+      if (panelPatches.length >= 24) break;
+    }
+  }
+
+  const newPanels: BatchNewPanelDraft[] = [];
+  if (Array.isArray(record.newPanels)) {
+    for (const entry of record.newPanels) {
+      if (!entry || typeof entry !== "object") continue;
+      const item = entry as Record<string, unknown>;
+      const promptZhRaw =
+        typeof item.promptZh === "string"
+          ? item.promptZh.trim()
+          : typeof item.prompt === "string"
+            ? item.prompt.trim()
+            : "";
+      const promptEnRaw =
+        typeof item.promptEn === "string" ? item.promptEn.trim() : "";
+      if (!promptZhRaw && !promptEnRaw) continue;
+
+      const draft: BatchNewPanelDraft = {
+        promptZh: (promptZhRaw || promptEnRaw).slice(0, 10000),
+        ...(promptEnRaw ? { promptEn: promptEnRaw.slice(0, 10000) } : {}),
+      };
+      if (typeof item.title === "string" && item.title.trim()) {
+        draft.title = item.title.trim().slice(0, 120);
+      }
+      if (typeof item.shotSize === "string" && item.shotSize.trim()) {
+        draft.shotSize = item.shotSize.trim().slice(0, 40);
+      }
+      if (typeof item.cameraAngle === "string" && item.cameraAngle.trim()) {
+        draft.cameraAngle = item.cameraAngle.trim().slice(0, 40);
+      }
+      if (typeof item.negativePrompt === "string" && item.negativePrompt.trim()) {
+        draft.negativePrompt = item.negativePrompt.trim().slice(0, 5000);
+      }
+      if (typeof item.dialogue === "string" && item.dialogue.trim()) {
+        draft.dialogue = item.dialogue.trim().slice(0, 500);
+      }
+      if (typeof item.chainPrev === "boolean") {
+        draft.chainPrev = item.chainPrev;
+      }
+      newPanels.push(draft);
+      if (newPanels.length >= 16) break;
+    }
+  }
+
+  if (
+    !globalStylePrompt &&
+    !globalStylePromptEn &&
+    panelPatches.length === 0 &&
+    newPanels.length === 0
+  ) {
+    return undefined;
+  }
+
+  return {
+    ...(globalStylePrompt ? { globalStylePrompt } : {}),
+    ...(globalStylePromptEn ? { globalStylePromptEn } : {}),
+    ...(panelPatches.length > 0 ? { panelPatches } : {}),
+    ...(newPanels.length > 0 ? { newPanels } : {}),
+  };
+}
+
 export function parseAssistResultPayload(
   rawText: string,
   fallback: {
@@ -388,6 +570,7 @@ export function parseAssistResultPayload(
     promptEn?: string;
     availableCategories?: Array<{ key: string; label: string }>;
     workbenchContext?: string;
+    batchWorkbenchContext?: string;
   },
   modelId: string
 ): DriverAssistResult {
@@ -402,12 +585,16 @@ export function parseAssistResultPayload(
   const fragmentPatches = fallback.workbenchContext
     ? sanitizeFragmentPatches(parsed.fragmentPatches)
     : undefined;
+  const batchSuggestion = fallback.batchWorkbenchContext
+    ? sanitizeBatchSuggestion(parsed.batchSuggestion, fallback.batchWorkbenchContext)
+    : undefined;
 
   return {
     referenceKeys: fallback.workbenchContext && Array.isArray(parsed.referenceKeys)
       ? parsed.referenceKeys.filter((key): key is string => typeof key === "string").slice(0, 8)
       : undefined,
     ...(fragmentPatches ? { fragmentPatches } : {}),
+    ...(batchSuggestion ? { batchSuggestion } : {}),
     title:
       typeof parsed.title === "string"
         ? parsed.title.trim().slice(0, 100)
@@ -428,7 +615,9 @@ export function parseAssistResultPayload(
     tags: sanitizeTags(parsed.tags),
     insight:
       typeof parsed.insight === "string" && parsed.insight.trim()
-        ? parsed.insight.trim().slice(0, fallback.workbenchContext ? 4000 : 240)
+        ? parsed.insight
+            .trim()
+            .slice(0, fallback.workbenchContext || fallback.batchWorkbenchContext ? 4000 : 240)
         : undefined,
     needsClarification: Boolean(parsed.needsClarification),
     clarificationQuestion:

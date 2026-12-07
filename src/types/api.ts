@@ -947,8 +947,48 @@ export interface WorkbenchAssistContext {
   messages: Array<{ role: "user" | "assistant"; text: string }>;
 }
 
+export interface BatchWorkbenchAssistContext {
+  batchId: string;
+  scope: "panel" | "batch";
+  activeItemId?: string;
+  inspectItemId?: string;
+  messages: Array<{ role: "user" | "assistant"; text: string }>;
+}
+
+export interface BatchPanelPatch {
+  itemId: string;
+  code?: string;
+  title?: string;
+  shotSize?: string;
+  cameraAngle?: string;
+  promptZh?: string;
+  promptEn?: string;
+  negativePrompt?: string;
+  dialogue?: string;
+  chainPrev?: boolean;
+}
+
+export interface BatchNewPanelDraft {
+  title?: string;
+  shotSize?: string;
+  cameraAngle?: string;
+  promptZh: string;
+  promptEn?: string;
+  negativePrompt?: string;
+  dialogue?: string;
+  chainPrev?: boolean;
+}
+
+export interface BatchAssistSuggestion {
+  globalStylePrompt?: string;
+  globalStylePromptEn?: string;
+  panelPatches?: BatchPanelPatch[];
+  newPanels?: BatchNewPanelDraft[];
+}
+
 export interface AiAssistRequest {
   workbench?: WorkbenchAssistContext;
+  batchWorkbench?: BatchWorkbenchAssistContext;
   action: AiAssistAction;
   providerId?: string;
   modelId?: string;
@@ -968,6 +1008,7 @@ export interface AiAssistRequest {
 export interface AiAssistResponse {
   workbenchReferences?: GenerationReferenceDTO[];
   fragmentPatches?: WorkbenchFragmentPatch[];
+  batchSuggestion?: BatchAssistSuggestion;
   title?: string;
   category?: PromptCategory;
   promptZh: string;
@@ -1385,6 +1426,7 @@ export interface GenerationBatchItemDTO {
   prompt: string;
   negativePrompt: string;
   dialogue: string;
+  bubbleStyle: string;
   chainPrev: boolean;
   mutedGlobalRefIds: string[];
   panelRefs: GenerationBatchRefSlot[];
@@ -1415,6 +1457,7 @@ export interface GenerationBatchDTO {
   source: GenerationBatchSource;
   status: GenerationBatchStatus;
   globalStylePrompt: string;
+  globalBubbleStyle: string;
   globalRefs: GenerationBatchRefSlot[];
   providerId: string | null;
   modelId: string | null;

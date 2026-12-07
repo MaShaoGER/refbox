@@ -22,6 +22,7 @@ const ACTIVE_BATCH_KEY_PREFIX = "refbox.workbench.activeBatchId.v1:";
 export interface PatchBatchInput {
   title?: string;
   globalStylePrompt?: string;
+  globalBubbleStyle?: string;
   globalRefs?: GenerationBatchRefSlot[];
   providerId?: string | null;
   modelId?: string | null;
@@ -39,6 +40,7 @@ export interface PatchBatchItemInput {
   prompt?: string;
   negativePrompt?: string;
   dialogue?: string;
+  bubbleStyle?: string;
   chainPrev?: boolean;
   mutedGlobalRefIds?: string[];
   panelRefs?: GenerationBatchRefSlot[];
@@ -311,6 +313,9 @@ export function useCrossBatch(params: {
           ...(patch.globalStylePrompt !== undefined
             ? { globalStylePrompt: patch.globalStylePrompt }
             : {}),
+          ...(patch.globalBubbleStyle !== undefined
+            ? { globalBubbleStyle: patch.globalBubbleStyle }
+            : {}),
           ...(patch.globalRefs !== undefined ? { globalRefs: patch.globalRefs } : {}),
           ...(patch.providerId !== undefined ? { providerId: patch.providerId } : {}),
           ...(patch.modelId !== undefined ? { modelId: patch.modelId } : {}),
@@ -356,6 +361,8 @@ export function useCrossBatch(params: {
       const dirtiesDone =
         patch.prompt !== undefined ||
         patch.negativePrompt !== undefined ||
+        patch.dialogue !== undefined ||
+        patch.bubbleStyle !== undefined ||
         patch.shotSize !== undefined ||
         patch.cameraAngle !== undefined ||
         patch.chainPrev !== undefined ||
@@ -530,6 +537,166 @@ export function useCrossBatch(params: {
       }
     },
     [activeBatch, flushPendingItemSaves]
+  );
+
+  const applyPanelPatches = React.useCallback(
+    async (
+      patches: Array<{ itemId: string; patch: PatchBatchItemInput }>,
+      options?: { globalStylePrompt?: string }
+    ): Promise<GenerationBatchDTO | null> => {
+      if (!activeBatch) return null;
+      const batchId = activeBatch.id;
+      await flushPendingItemSaves();
+      setSaving(true);
+      try {
+        let latestBatch: GenerationBatchDTO | null = null;
+        if (options?.globalStylePrompt !== undefined) {
+          const batchRes = await api<{ batch: GenerationBatchDTO }>(
+            `/api/ai/batches/${batchId}`,
+            {
+              method: "PATCH",
+              json: { globalStylePrompt: options.globalStylePrompt },
+            }
+          );
+          latestBatch = batchRes.batch;
+        }
+        for (const entry of patches) {
+          const timer = pendingItemTimers.current.get(entry.itemId);
+          if (timer !== undefined) {
+            window.clearTimeout(timer);
+            pendingItemTimers.current.delete(entry.itemId);
+          }
+          pendingItemPatches.current.delete(entry.itemId);
+          const itemRes = await api<{ batch: GenerationBatchDTO }>(
+            `/api/ai/batches/${batchId}/items/${entry.itemId}`,
+            {
+              method: "PATCH",
+              json: entry.patch,
+            }
+          );
+          latestBatch = itemRes.batch;
+        }
+        if (latestBatch) {
+          setActiveBatch(latestBatch);
+          setBatches((list) =>
+            list.map((b) =>
+              b.id === latestBatch!.id ? { ...b, ...latestBatch!, items: undefined } : b
+            )
+          );
+        }
+        const changedCount = patches.length;
+        if (changedCount > 0 && options?.globalStylePrompt !== undefined) {
+          toast.success(`已更新画风前缀及 ${changedCount} 个分镜格`);
+        } else if (changedCount > 0) {
+          toast.success(`已更新 ${changedCount} 个分镜格`);
+        } else if (options?.globalStylePrompt !== undefined) {
+          toast.success("已更新全话共享画风前缀");
+        }
+        return latestBatch;
+      } catch (err) {
+        toast.error(errorMessage(err, "应用 AI 修改建议失败"));
+        await fetchBatchDetail(batchId).catch(() => {});
+        return null;
+      } finally {
+        setSaving(false);
+      }
+    },
+    [activeBatch, fetchBatchDetail, flushPendingItemSaves]
+  );
+
+  const applyNewPanels = React.useCallback(
+    async (
+      panels: Array<Partial<PatchBatchItemInput>>,
+      options: { mode: "append" | "replace_drafts"; globalStylePrompt?: string }
+    ): Promise<{ batch: GenerationBatchDTO | null; addedItemIds: string[] }> => {
+      if (!activeBatch || panels.length === 0) {
+        return { batch: activeBatch, addedItemIds: [] };
+      }
+      const batchId = activeBatch.id;
+      await flushPendingItemSaves();
+      setSaving(true);
+      try {
+        const draftIdsToDelete =
+          options.mode === "replace_drafts"
+            ? (activeBatch.items ?? [])
+                .filter((it) => it.status === "DRAFT" && !it.outputMediaId)
+                .map((it) => it.id)
+            : [];
+
+        let latestBatch: GenerationBatchDTO | null = activeBatch;
+        if (options.globalStylePrompt !== undefined) {
+          const batchRes = await api<{ batch: GenerationBatchDTO }>(
+            `/api/ai/batches/${batchId}`,
+            {
+              method: "PATCH",
+              json: { globalStylePrompt: options.globalStylePrompt },
+            }
+          );
+          latestBatch = batchRes.batch;
+        }
+
+        const existingIds = new Set((latestBatch?.items ?? []).map((it) => it.id));
+        const addedItemIds: string[] = [];
+
+        for (const panel of panels) {
+          const res = await api<{ batch: GenerationBatchDTO }>(
+            `/api/ai/batches/${batchId}/items`,
+            {
+              method: "POST",
+              json: {
+                title: panel.title ?? "",
+                shotSize: panel.shotSize ?? "",
+                cameraAngle: panel.cameraAngle ?? "",
+                prompt: panel.prompt ?? "",
+                negativePrompt: panel.negativePrompt ?? "",
+                dialogue: panel.dialogue ?? "",
+                chainPrev: panel.chainPrev ?? true,
+                mutedGlobalRefIds: [],
+                panelRefs: [],
+              },
+            }
+          );
+          latestBatch = res.batch;
+          for (const it of res.batch.items ?? []) {
+            if (!existingIds.has(it.id)) {
+              existingIds.add(it.id);
+              addedItemIds.push(it.id);
+            }
+          }
+        }
+
+        // Delete old ungenerated draft items AFTER inserting new panels so the batch never hits empty state
+        for (const oldId of draftIdsToDelete) {
+          const delRes = await api<{ batch: GenerationBatchDTO }>(
+            `/api/ai/batches/${batchId}/items/${oldId}`,
+            { method: "DELETE" }
+          );
+          latestBatch = delRes.batch;
+        }
+
+        if (latestBatch) {
+          setActiveBatch(latestBatch);
+          setBatches((list) =>
+            list.map((b) =>
+              b.id === latestBatch!.id ? { ...b, ...latestBatch!, items: undefined } : b
+            )
+          );
+        }
+        toast.success(
+          options.mode === "replace_drafts" && draftIdsToDelete.length > 0
+            ? `已写入 ${addedItemIds.length} 格新分镜并替换 ${draftIdsToDelete.length} 格草稿`
+            : `已追加 ${addedItemIds.length} 格新分镜`
+        );
+        return { batch: latestBatch, addedItemIds };
+      } catch (err) {
+        toast.error(errorMessage(err, "写入分镜草稿失败"));
+        await fetchBatchDetail(batchId).catch(() => {});
+        return { batch: null, addedItemIds: [] };
+      } finally {
+        setSaving(false);
+      }
+    },
+    [activeBatch, fetchBatchDetail, flushPendingItemSaves]
   );
 
   const runAction = React.useCallback(
@@ -743,6 +910,8 @@ export function useCrossBatch(params: {
     duplicateItem,
     deleteItem,
     moveItem,
+    applyPanelPatches,
+    applyNewPanels,
     runAction,
     selectItemCandidate,
     publishPanels,

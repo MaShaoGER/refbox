@@ -519,6 +519,122 @@ describe("Todo 6 & 7: Extensible Tag System, Sidecar Backfill & Auto-Sync", () =
     }
   });
 
+  it("skips unsaved generated/ AI outputs during sync and root import while keeping saved sidecars and explicit imports", async () => {
+    const admin = await createTestUser("ADMIN", "t7_gen_admin");
+    const davRoot = fs.mkdtempSync(path.join(tmpDir, "dav-gen-skip-"));
+    const dav = await startMockWebDavServer(davRoot);
+
+    try {
+      const draftBuf = await makePngBuffer(11, 22, 33);
+      const savedBuf = await makePngBuffer(44, 55, 66);
+      const normalBuf = await makePngBuffer(77, 88, 99);
+
+      fs.mkdirSync(path.join(davRoot, "generated/2026/12"), { recursive: true });
+      fs.mkdirSync(path.join(davRoot, "2026/12"), { recursive: true });
+      fs.writeFileSync(path.join(davRoot, "generated/2026/12/draft.png"), draftBuf);
+      fs.writeFileSync(path.join(davRoot, "generated/2026/12/saved.png"), savedBuf);
+      fs.writeFileSync(
+        path.join(davRoot, "generated/2026/12/saved.png.refbox.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          promptId: "saved-gen-prompt",
+          title: "已入库生图作品",
+          category: "FULL",
+          visibility: "PRIVATE",
+          promptZh: "已保存的生图提示词",
+          promptEn: "saved generated prompt",
+          negativePrompt: "",
+          notes: "",
+          modelHint: null,
+          aspectRatio: "1:1",
+          tags: [],
+          isNsfw: false,
+          isFeatured: false,
+          sourceType: "GENERATED",
+          cover: {
+            remotePath: "generated/2026/12/saved.png",
+            sha256: null,
+            mimeType: "image/png",
+          },
+          extraMedia: [],
+          createdAt: 1700000000000,
+          updatedAt: 1700000000000,
+        })
+      );
+      fs.writeFileSync(path.join(davRoot, "2026/12/normal-ref.png"), normalBuf);
+
+      const sourceDto = createStorageSource({
+        name: "Gen Skip Test DAV",
+        type: "WEBDAV",
+        config: {
+          url: dav.url,
+          username: "",
+          password: "",
+          authType: "none",
+          basePath: "/",
+        },
+        syncConfig: {
+          onlyTaggedSidecars: false,
+          autoSyncEnabled: false,
+          syncPaths: ["/"],
+          recursive: true,
+          intervalMinutes: 60,
+        },
+      });
+
+      // 1. One-click sync with onlyTaggedSidecars=false, syncPaths=["/"]:
+      //    imports saved.png and normal-ref.png, skips unsaved generated/2026/12/draft.png
+      const syncRes = await syncStorageSourceSidecars(sourceDto.id, admin.id);
+      const syncedPaths = syncRes.result.imported.map((i) => i.remotePath).sort();
+      assert.deepEqual(syncedPaths, [
+        "2026/12/normal-ref.png",
+        "generated/2026/12/saved.png",
+      ]);
+      assert.equal(syncRes.result.importedCount, 2);
+
+      // 2. Direct root importFromStorageSource with paths: ["/"] also skips draft.png
+      const rootImportRes = await importFromStorageSource({
+        sourceId: sourceDto.id,
+        paths: ["/"],
+        recursive: true,
+        category: "FULL",
+        visibility: "PRIVATE",
+        tags: [],
+        skipExisting: true,
+        generateThumbs: false,
+        autoTagWithAi: false,
+        actorUserId: admin.id,
+      });
+      assert.equal(rootImportRes.importedCount, 0);
+      assert.ok(
+        !rootImportRes.imported.some(
+          (i) => i.remotePath === "generated/2026/12/draft.png"
+        )
+      );
+
+      // 3. Explicit import targeting generated/2026/12/draft.png imports it
+      const explicitRes = await importFromStorageSource({
+        sourceId: sourceDto.id,
+        paths: ["generated/2026/12/draft.png"],
+        recursive: false,
+        category: "FULL",
+        visibility: "PRIVATE",
+        tags: [],
+        skipExisting: true,
+        generateThumbs: false,
+        autoTagWithAi: false,
+        actorUserId: admin.id,
+      });
+      assert.equal(explicitRes.importedCount, 1);
+      assert.equal(
+        explicitRes.imported[0]?.remotePath,
+        "generated/2026/12/draft.png"
+      );
+    } finally {
+      dav.close();
+    }
+  });
+
   it("upgrades an existing v10 SQLite database without failing on BOOTSTRAP_SQL indexes", () => {
     const legacyDbPath = path.join(tmpDir, "legacy-v10.db");
     const raw = new Database(legacyDbPath);

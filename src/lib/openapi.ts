@@ -173,6 +173,29 @@ export function buildOpenApiSpec(serverUrl: string) {
             promptEn: { type: "string" },
             category: { $ref: "#/components/schemas/PromptCategory" },
             mediaId: { type: "string" },
+            batchWorkbench: {
+              type: "object",
+              description: "分镜批量工作台上下文，用于润色单格、跨格批量改写或拆解故事分镜（返回 result.batchSuggestion）",
+              required: ["batchId", "messages"],
+              properties: {
+                batchId: { type: "string" },
+                scope: { type: "string", enum: ["panel", "batch"] },
+                activeItemId: { type: "string" },
+                inspectItemId: { type: "string" },
+                messages: {
+                  type: "array",
+                  maxItems: 8,
+                  items: {
+                    type: "object",
+                    required: ["role", "text"],
+                    properties: {
+                      role: { type: "string", enum: ["user", "assistant"] },
+                      text: { type: "string" },
+                    },
+                  },
+                },
+              },
+            },
           },
         },
         CreateGenerationBatchBody: {
@@ -181,6 +204,7 @@ export function buildOpenApiSpec(serverUrl: string) {
             title: { type: "string", maxLength: 200 },
             source: { type: "string", enum: ["UI_CROSS", "UI_LIST", "API"] },
             globalStylePrompt: { type: "string" },
+            globalBubbleStyle: { type: "string" },
             globalRefs: { type: "array", items: { type: "object" } },
             providerId: { type: ["string", "null"] },
             modelId: { type: ["string", "null"] },
@@ -212,6 +236,7 @@ export function buildOpenApiSpec(serverUrl: string) {
                   prompt: { type: "string" },
                   negativePrompt: { type: "string" },
                   dialogue: { type: "string" },
+                  bubbleStyle: { type: "string" },
                   chainPrev: { type: "boolean" },
                   mutedGlobalRefIds: { type: "array", items: { type: "string" } },
                   panelRefs: { type: "array", items: { type: "object" } },

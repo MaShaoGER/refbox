@@ -66,7 +66,7 @@ export function CrossCenterStage({
 
   if (centerView === "storyboard") {
     return (
-      <main className="flex min-h-0 min-w-0 flex-col border-r border-[#3B3E42] bg-g1">
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-g1">
         {/* L1 bar */}
         <div className="flex h-[34px] shrink-0 items-center justify-between gap-2 border-b border-[#3B3E42] bg-g2 px-3.5">
           <div className="flex min-w-0 items-center gap-2">
@@ -220,7 +220,7 @@ export function CrossCenterStage({
   // Single-Panel Refine Mode
   if (!activeItem) {
     return (
-      <main className="flex min-h-0 min-w-0 items-center justify-center border-r border-[#3B3E42] bg-g1 p-6 text-sm text-muted">
+      <main className="flex min-h-0 min-w-0 flex-1 items-center justify-center bg-g1 p-6 text-sm text-muted">
         暂无选中分镜
       </main>
     );
@@ -235,7 +235,7 @@ export function CrossCenterStage({
   const selectedCandidateIndex = activeItem.job?.selectedCandidateIndex ?? 0;
 
   return (
-    <main className="flex min-h-0 min-w-0 flex-col border-r border-[#3B3E42] bg-g1">
+    <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-g1">
       {/* L1 Header */}
       <div className="flex h-[34px] shrink-0 items-center justify-between gap-2 border-b border-[#3B3E42] bg-g2 px-3.5">
         <div className="flex min-w-0 items-center gap-2">
@@ -377,14 +377,6 @@ export function CrossCenterStage({
                 alt={`${activeItem.code} ${activeItem.title}`}
                 imageClassName="object-contain"
               />
-              {activeItem.dialogue && (
-                <div className="absolute right-3 bottom-3 left-3 flex items-center justify-between gap-2 border border-fg bg-[#090A0B]/90 px-3 py-1.5 text-xs text-fg">
-                  <span>{activeItem.dialogue}</span>
-                  <span className="shrink-0 font-mono text-[10px] text-muted">
-                    {activeItem.code} 对白
-                  </span>
-                </div>
-              )}
             </div>
           ) : (
             <div className="flex max-w-md flex-col items-center justify-center gap-3 border border-line bg-g0/95 px-6 py-8 text-center">

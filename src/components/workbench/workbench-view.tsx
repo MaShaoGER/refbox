@@ -43,6 +43,7 @@ import type {
   GenerationJobsListResponse,
   GenerationMode,
   GenerationParamsFillResponse,
+  ImageModelExtraParam,
   MediaAssetDTO,
   PromptCategory,
   PromptItemDTO,
@@ -290,6 +291,32 @@ type GenerationFailure = {
   latest?: GenerateImageResponse;
   canRetry: boolean;
 };
+
+interface GenerateOverride {
+  fragments: WorkbenchFragment[];
+  prompt: string;
+  negativePrompt: string;
+  chatTurn: string;
+}
+
+function resolveVisibleExtraParams(
+  extraParams: ImageModelExtraParam[] | undefined,
+  op: "generate" | "edit",
+  extraParamValues: Record<string, string | number | boolean>
+): ImageModelExtraParam[] {
+  const list = (extraParams ?? []).filter((param) => {
+    if (param.visibleInWorkbench === false) return false;
+    if (param.operations && !param.operations.includes(op)) return false;
+    return true;
+  });
+  return list.filter((param) => {
+    if (!param.dependsOn) return true;
+    const depVal = Object.hasOwn(extraParamValues, param.dependsOn.key)
+      ? extraParamValues[param.dependsOn.key]
+      : list.find((p) => p.key === param.dependsOn?.key)?.defaultValue;
+    return depVal === param.dependsOn.equals;
+  });
+}
 
 const GENERATION_LABELS: Record<GenerationPhase, string> = {
   idle: "已就绪",
@@ -700,20 +727,10 @@ function WorkbenchWorkspace({ user, isAdmin }: { user: SafeUser; isAdmin: boolea
   const effectiveN = Math.min(maxN, Math.max(1, requestedN ?? imageProfile?.defaultN ?? 1));
   const currentOp: "generate" | "edit" =
     attachedImageFragments.length > 0 && imageProfile?.referenceMode === "edit" ? "edit" : "generate";
-  const visibleExtraParams = React.useMemo(() => {
-    const list = (imageProfile?.extraParams ?? []).filter((param) => {
-      if (param.visibleInWorkbench === false) return false;
-      if (param.operations && !param.operations.includes(currentOp)) return false;
-      return true;
-    });
-    return list.filter((param) => {
-      if (!param.dependsOn) return true;
-      const depVal = Object.hasOwn(extraParamValues, param.dependsOn.key)
-        ? extraParamValues[param.dependsOn.key]
-        : list.find((p) => p.key === param.dependsOn?.key)?.defaultValue;
-      return depVal === param.dependsOn.equals;
-    });
-  }, [imageProfile?.extraParams, currentOp, extraParamValues]);
+  const visibleExtraParams = React.useMemo(
+    () => resolveVisibleExtraParams(imageProfile?.extraParams, currentOp, extraParamValues),
+    [imageProfile?.extraParams, currentOp, extraParamValues]
+  );
 
   const activeGroupId = activeJob?.groupId ?? seriesJob?.groupId ?? null;
   React.useEffect(() => {
@@ -1092,7 +1109,7 @@ function WorkbenchWorkspace({ user, isAdmin }: { user: SafeUser; isAdmin: boolea
     return { fragments: nextFragments, prompt: fullPrompt, negativePrompt: negative, images, error };
   };
 
-  const adoptChatDraft = (turnId: string, draft: WorkbenchChatDraft) => {
+  const adoptChatDraft = (turnId: string, draft: WorkbenchChatDraft, options?: { generate?: boolean }) => {
     const submission = buildChatSubmission(draft);
     if (submission.error) return;
     setFragments(submission.fragments);
@@ -1102,28 +1119,52 @@ function WorkbenchWorkspace({ user, isAdmin }: { user: SafeUser; isAdmin: boolea
     }
     setNegativePrompt(submission.negativePrompt);
     setAdoptedTurn(turnId);
+    if (options?.generate) {
+      void handleGenerate(undefined, {
+        fragments: submission.fragments,
+        prompt: submission.prompt,
+        negativePrompt: submission.negativePrompt,
+        chatTurn: turnId,
+      });
+      return;
+    }
     toast.success("已回填工作台，点击「生成」提交");
   };
 
-  const handleGenerate = async (retry?: GenerationFailure) => {
+  const handleGenerate = async (retry?: GenerationFailure, override?: GenerateOverride) => {
     if (generateAbortRef.current) return;
+    const effectiveFragments = override?.fragments ?? fragments;
+    const effectiveAttachedImages = effectiveFragments.filter(
+      (f): f is WorkbenchFragment & { media: MediaAssetDTO } => Boolean(f.media)
+    );
+    const effectiveHasSource = effectiveAttachedImages.some((f) => f.roleKey === "source");
+    const effectiveMode: GenerationMode = effectiveHasSource
+      ? "EDIT"
+      : effectiveAttachedImages.length > 0
+        ? "COMPOSE"
+        : "TEXT2IMG";
+    const effectivePrompt = override ? override.prompt : finalPrompt;
+    const effectiveNegative = (override ? override.negativePrompt : negativePrompt).trim();
+
     if (!retry) {
       if (!providerId) {
         toast.error("请先配置并选择一个可用的 AI 生图渠道");
         return;
       }
-      if (!finalPrompt.trim()) {
+      if (!effectivePrompt.trim()) {
         toast.error("请先填写画面提示词或任意片段内容");
         return;
       }
-      if (attachedImageFragments.length > referenceLimit) {
+      if (effectiveAttachedImages.length > referenceLimit) {
         toast.error(referenceLimit === 0 ? "当前模型不支持参考图，请先移除参考图" : `当前模型最多可用 ${referenceLimit} 张参考图`);
         return;
       }
     }
 
+    const effectiveOp: "generate" | "edit" =
+      effectiveAttachedImages.length > 0 && imageProfile?.referenceMode === "edit" ? "edit" : "generate";
     const activeExtraParams: Record<string, string | number | boolean> = {};
-    for (const p of visibleExtraParams) {
+    for (const p of resolveVisibleExtraParams(imageProfile?.extraParams, effectiveOp, extraParamValues)) {
       const val = Object.hasOwn(extraParamValues, p.key) ? extraParamValues[p.key] : p.defaultValue;
       if (val !== undefined && val !== "") {
         activeExtraParams[p.key] = val;
@@ -1133,15 +1174,15 @@ function WorkbenchWorkspace({ user, isAdmin }: { user: SafeUser; isAdmin: boolea
     const payload: GenerateImageRequest = retry?.payload ?? {
       providerId,
       modelId: modelId || undefined,
-      mode: inferredMode,
+      mode: effectiveMode,
       continuationJobId: seriesJob?.id,
       parentJobId: parentBranch?.jobId ?? undefined,
       parentMediaId: parentBranch?.mediaId ?? undefined,
       startNewSeries: !seriesJob,
       n: effectiveN,
       ...(Object.keys(activeExtraParams).length > 0 ? { extraParams: activeExtraParams } : {}),
-      prompt: finalPrompt,
-      negativePrompt: negativePrompt.trim(),
+      prompt: effectivePrompt,
+      negativePrompt: effectiveNegative,
       aspectRatio,
       imageSettings: imageSize
         ? {
@@ -1151,7 +1192,7 @@ function WorkbenchWorkspace({ user, isAdmin }: { user: SafeUser; isAdmin: boolea
             ...(Object.keys(activeExtraParams).length > 0 ? { extraParams: activeExtraParams } : {}),
           }
         : undefined,
-      references: attachedImageFragments.map((fragment) => ({
+      references: effectiveAttachedImages.map((fragment) => ({
         mediaId: fragment.media.id,
         roleKey: fragment.roleKey,
         roleLabel: fragment.roleLabel,
@@ -1162,7 +1203,7 @@ function WorkbenchWorkspace({ user, isAdmin }: { user: SafeUser; isAdmin: boolea
 
     const controller = new AbortController();
     generateAbortRef.current = controller;
-    const chatTurn = retry ? retry.chatTurn : adoptedTurn;
+    const chatTurn = retry ? retry.chatTurn : (override?.chatTurn ?? adoptedTurn);
     const previous = retry?.latest;
     const resume = previous && previous.job.status !== "FAILED" ? previous : undefined;
     const submission = previous?.job.status === "FAILED"

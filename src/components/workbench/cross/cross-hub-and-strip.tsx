@@ -24,8 +24,8 @@ export function CrossHub({
   disabled,
 }: {
   batch: GenerationBatchDTO;
-  centerView: "single" | "storyboard";
-  onChangeCenterView: (view: "single" | "storyboard") => void;
+  centerView: "single" | "storyboard" | "chat";
+  onChangeCenterView: (view: "single" | "storyboard" | "chat") => void;
   onTitleCommit: (title: string) => void;
   disabled?: boolean;
 }) {
@@ -90,7 +90,7 @@ export function CrossHub({
           className="w-full border border-line bg-[#090A0B] px-2 py-1 text-[13px] font-bold text-fg outline-none transition-colors focus:border-[#3B3E42] disabled:opacity-50"
         />
 
-        <div className="grid grid-cols-2 border border-line">
+        <div className="grid grid-cols-3 border border-line">
           <button
             type="button"
             onClick={() => onChangeCenterView("single")}
@@ -107,13 +107,25 @@ export function CrossHub({
             type="button"
             onClick={() => onChangeCenterView("storyboard")}
             className={cn(
-              "h-[27px] text-xs transition-colors",
+              "h-[27px] border-r border-[#1D1F21] text-xs transition-colors",
               centerView === "storyboard"
                 ? "bg-g4 font-semibold text-fg shadow-[inset_0_-2px_0_var(--color-fg)]"
                 : "bg-g0 text-muted hover:bg-g2 hover:text-fg"
             )}
           >
-            故事板总览
+            故事板
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeCenterView("chat")}
+            className={cn(
+              "h-[27px] text-xs transition-colors",
+              centerView === "chat"
+                ? "bg-g4 font-semibold text-[#FFC400] shadow-[inset_0_-2px_0_#FFC400]"
+                : "bg-g0 text-muted hover:bg-g2 hover:text-fg"
+            )}
+          >
+            ✦ 对话
           </button>
         </div>
 

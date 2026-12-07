@@ -574,6 +574,7 @@ export const generationBatches = sqliteTable(
       .notNull()
       .default("DRAFT"),
     globalStylePrompt: text("global_style_prompt").notNull().default(""),
+    globalBubbleStyle: text("global_bubble_style").notNull().default(""),
     globalRefsJson: text("global_refs_json").notNull().default("[]"),
     providerId: text("provider_id").references(() => aiProviders.id, {
       onDelete: "set null",
@@ -619,6 +620,7 @@ export const generationBatchItems = sqliteTable(
     prompt: text("prompt").notNull().default(""),
     negativePrompt: text("negative_prompt").notNull().default(""),
     dialogue: text("dialogue").notNull().default(""),
+    bubbleStyle: text("bubble_style").notNull().default(""),
     chainPrev: integer("chain_prev", { mode: "boolean" }).notNull().default(false),
     mutedGlobalRefIdsJson: text("muted_global_ref_ids_json").notNull().default("[]"),
     panelRefsJson: text("panel_refs_json").notNull().default("[]"),
